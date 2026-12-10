@@ -173,11 +173,11 @@ docker run -d --name protostar-registry --network protostar --restart unless-sto
 until curl -sk https://localhost:$PORT/health | grep -q Healthy; do sleep 2; done
 curl -sk https://localhost:$PORT/health; echo
 curl -sk https://localhost:$PORT/v1/meta; echo
-curl -sk https://localhost:$PORT/.well-known/openid-configuration | grep -o '"issuer":"[^"]*"'
+curl -sk https://localhost:$PORT/.well-known/openid-configuration | grep -o '"issuer": *"[^"]*"'
 ```
 
 You should see `Healthy`, the version you chose in `/v1/meta`, and
-`"issuer":"https://<your address>:<port>/"`. If the loop never ends, `docker logs protostar-registry` says why:
+`"issuer": "https://<your address>:<port>/"`. If the loop never ends, `docker logs protostar-registry` says why:
 a missing setting is named in its last lines.
 
 ## 8. Connect a machine
@@ -202,8 +202,8 @@ Do this on each machine that will use the registry (the server too, if you use C
    ```bash
    protostar auth login --registry https://192.168.1.50:7443
    ```
-   Your browser opens the registry, which sends you to GitHub. Approve the app the first time, and the CLI
-   prints `Signed in to https://192.168.1.50:7443 as <your GitHub login>.` The registry is now this machine's
+   Your browser opens the registry's sign-in page. Choose **GitHub**, approve the app the first time, and the
+   CLI prints `Signed in to https://192.168.1.50:7443 as <your GitHub login>.` The registry is now this machine's
    default.
 4. Back up your sessions, and have new ones backed up as you work:
    ```bash

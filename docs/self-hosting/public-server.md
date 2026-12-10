@@ -27,21 +27,34 @@ Everything [the home server needs](./home-server.md#before-you-start), plus:
   sends `X-Forwarded-Proto`, `X-Forwarded-For` and the original `Host` (or `X-Forwarded-Host`). Nginx Proxy
   Manager and Caddy do this by default.
 - **The proxy's IP address as the registry sees it.** The registry only believes forwarded headers from this
-  address, so nobody else can pretend a request arrived over HTTPS:
-  - proxy on another machine: that machine's IP address on your network;
-  - proxy on the same machine, forwarding to the published port: the Docker network's gateway, which
-    `docker network inspect protostar -f '{{(index .IPAM.Config 0).Gateway}}'` prints once step 6 has created
-    the network.
+  address, so nobody else can pretend a request arrived over HTTPS. Step 1 shows you which address it is.
 
-## 1. Folder and settings
+## 1. Folder, network and settings
 
-As in [home server step 1](./home-server.md#1-make-a-folder-and-write-down-the-address), with these values:
+Make the folder and the Docker network first, because for a proxy on this same machine the network decides
+the address the registry sees:
 
 ```bash
 mkdir -p ~/protostar-registry && cd ~/protostar-registry
+docker network create protostar
+docker network inspect protostar -f 'Gateway: {{(index .IPAM.Config 0).Gateway}}'
+```
+
+Now pick `KNOWN_PROXY`:
+
+- **Proxy on another machine:** that machine's IP address on your network. You will point the proxy at
+  `http://<this machine's address>:<PORT>`.
+- **Proxy on this machine** (installed directly, or a container with host networking): the `Gateway` address
+  just printed. You will point the proxy at `http://127.0.0.1:<PORT>`. (If it forwards to this machine's
+  network address instead, the registry sees that address, so use that.)
+
+Then write the settings, as in [home server step 1](./home-server.md#1-make-a-folder-and-write-down-the-address)
+but with these values:
+
+```bash
 cat > settings.sh <<'EOF'
 PUBLIC_HOST=registry.example.com   # the public hostname
-KNOWN_PROXY=192.168.1.10           # the proxy's IP address as the registry sees it
+KNOWN_PROXY=172.18.0.1             # the proxy's IP address as the registry sees it (see above)
 PORT=8080                          # the port the proxy forwards to on this machine
 TAG=v0.2.0                         # the registry release to run
 EOF
@@ -97,8 +110,9 @@ EOF
 
 ## 6. Start the registry
 
-Postgres and the object store exactly as in [home server step 6](./home-server.md#6-start-the-registry). Then
-the registry, which serves plain HTTP on 8080:
+Postgres and the object store as in [home server step 6](./home-server.md#6-start-the-registry), leaving out its
+first line (`docker network create protostar`, done in step 1). Then the registry, which serves plain HTTP on
+8080:
 
 ```bash
 cd ~/protostar-registry && . ./settings.sh
@@ -113,8 +127,8 @@ docker run -d --name protostar-registry --network protostar --restart unless-sto
 
 ## 7. Point the proxy at it
 
-In your proxy, add a host for `<public hostname>` with its TLS certificate, forwarding to
-`http://<this machine's address>:<PORT>`. In Nginx Proxy Manager that is a Proxy Host with scheme `http`, the
+In your proxy, add a host for `<public hostname>` with its TLS certificate, forwarding to the address from
+step 1 (`http://127.0.0.1:<PORT>` for a proxy on this machine). In Nginx Proxy Manager that is a Proxy Host with scheme `http`, the
 machine's address and port, and the certificate on the SSL tab. The proxy must not rewrite `Location` headers.
 
 ## 8. Check it from outside
@@ -122,10 +136,10 @@ machine's address and port, and the certificate on the SSL tab. The proxy must n
 ```bash
 curl -s https://registry.example.com/health; echo
 curl -s https://registry.example.com/v1/meta; echo
-curl -s https://registry.example.com/.well-known/openid-configuration | grep -o '"issuer":"[^"]*"'
+curl -s https://registry.example.com/.well-known/openid-configuration | grep -o '"issuer": *"[^"]*"'
 ```
 
-You should see `Healthy`, the version, and `"issuer":"https://registry.example.com/"`. If the discovery
+You should see `Healthy`, the version, and `"issuer": "https://registry.example.com/"`. If the discovery
 document answers `400` with `This server only accepts HTTPS requests`, or shows `http://` addresses, the
 registry is not believing the proxy: `KNOWN_PROXY` is not the address the connection comes from. See
 [Behind the reverse proxy](../deploy/production.md#behind-the-reverse-proxy).
