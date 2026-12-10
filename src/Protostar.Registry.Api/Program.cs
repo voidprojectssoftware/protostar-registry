@@ -70,13 +70,14 @@ builder.Services.AddOpenIddict()
         // CLIs validate access tokens as plain JWTs, so don't encrypt them.
         options.DisableAccessTokenEncryption();
 
-        // Endpoints are served over HTTPS in every environment (OpenIddict rejects plain HTTP).
-        // Locally the API uses its Aspire HTTPS endpoint backed by the ASP.NET Core dev cert.
+        // OpenIddict rejects plain HTTP. Locally the API uses its Aspire HTTPS endpoint backed by the ASP.NET Core
+        // dev cert; only Development also accepts plain HTTP addressed to localhost (the single-computer trial).
         options.UseAspNetCore()
             .EnableAuthorizationEndpointPassthrough()
             .EnableTokenEndpointPassthrough()
             .EnableUserInfoEndpointPassthrough()
             .EnableEndSessionEndpointPassthrough();
+        options.AllowPlainHttpOnLoopbackInDevelopment(builder.Environment);
     })
     .AddValidation(options =>
     {

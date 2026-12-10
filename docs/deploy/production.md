@@ -139,9 +139,13 @@ environment variable, because:
 Generate them once per deployment:
 
 ```bash
-scripts/generate-token-certificates.sh ./token-certs
-sudo chown 1654 ./token-certs/*.pfx     # the container's user must be able to read them (they are mode 600)
+sudo scripts/generate-token-certificates.sh --owner 1654 ./token-certs   # the container's user must read them
 ```
+
+`--owner 1654` gives the `.pfx` files to the container's user and keeps them mode 600; `passwords.env` goes back
+to the user who ran `sudo`. Without root, `--mode 644` makes them readable by every user instead, which is safe
+because each is encrypted with its password. With neither option the files are mode 600 and yours, and the
+script says how to make them readable.
 
 It writes `signing.pfx` (key usage `digitalSignature`) and `encryption.pfx` (`keyEncipherment`), self-signed RSA
 3072, valid ten years, and `passwords.env` with the two random passwords as the `OpenIddict__*__Password`

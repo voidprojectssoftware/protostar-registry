@@ -28,8 +28,10 @@ A running registry is three containers on one Docker network:
 | `protostar-postgres` | `postgres:18` | Users, skills, sessions, projects, search |
 | `protostar-objectstore` | `rustfs/rustfs:1.0.5` | Session transcript content (any S3-compatible store works) |
 
-The registry always speaks HTTPS to the CLI. Either it serves HTTPS itself, with a certificate you give it
-(the first two paths), or a reverse proxy in front of it does (the public path).
+The registry speaks HTTPS to the CLI: either it serves HTTPS itself, with a certificate you give it (a home
+server), or a reverse proxy in front of it does (the public path). The one exception is the trial on your own
+computer, where the registry runs in Development mode and accepts plain HTTP addressed to `127.0.0.1` or
+`localhost` only.
 
 ## Sign-in: read this before you start
 
@@ -50,8 +52,9 @@ The address must match exactly, scheme and port included. Use a separate OAuth a
 
 Registry releases are listed at
 [github.com/voidprojectssoftware/protostar-registry/releases](https://github.com/voidprojectssoftware/protostar-registry/releases).
-Each release `vX.Y.Z` is published as the image tag `:vX.Y.Z`. These pages use `v0.2.0`, the first release that
-runs outside development; use the newest release when you set up. With the GitHub CLI:
+Each release `vX.Y.Z` is published as the image tag `:vX.Y.Z`. These pages use `v0.3.0`, the first release that
+serves the trial over plain HTTP and whose token-key script sets the files' mode; use the newest release when you
+set up. With the GitHub CLI:
 
 ```bash
 gh release list -R voidprojectssoftware/protostar-registry -L 1

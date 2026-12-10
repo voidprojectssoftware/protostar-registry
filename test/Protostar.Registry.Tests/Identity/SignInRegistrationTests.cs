@@ -39,6 +39,24 @@ public sealed class SignInRegistrationTests
         Assert.Contains(schemes, s => s.Name == DevelopmentSignInHandler.SchemeName);
     }
 
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("Staging")]
+    public void Outside_Development_GitHub_is_the_sole_provider_so_the_chooser_is_skipped(string environmentName)
+    {
+        using var services = Compose(environmentName);
+
+        Assert.Equal(AuthEndpoints.GitHubScheme, services.GetRequiredService<AuthProviders>().Sole?.Scheme);
+    }
+
+    [Fact]
+    public void In_Development_there_is_a_choice_so_there_is_no_sole_provider()
+    {
+        using var services = Compose(Environments.Development);
+
+        Assert.Null(services.GetRequiredService<AuthProviders>().Sole);
+    }
+
     private static ServiceProvider Compose(string environmentName)
     {
         var services = new ServiceCollection();

@@ -3,13 +3,39 @@
 # (docs/deploy/production.md). Run once per deployment and keep the output: replacing either file signs
 # every user out.
 #
-#   scripts/generate-token-certificates.sh <output-dir>
+#   scripts/generate-token-certificates.sh [--mode MODE] [--owner UID] <output-dir>
 #
 # Writes <output-dir>/signing.pfx, encryption.pfx and passwords.env (the two random passwords, as the
 # OpenIddict__*__Password variables). Needs openssl. Refuses to overwrite existing files.
+#
+# The registry's container runs as UID 1654 and must read the .pfx files, which are written mode 600 and
+# owned by you unless you say otherwise:
+#   --mode 644    readable by every user; fine because each file is encrypted with its password
+#   --owner 1654  owned by the container's user alone (changing a file's owner needs root, so run with sudo)
+# The options apply to the .pfx files only; passwords.env stays mode 600.
 set -euo pipefail
 
-out="${1:?usage: $0 <output-dir>}"
+usage="usage: $0 [--mode MODE] [--owner UID] <output-dir>"
+mode=600
+owner=""
+out=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --mode) mode="${2:?$usage}"; shift 2 ;;
+    --owner) owner="${2:?$usage}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    -*) echo "unknown option $1; $usage" >&2; exit 2 ;;
+    *) [[ -z "$out" ]] || { echo "$usage" >&2; exit 2; }; out="$1"; shift ;;
+  esac
+done
+[[ -n "$out" ]] || { echo "$usage" >&2; exit 2; }
+[[ "$mode" =~ ^[0-7]{3,4}$ ]] || { echo "--mode takes an octal mode such as 644, not '$mode'." >&2; exit 2; }
+[[ -z "$owner" || "$owner" =~ ^[0-9]+$ ]] || { echo "--owner takes a numeric UID such as 1654, not '$owner'." >&2; exit 2; }
+if [[ -n "$owner" && "$(id -u)" != 0 && "$owner" != "$(id -u)" ]]; then
+  echo "--owner $owner needs root to change the files' owner; run this with sudo, or use --mode 644." >&2
+  exit 2
+fi
+
 mkdir -p "$out"
 for f in signing.pfx encryption.pfx passwords.env; do
   if [[ -e "$out/$f" ]]; then
@@ -45,6 +71,16 @@ OpenIddict__SigningCertificate__Password=${signing_password}
 OpenIddict__EncryptionCertificate__Password=${encryption_password}
 ENV
 
+chmod "$mode" "$out/signing.pfx" "$out/encryption.pfx"
+[[ -z "$owner" ]] || chown "$owner" "$out/signing.pfx" "$out/encryption.pfx"
+# Under sudo, give passwords.env back to the user who ran it, so it stays readable without root.
+[[ -z "${SUDO_UID:-}" ]] || chown "$SUDO_UID" "$out/passwords.env"
+
 echo "Wrote $out/signing.pfx, $out/encryption.pfx and $out/passwords.env."
-echo "The container runs as UID 1654: make the .pfx files readable by it, for example"
-echo "  sudo chown 1654 $out/*.pfx   (they are mode 600 now)"
+echo "The .pfx files are mode $mode, owned by UID $(stat -c %u "$out/signing.pfx" 2>/dev/null || stat -f %u "$out/signing.pfx")."
+echo "passwords.env is mode 600, owned by UID ${SUDO_UID:-$(id -u)}."
+if [[ -z "$owner" && "$mode" == 600 ]]; then
+  echo "The registry's container runs as UID 1654 and cannot read the .pfx files as they are. Either"
+  echo "  chmod 644 $out/*.pfx        (or pass --mode 644 next time)"
+  echo "  sudo chown 1654 $out/*.pfx  (or run with sudo and --owner 1654)"
+fi

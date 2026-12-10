@@ -21,8 +21,9 @@ You can run the registry on its own, but to exercise sign-in you will use both.
   ```bash
   dotnet dev-certs https --trust
   ```
-  The API is served over HTTPS in every environment (OpenIddict rejects plain HTTP), so this is
-  required, not optional.
+  The AppHost serves the API over HTTPS, as every environment but a local trial does (OpenIddict
+  rejects plain HTTP except when addressed to localhost in Development), so this is required, not
+  optional.
 
 ## One-time setup: GitHub OAuth app
 
@@ -109,7 +110,8 @@ protostar auth logout
 ```
 
 `auth login` opens your browser to the registry's sign-in chooser, you pick GitHub (or `--provider`
-skips the chooser), the registry federates to GitHub, and the resulting tokens are stored in
+skips the chooser), the registry federates to GitHub (a registry that offers only GitHub, as every one
+outside Development does, skips the chooser by itself), and the resulting tokens are stored in
 `~/.protostar/credentials.json` (owner-only permissions; override with `PROTOSTAR_CONFIG_DIR`).
 Point at a different registry with `--registry <url>` or `PROTOSTAR_REGISTRY_URL`.
 The CLI checks API compatibility (`/v1/meta`) on connect and refuses an unsupported major.

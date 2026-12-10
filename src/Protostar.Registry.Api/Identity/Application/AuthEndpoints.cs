@@ -45,7 +45,8 @@ public static class AuthEndpoints
     private const string AuthorizeDescription =
         """
         Starts sign-in in the user's browser. If the browser has no registry session, it is sent to the sign-in
-        chooser (or straight to the provider named by `identity_provider`); after sign-in it comes back here.
+        chooser, or straight to a provider when `identity_provider` names one or the registry offers only one (GitHub,
+        outside Development); after sign-in it comes back here.
         With a session, the browser is redirected to `redirect_uri` with `code` and `state`, and the client
         exchanges the code at the token endpoint.
 
@@ -139,18 +140,19 @@ public static class AuthEndpoints
         var request = GetServerRequest(context);
 
         // The login step is delegated to an external provider and carried back by the cookie. If the
-        // user isn't signed in yet, either auto-forward to a provider they explicitly named (the
-        // identity_provider hint) or send them to the registry's sign-in chooser to pick one.
+        // user isn't signed in yet, auto-forward to a provider they explicitly named (the identity_provider
+        // hint) or to the only provider offered, else send them to the registry's sign-in chooser to pick one.
+        // The challenge returns to this same authorize request, so its PKCE challenge and state survive.
         var login = await context.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         if (!login.Succeeded || login.Principal?.Identity?.IsAuthenticated != true)
         {
             var returnUrl = context.Request.PathBase + context.Request.Path + context.Request.QueryString;
 
-            if (providers.ByHint(context.Request.Query["identity_provider"].ToString()) is { } hinted)
+            if ((providers.ByHint(context.Request.Query["identity_provider"].ToString()) ?? providers.Sole) is { } provider)
             {
                 return Results.Challenge(
                     new AuthenticationProperties { RedirectUri = returnUrl },
-                    [hinted.Scheme]);
+                    [provider.Scheme]);
             }
 
             return Results.Redirect($"/login?returnUrl={Uri.EscapeDataString(returnUrl)}");

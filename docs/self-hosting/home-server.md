@@ -35,7 +35,7 @@ mkdir -p ~/protostar-registry && cd ~/protostar-registry
 cat > settings.sh <<'EOF'
 REGISTRY_ADDRESS=192.168.1.50   # how other machines reach this server: its IP address or its name
 PORT=7443                       # the port the registry listens on
-TAG=v0.2.0                      # the registry release to run (see "Which version to run")
+TAG=v0.3.0                      # the registry release to run (see "Which version to run")
 EOF
 . ./settings.sh
 echo "The registry will be https://$REGISTRY_ADDRESS:$PORT"
@@ -91,13 +91,14 @@ replacing them signs everyone out.
 
 ```bash
 curl -fsSLO "https://raw.githubusercontent.com/voidprojectssoftware/protostar-registry/$TAG/scripts/generate-token-certificates.sh"
-bash generate-token-certificates.sh token-certs
-chmod 644 token-certs/*.pfx    # readable by the registry's user; the passwords stay in token-certs/passwords.env
+bash generate-token-certificates.sh --mode 644 token-certs
 ```
 
-The `.pfx` files are encrypted with the passwords in `token-certs/passwords.env`, which only you can read. To
-make the key files readable by the registry's user alone, use `sudo chown 1654 token-certs/*.pfx` instead of
-the `chmod`.
+`--mode 644` makes the two `.pfx` files readable by the registry's user (UID 1654), and the script says what it
+set. They are encrypted with the passwords in `token-certs/passwords.env`, which stays mode 600, readable only by
+you. To make the key files readable by the registry's user alone, run
+`sudo bash generate-token-certificates.sh --owner 1654 token-certs` instead: it leaves them mode 600, owned by
+UID 1654, and gives `passwords.env` back to you.
 
 ## 5. Write the settings file
 
