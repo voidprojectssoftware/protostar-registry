@@ -62,7 +62,9 @@ public static class AgentEndpoints
                 "Lists the caller's personal agents, each described by its current version: name, description, path, project, " +
                 "version, content hash, push time, size and first version. `includeProjects=true` adds every project's agents; " +
                 "`projectId` lists only that project's. `removed` lists, under the same filter, the names deleted or renamed away " +
-                "that no agent has taken since. The content hash is the uppercase hex SHA-256 of the file's bytes alone.")
+                "that no agent has taken since: each with its project, `lastVersion`, `renamedTo` (null for a delete), `removedAt`, and " +
+                "`versions`: each version the agent had under that name as `{version, contentHash}`, so a client can recognise a copy " +
+                "it has no sync record of by its content hash alone (empty for a delete from before these were kept). The content hash is the uppercase hex SHA-256 of the file's bytes alone.")
             .Produces<AgentListResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized);
 
@@ -163,7 +165,8 @@ public static class AgentEndpoints
         return Results.Ok(new AgentListResponse(
             agents.Select(a => new AgentListItem(
                 a.Name, a.Description, a.Path, a.Version, a.ContentHash, a.UpdatedAt, a.Size, a.ProjectId, a.ProjectName, a.FirstVersion)).ToArray(),
-            removed.Select(r => new AgentRemovedItem(r.Name, r.ProjectId, r.LastVersion, r.RenamedTo, r.RemovedAt)).ToArray()));
+            removed.Select(r => new AgentRemovedItem(
+                r.Name, r.ProjectId, r.LastVersion, r.RenamedTo, r.RemovedAt, r.Versions.Select(v => new AgentRemovedVersionItem(v.Number, v.ContentHash)).ToArray())).ToArray()));
     }
 
     private static async Task<IResult> GetContentAsync(
@@ -310,7 +313,12 @@ public sealed record AgentListItem(
     Guid? ProjectId, string? ProjectName, int FirstVersion);
 
 /// <summary>One name in <see cref="AgentListResponse.Removed"/>: deleted, or renamed to <c>RenamedTo</c>.</summary>
-public sealed record AgentRemovedItem(string Name, Guid? ProjectId, int LastVersion, string? RenamedTo, DateTimeOffset RemovedAt);
+/// <remarks><c>Versions</c> lists each version's content hash under this name; clients from before it ignore it.</remarks>
+public sealed record AgentRemovedItem(
+    string Name, Guid? ProjectId, int LastVersion, string? RenamedTo, DateTimeOffset RemovedAt, IReadOnlyList<AgentRemovedVersionItem> Versions);
+
+/// <summary>One version in <see cref="AgentRemovedItem.Versions"/>: its number and content hash, as the list reports an agent's.</summary>
+public sealed record AgentRemovedVersionItem(int Version, string ContentHash);
 
 /// <summary>The JSON shape returned when downloading an agent version; <c>Content</c> is base64 in JSON.</summary>
 /// <remarks><c>ProjectId</c> is null for a personal agent. See <see cref="AgentVersionContent"/> for each field.</remarks>

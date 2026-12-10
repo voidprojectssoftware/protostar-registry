@@ -45,4 +45,24 @@ public sealed class AgentTombstoneTests
 
         Assert.Throws<ArgumentException>(() => AgentTombstone.Renamed(agent, "reviewer", 1, Now));
     }
+
+    [Fact]
+    public void Remembers_the_content_hash_of_each_version_up_to_the_last_oldest_first()
+    {
+        var agent = Agent.Create(Guid.NewGuid(), "reviewer", Now);
+        agent.Rename(agent.CreatorId, "critic", []);
+
+        var tombstone = AgentTombstone.Renamed(agent, "reviewer", 2, Now,
+            [new RemovedAgentVersion(3, "C"), new RemovedAgentVersion(2, "B"), new RemovedAgentVersion(1, "A")]);
+
+        Assert.Equal([new RemovedAgentVersion(1, "A"), new RemovedAgentVersion(2, "B")], tombstone.Versions);
+    }
+
+    [Fact]
+    public void A_tombstone_given_no_versions_remembers_no_hashes()
+    {
+        var tombstone = AgentTombstone.Deleted(Agent.Create(Guid.NewGuid(), "reviewer", Now), 3, Now);
+
+        Assert.Empty(tombstone.Versions);
+    }
 }

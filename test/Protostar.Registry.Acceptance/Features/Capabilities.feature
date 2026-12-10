@@ -36,6 +36,7 @@ Feature: The registry says which features it serves
       | agent-content            |
       | session-agents           |
       | agent-search             |
+      | agent-tombstone-hashes   |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -68,3 +69,4 @@ Feature: The registry says which features it serves
       | agent-content            |
       | session-agents           |
       | agent-search             |
+      | agent-tombstone-hashes   |

@@ -90,7 +90,7 @@ public sealed class AgentQueryService
             _ => query.Where(t => t.ProjectId == null),
         };
 
-        var rows = await query.Select(t => new AgentRemoval(t.Name, t.ProjectId, t.LastVersion, t.RenamedTo, t.RemovedAt)).ToListAsync(cancellationToken);
+        var rows = await query.Select(t => new AgentRemoval(t.Name, t.ProjectId, t.LastVersion, t.RenamedTo, t.RemovedAt, t.Versions)).ToListAsync(cancellationToken);
         return rows.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 }
@@ -131,4 +131,11 @@ public sealed record AgentVersionContent(
     bool Redacted, long Size, byte[] Content);
 
 /// <summary>An agent name the creator deleted or renamed away (an <see cref="AgentTombstone"/>).</summary>
-public sealed record AgentRemoval(string Name, Guid? ProjectId, int LastVersion, string? RenamedTo, DateTimeOffset RemovedAt);
+/// <param name="Name">The removed name.</param>
+/// <param name="ProjectId">Its project; <c>null</c> for a personal agent.</param>
+/// <param name="LastVersion">The agent's last version under this name.</param>
+/// <param name="RenamedTo">The agent's name now, when it was renamed; <c>null</c> when it was deleted.</param>
+/// <param name="RemovedAt">When the name was removed.</param>
+/// <param name="Versions">Each version's content hash under this name (<see cref="AgentTombstone.Versions"/>).</param>
+public sealed record AgentRemoval(
+    string Name, Guid? ProjectId, int LastVersion, string? RenamedTo, DateTimeOffset RemovedAt, IReadOnlyList<RemovedAgentVersion> Versions);
