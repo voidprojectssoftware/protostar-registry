@@ -56,7 +56,7 @@ cat > settings.sh <<'EOF'
 PUBLIC_HOST=registry.example.com   # the public hostname
 KNOWN_PROXY=172.18.0.1             # the proxy's IP address as the registry sees it (see above)
 PORT=8080                          # the port the proxy forwards to on this machine
-TAG=v0.2.0                         # the registry release to run
+TAG=v0.3.0                         # the registry release to run
 EOF
 . ./settings.sh
 ```
