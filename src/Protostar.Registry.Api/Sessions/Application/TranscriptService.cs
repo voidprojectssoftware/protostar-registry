@@ -368,9 +368,10 @@ public sealed class TranscriptService
         var names = uses.Select(u => u.Name).Where(n => !SessionSkills.IsPluginSkill(n)).ToList();
         var projectId = transcript.ProjectId;
         var tombstones = names.Count == 0 ? [] : await _db.SkillTombstones.AsNoTracking()
-            .Where(t => t.CreatorId == ownerId && (t.ProjectId == null || t.ProjectId == projectId) && names.Contains(t.Name))
+            .Where(t => t.CreatorId == ownerId && (t.ProjectId == null || t.ProjectId == projectId)
+                && (names.Contains(t.Name) || (t.RenamedTo != null && names.Contains(t.RenamedTo))))
             .ToListAsync(cancellationToken);
-        var candidates = names.Concat(tombstones.Where(t => t.RenamedTo != null).Select(t => t.RenamedTo!)).Distinct().ToList();
+        var candidates = names.Concat(tombstones.Where(t => t.RenamedTo != null && names.Contains(t.Name)).Select(t => t.RenamedTo!)).Distinct().ToList();
         var skills = candidates.Count == 0 ? [] : await _db.Skills.AsNoTracking()
             .Include(s => s.Versions)
             .Where(s => s.CreatorId == ownerId && (s.ProjectId == null || s.ProjectId == projectId) && candidates.Contains(s.Name))
@@ -421,9 +422,10 @@ public sealed class TranscriptService
         var names = uses.Select(u => u.Name).Where(n => !SessionAgents.IsPluginAgent(n)).ToList();
         var projectId = transcript.ProjectId;
         var tombstones = names.Count == 0 ? [] : await _db.AgentTombstones.AsNoTracking()
-            .Where(t => t.CreatorId == ownerId && (t.ProjectId == null || t.ProjectId == projectId) && names.Contains(t.Name))
+            .Where(t => t.CreatorId == ownerId && (t.ProjectId == null || t.ProjectId == projectId)
+                && (names.Contains(t.Name) || (t.RenamedTo != null && names.Contains(t.RenamedTo))))
             .ToListAsync(cancellationToken);
-        var candidates = names.Concat(tombstones.Where(t => t.RenamedTo != null).Select(t => t.RenamedTo!)).Distinct().ToList();
+        var candidates = names.Concat(tombstones.Where(t => t.RenamedTo != null && names.Contains(t.Name)).Select(t => t.RenamedTo!)).Distinct().ToList();
         var agents = candidates.Count == 0 ? [] : await _db.Agents.AsNoTracking()
             .Where(a => a.CreatorId == ownerId && (a.ProjectId == null || a.ProjectId == projectId) && candidates.Contains(a.Name))
             .ToListAsync(cancellationToken);

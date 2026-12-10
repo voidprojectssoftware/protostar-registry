@@ -156,6 +156,163 @@ public sealed class SessionAgentsTests
     }
 
     [Fact]
+    public void A_renamed_agent_carries_its_current_name()
+    {
+        var agent = AgentWithVersionsAt("migrator", null, Monday);
+        agent.Rename(Owner, "ef-migrator", []);
+        var tombstone = AgentTombstone.Renamed(agent, "migrator", 1, Monday.AddDays(1));
+
+        var used = Assert.Single(Match([NamedUse.Once("migrator", Monday)], null, Monday, [agent], [tombstone]));
+
+        Assert.Equal("migrator", used.Name);
+        Assert.Equal("ef-migrator", used.CurrentName);
+    }
+
+    [Fact]
+    public void A_live_agent_carries_its_name_as_the_current_name()
+    {
+        var reviewer = AgentWithVersionsAt("reviewer", null, Monday);
+
+        Assert.Equal("reviewer", Assert.Single(Match([NamedUse.Once("reviewer", Monday)], null, Monday, [reviewer])).CurrentName);
+    }
+
+    [Fact]
+    public void A_deleted_name_taken_over_after_the_session_by_an_unrelated_agent_still_reads_as_deleted()
+    {
+        // registry#90 finding 1: S6 used tester, tester was deleted, and another machine later pushed a new tester.
+        var old = AgentWithVersionsAt("tester", null, Monday);
+        var tombstone = AgentTombstone.Deleted(old, 1, Monday.AddDays(1));
+        var replacement = Agent.Create(Owner, "tester", Monday.AddDays(2), replacing: tombstone);
+        PushAt(replacement, Monday.AddDays(2));
+
+        // Pushing the new agent drops the tombstone, so it is not passed.
+        var used = Assert.Single(Match([NamedUse.Once("tester", Monday)], null, Monday, [replacement]));
+
+        Assert.True(used.Deleted);
+        Assert.Null(used.AgentId);
+        Assert.Null(used.CurrentName);
+    }
+
+    [Fact]
+    public void A_renamed_away_name_taken_over_after_the_session_does_not_point_at_the_new_agent()
+    {
+        // S1 used deployer, since renamed to ops-deployer; an unrelated deployer was pushed later and dropped the rename
+        // tombstone, so the registry no longer links deployer to ops-deployer and the use reads as deleted.
+        var renamed = AgentWithVersionsAt("deployer", null, Monday);
+        renamed.Rename(Owner, "ops-deployer", []);
+        var tombstone = AgentTombstone.Renamed(renamed, "deployer", 1, Monday.AddDays(1));
+        var replacement = Agent.Create(Owner, "deployer", Monday.AddDays(2), replacing: tombstone);
+        PushAt(replacement, Monday.AddDays(2));
+
+        var used = Assert.Single(Match([NamedUse.Once("deployer", Monday)], null, Monday, [renamed, replacement]));
+
+        Assert.NotEqual(replacement.Id, used.AgentId);
+        Assert.True(used.Deleted);
+    }
+
+    [Fact]
+    public void An_agent_that_took_over_a_removed_name_before_the_session_matches()
+    {
+        var old = AgentWithVersionsAt("tester", null, Monday);
+        var tombstone = AgentTombstone.Deleted(old, 1, Monday.AddHours(1));
+        var replacement = Agent.Create(Owner, "tester", Monday.AddHours(2), replacing: tombstone);
+        PushAt(replacement, Monday.AddHours(2));
+
+        var used = Assert.Single(Match([NamedUse.Once("tester", Monday.AddHours(3))], null, Monday.AddHours(3), [replacement]));
+
+        Assert.Equal(replacement.Id, used.AgentId);
+        Assert.Equal(2, used.Version);
+    }
+
+    [Fact]
+    public void An_agent_that_took_over_a_removed_name_at_the_sessions_end_matches_within_the_grace()
+    {
+        // The session's own SessionEnd push of a recreated agent: the replacement is first pushed seconds after the end.
+        var end = Monday.AddHours(3);
+        var old = AgentWithVersionsAt("tester", null, Monday);
+        var tombstone = AgentTombstone.Deleted(old, 1, Monday.AddHours(1));
+        var replacement = Agent.Create(Owner, "tester", end.AddSeconds(5), replacing: tombstone);
+        PushAt(replacement, end.AddSeconds(5));
+
+        Assert.Equal(replacement.Id, Assert.Single(Match([NamedUse.Once("tester", end)], null, end, [replacement])).AgentId);
+    }
+
+    [Fact]
+    public void An_agent_first_pushed_after_the_session_that_took_over_no_name_still_matches()
+    {
+        // Versions starting at 1: no registry agent had the name before, so it is most likely the session's own agent.
+        var reviewer = AgentWithVersionsAt("reviewer", null, Monday.AddDays(3));
+
+        Assert.Equal(reviewer.Id, Assert.Single(Match([NamedUse.Once("reviewer", Monday)], null, Monday, [reviewer])).AgentId);
+    }
+
+    [Fact]
+    public void An_agent_renamed_into_the_name_after_the_session_does_not_match()
+    {
+        // helper existed during the session under the name "assist", and took the name "reviewer" only later.
+        var other = AgentWithVersionsAt("assist", null, Monday);
+        other.Rename(Owner, "reviewer", []);
+        var renamedInto = AgentTombstone.Renamed(other, "assist", 1, Monday.AddDays(1));
+
+        Assert.Empty(Match([NamedUse.Once("reviewer", Monday)], null, Monday, [other], [renamedInto]));
+    }
+
+    [Fact]
+    public void An_agent_renamed_into_the_name_before_the_session_matches()
+    {
+        var other = AgentWithVersionsAt("assist", null, Monday);
+        other.Rename(Owner, "reviewer", []);
+        var renamedInto = AgentTombstone.Renamed(other, "assist", 1, Monday.AddHours(1));
+
+        Assert.Equal(other.Id, Assert.Single(Match([NamedUse.Once("reviewer", Monday.AddHours(2))], null, Monday.AddHours(2), [other], [renamedInto])).AgentId);
+    }
+
+    [Fact]
+    public void A_rename_tombstone_never_leads_to_an_agent_that_took_over_the_name_after_the_session()
+    {
+        // tester was deleted, a new tester was pushed after the session (dropping that tombstone) and renamed to load-tester.
+        var old = AgentWithVersionsAt("tester", null, Monday);
+        var deleted = AgentTombstone.Deleted(old, 1, Monday.AddDays(1));
+        var replacement = Agent.Create(Owner, "tester", Monday.AddDays(2), replacing: deleted);
+        PushAt(replacement, Monday.AddDays(2));
+        replacement.Rename(Owner, "load-tester", []);
+        var renamed = AgentTombstone.Renamed(replacement, "tester", 2, Monday.AddDays(3));
+
+        var used = Assert.Single(Match([NamedUse.Once("tester", Monday)], null, Monday, [replacement], [renamed]));
+
+        Assert.True(used.Deleted);
+        Assert.Null(used.AgentId);
+    }
+
+    [Fact]
+    public void A_project_agent_that_took_over_after_the_session_reads_as_deleted_rather_than_falling_back_to_the_personal_agent()
+    {
+        // The project had its own tester when the session ran, which Claude Code used over the personal one.
+        var personal = AgentWithVersionsAt("tester", null, Monday);
+        var oldProject = AgentWithVersionsAt("tester", Project, Monday);
+        var tombstone = AgentTombstone.Deleted(oldProject, 1, Monday.AddDays(1));
+        var replacement = Agent.Create(Owner, "tester", Monday.AddDays(2), Project, tombstone);
+        PushAt(replacement, Monday.AddDays(2));
+
+        Assert.True(Assert.Single(Match([NamedUse.Once("tester", Monday)], Project, Monday, [personal, replacement])).Deleted);
+    }
+
+    // The grace cannot be narrowed to the session's machine: a version records no machine (registry#90 finding 3).
+    [Fact]
+    public void A_version_another_machine_pushed_within_the_grace_still_counts()
+    {
+        var reviewer = AgentWithVersionsAt("reviewer", null, Monday, Monday.AddHours(1).AddSeconds(45));
+
+        Assert.Equal(2, Assert.Single(Match([NamedUse.Once("reviewer", Monday.AddHours(1))], null, Monday.AddHours(1), [reviewer])).Version);
+    }
+
+    private static void PushAt(Agent agent, DateTimeOffset at)
+    {
+        var manifest = new AgentManifest { Name = agent.Name, Description = "Test agent." };
+        agent.PushVersion(Owner, manifest, RelativePath.FromTrusted($"{agent.Name}.md"), Encoding.UTF8.GetBytes($"---\nname: {agent.Name}\n---\nat {at:O}"), at);
+    }
+
+    [Fact]
     public void Agents_are_returned_earliest_first_used_first_then_by_name()
     {
         var agents = new[] { AgentWithVersionsAt("b", null, Monday), AgentWithVersionsAt("a", null, Monday), AgentWithVersionsAt("c", null, Monday) };

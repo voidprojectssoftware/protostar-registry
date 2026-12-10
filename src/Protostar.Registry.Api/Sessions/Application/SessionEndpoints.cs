@@ -516,12 +516,14 @@ public sealed record TranscriptSkillsResponse(string Harness, string Key, IReadO
 /// <param name="SkillId">The registry skill it matched; absent when it matched none or was deleted.</param>
 /// <param name="Version">The version inferred to have been used; absent when none had been pushed by then.</param>
 /// <param name="VersionInferred">True when <paramref name="Version"/> is present: it is inferred from push times, never read from the transcript.</param>
-/// <param name="Deleted">True when the skill has since been deleted from the registry.</param>
+/// <param name="Deleted">True when the skill has since been deleted from the registry, or the name was taken over after the use by another skill and the one used can no longer be traced.</param>
+/// <param name="CurrentName">The matched skill's name now; differs from <paramref name="Name"/> when it was renamed since, and absent when it matched none.</param>
 public sealed record TranscriptSkillResponse(
-    string Name, int Uses, DateTimeOffset? FirstUsedAt, DateTimeOffset? LastUsedAt, Guid? SkillId, int? Version, bool VersionInferred, bool Deleted)
+    string Name, int Uses, DateTimeOffset? FirstUsedAt, DateTimeOffset? LastUsedAt, Guid? SkillId, int? Version, bool VersionInferred, bool Deleted,
+    string? CurrentName)
 {
     internal static TranscriptSkillResponse From(SessionSkill s) =>
-        new(s.Name, s.Uses, s.FirstUsedAt, s.LastUsedAt, s.SkillId, s.Version, s.Version is not null, s.Deleted);
+        new(s.Name, s.Uses, s.FirstUsedAt, s.LastUsedAt, s.SkillId, s.Version, s.Version is not null, s.Deleted, s.CurrentName);
 }
 
 /// <summary>The custom agents a transcript used.</summary>
@@ -543,11 +545,12 @@ public sealed record TranscriptAgentsResponse(string Harness, string Key, IReadO
 /// <param name="ProjectId">That agent's project; absent for a personal agent.</param>
 /// <param name="Version">The version inferred to have been used; absent when none had been pushed by the end of the session.</param>
 /// <param name="VersionInferred">True when <paramref name="Version"/> is present: it is inferred from push times, never read from the transcript.</param>
-/// <param name="Deleted">True when the agent has since been deleted from the registry.</param>
+/// <param name="Deleted">True when the agent has since been deleted from the registry, or the name was taken over after the session by another agent and the one used can no longer be traced.</param>
+/// <param name="CurrentName">The matched agent's name now; differs from <paramref name="Name"/> when it was renamed since, and absent when deleted.</param>
 public sealed record TranscriptAgentResponse(
     string Name, int Uses, DateTimeOffset? FirstUsedAt, DateTimeOffset? LastUsedAt, Guid? AgentId, Guid? ProjectId, int? Version,
-    bool VersionInferred, bool Deleted)
+    bool VersionInferred, bool Deleted, string? CurrentName)
 {
     internal static TranscriptAgentResponse From(SessionAgent a) =>
-        new(a.Name, a.Uses, a.FirstUsedAt, a.LastUsedAt, a.AgentId, a.ProjectId, a.Version, a.Version is not null, a.Deleted);
+        new(a.Name, a.Uses, a.FirstUsedAt, a.LastUsedAt, a.AgentId, a.ProjectId, a.Version, a.Version is not null, a.Deleted, a.CurrentName);
 }
