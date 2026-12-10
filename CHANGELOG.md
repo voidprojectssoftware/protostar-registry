@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.2.0...v0.3.0) (2026-12-10)
+
+
+### Features
+
+* **agents:** removed names carry each version's content hash (cli[#141](https://github.com/voidprojectssoftware/protostar-registry/issues/141)) ([#93](https://github.com/voidprojectssoftware/protostar-registry/issues/93)) ([59982ac](https://github.com/voidprojectssoftware/protostar-registry/commit/59982ac8782d3c4cd1783165f7de07b955ee825c))
+* **identity:** plain HTTP on loopback in Development, no chooser for one provider, token-key file mode ([#98](https://github.com/voidprojectssoftware/protostar-registry/issues/98)) ([#99](https://github.com/voidprojectssoftware/protostar-registry/issues/99)) ([f44bd61](https://github.com/voidprojectssoftware/protostar-registry/commit/f44bd61b07f585c996d9214d4ef108f5cd8fa682))
+
+
+### Bug Fixes
+
+* **sessions:** a session's agents and skills match only what held the name then ([#90](https://github.com/voidprojectssoftware/protostar-registry/issues/90)) ([#95](https://github.com/voidprojectssoftware/protostar-registry/issues/95)) ([2471dff](https://github.com/voidprojectssoftware/protostar-registry/commit/2471dffde0eb032864964b051fec279177830958))
+
 ## [0.2.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.1.0...v0.2.0) (2026-11-23)
 
 
