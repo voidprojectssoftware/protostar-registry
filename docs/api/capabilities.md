@@ -9,9 +9,10 @@
   "version": "0.2.0",
   "apiMajors": [1],
   "capabilities": ["skills", "stale-skill-push", "project-skills", "skill-rename", "skill-delete", "skill-tombstones",
-                   "sessions", "transcript-lookup", "transcript-prefix-lookup", "session-skills", "redacted-read",
+                   "skill-tombstone-hashes", "sessions", "transcript-lookup", "transcript-prefix-lookup", "session-skills", "redacted-read",
                    "projects", "memory", "memory-content", "memory-base-versions", "search",
-                   "memory-redacted-read", "agents", "agent-content", "session-agents", "agent-search"]
+                   "memory-redacted-read", "agents", "agent-content", "session-agents", "agent-search",
+                   "agent-tombstone-hashes"]
 }
 ```
 
@@ -59,6 +60,7 @@ be added or dropped unnoticed, and cannot stay listed after its feature is gone.
 | `agent-content` | `GET /v1/agents/{name}/content` returns one version of an agent: `name`, `projectId`, `version`, `description`, `path`, `contentHash`, `pushedAt`, `redacted`, `size` and the file as base64 `content`. `projectId` and `version` select as for skills (omitted: the personal agent, the current version). `redacted=true` returns the file with known secrets replaced by markers, and `size` describes the redacted bytes; `contentHash` is always the stored file's. An agent or version the caller does not have is `404` with problem type `unknown-agent`. |
 | `session-agents` | `GET /v1/transcripts/{harness}/{key}/agents` lists the caller's custom agents the transcript delegated to (Agent or Task tool calls by `subagent_type`; a session's list includes its subagents'), each with `name`, `uses`, `firstUsedAt`, `lastUsedAt`, `agentId`, `projectId` and, when a version had been pushed by two minutes after the session ended (the CLI backs agents up at `SessionEnd`), the inferred `version` with `versionInferred: true`. Names match the session's project first, then personal agents, as Claude Code loads them. Built-in and plugin agent types are never listed. `deleted: true` marks an agent since deleted. |
 | `agent-search` | `GET /v1/search` takes `kind=agent` and searches the caller's custom agents (each one's current file, redacted); a hit has `name`, `version`, `description`, `projectId`, `date` and `snippet`. Without `kind`, search still covers sessions and memory only. |
+| `agent-tombstone-hashes` | Each name in the agent list's `removed` carries `versions`: every version the agent had under that name, as `{version, contentHash}` (the same hash the list gives an agent: SHA-256 of the file's bytes, uppercase hex). A client can tell a copy it has no sync record of is a copy of the removed agent without uploading it. Empty for an agent deleted before this capability. |
 
 ## Adding a capability
 

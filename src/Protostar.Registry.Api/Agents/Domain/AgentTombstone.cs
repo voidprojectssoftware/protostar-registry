@@ -1,3 +1,5 @@
+using Protostar.Registry.Api.Skills;
+
 namespace Protostar.Registry.Api.Agents;
 
 /// <summary>What the registry remembers of an agent name that was deleted or renamed away: its scope, last version and new name.</summary>
@@ -46,26 +48,38 @@ public sealed class AgentTombstone
     /// <summary>When the name was removed.</summary>
     public DateTimeOffset RemovedAt { get; private set; }
 
+    /// <summary>The content hash of each version the agent had under this name, oldest first.</summary>
+    /// <remarks>
+    /// Kept so a client can recognise a copy it has no sync record of (a restored backup, dotfiles, a lost sync history)
+    /// as a copy of the removed agent, by content alone, without uploading it (cli#141, as cli#128 did for skills). Empty
+    /// for a tombstone of an agent deleted before the hashes were kept: those versions are gone.
+    /// </remarks>
+    public IReadOnlyList<RemovedAgentVersion> Versions { get; private set; } = [];
+
     /// <summary>The tombstone for <paramref name="agent"/>, which is about to be deleted.</summary>
     /// <param name="agent">The agent being deleted.</param>
     /// <param name="lastVersion">Its current version number.</param>
     /// <param name="now">When it is deleted.</param>
-    public static AgentTombstone Deleted(Agent agent, int lastVersion, DateTimeOffset now) => For(agent, agent.Name, lastVersion, renamedTo: null, now);
+    /// <param name="versions">Its versions' content hashes (<see cref="Versions"/>).</param>
+    public static AgentTombstone Deleted(Agent agent, int lastVersion, DateTimeOffset now, IReadOnlyList<RemovedAgentVersion>? versions = null) =>
+        For(agent, agent.Name, lastVersion, renamedTo: null, now, versions);
 
     /// <summary>The tombstone for <paramref name="oldName"/>, which <paramref name="agent"/> has just been renamed from.</summary>
     /// <param name="agent">The agent, already carrying its new name.</param>
     /// <param name="oldName">The name it had.</param>
     /// <param name="lastVersion">Its current version number.</param>
     /// <param name="now">When it was renamed.</param>
+    /// <param name="versions">Its versions' content hashes (<see cref="Versions"/>).</param>
     /// <exception cref="ArgumentException"><paramref name="oldName"/> is the agent's name, so nothing was renamed.</exception>
-    public static AgentTombstone Renamed(Agent agent, string oldName, int lastVersion, DateTimeOffset now)
+    public static AgentTombstone Renamed(Agent agent, string oldName, int lastVersion, DateTimeOffset now, IReadOnlyList<RemovedAgentVersion>? versions = null)
     {
         if (oldName == agent.Name)
             throw new ArgumentException("A rename tombstone is for the name the agent no longer has.", nameof(oldName));
-        return For(agent, oldName, lastVersion, agent.Name, now);
+        return For(agent, oldName, lastVersion, agent.Name, now, versions);
     }
 
-    private static AgentTombstone For(Agent agent, string name, int lastVersion, string? renamedTo, DateTimeOffset now) => new()
+    private static AgentTombstone For(
+        Agent agent, string name, int lastVersion, string? renamedTo, DateTimeOffset now, IReadOnlyList<RemovedAgentVersion>? versions) => new()
     {
         Id = Guid.NewGuid(),
         CreatorId = agent.CreatorId,
@@ -74,6 +88,7 @@ public sealed class AgentTombstone
         LastVersion = lastVersion,
         RenamedTo = renamedTo,
         RemovedAt = now,
+        Versions = (versions ?? []).Where(v => v.Number <= lastVersion).OrderBy(v => v.Number).ToList(),
     };
 
     /// <summary>True when a push of this name based on <paramref name="baseVersion"/> came from a copy of the removed agent.</summary>
@@ -86,3 +101,8 @@ public sealed class AgentTombstone
     /// <summary>The agent this name was renamed to has been deleted, so the name now reads as deleted.</summary>
     public void TargetDeleted() => RenamedTo = null;
 }
+
+/// <summary>One version of a removed agent, as its <see cref="AgentTombstone"/> remembers it.</summary>
+/// <param name="Number">The version number.</param>
+/// <param name="ContentHash">That version's content hash (<see cref="Sha256Hash.Of"/> over the file's bytes), uppercase hex.</param>
+public sealed record RemovedAgentVersion(int Number, string ContentHash);

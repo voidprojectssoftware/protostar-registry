@@ -132,6 +132,12 @@ internal static class ApiCapabilities
     /// <summary>Search takes <c>kind=agent</c> and returns the caller's custom agents, with <c>name</c>, <c>version</c> and <c>description</c>, redacted.</summary>
     public const string AgentSearch = "agent-search";
 
+    /// <summary>
+    /// Each name in the agent list's <c>removed</c> carries <c>versions</c>: every version it had under that name, as
+    /// <c>{version, contentHash}</c>, so a client can tell a copy it has no sync record of is a copy of the removed agent.
+    /// </summary>
+    public const string AgentTombstoneHashes = "agent-tombstone-hashes";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -141,6 +147,6 @@ internal static class ApiCapabilities
         Memory, MemoryContent, MemoryBaseVersions,
         Search,
         MemoryRedactedRead,
-        Agents, AgentContent, SessionAgents, AgentSearch,
+        Agents, AgentContent, SessionAgents, AgentSearch, AgentTombstoneHashes,
     ];
 }
