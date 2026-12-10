@@ -32,10 +32,10 @@ ideas are the same; Compose prefixes the volume names with the project name (`do
    docker pull ghcr.io/voidprojectssoftware/protostar-registry:$TAG
    docker rm -f protostar-registry
    ```
-3. Start the registry again. On a home server, run the registry command in
+3. Start the registry again, from the folder you set up in. On a home server, run the registry command in
    [step 6](./home-server.md#6-start-the-registry) again; it reads the tag from `settings.sh`. For the trial,
-   run the registry's `docker run` command from [step 3](./try-it-locally.md#3-start-postgres-the-object-store-and-the-registry)
-   with the tag at the end changed.
+   `cd ~/protostar-try` and run the registry's `docker run` command from
+   [step 3](./try-it-locally.md#3-start-postgres-the-object-store-and-the-registry) with the tag at the end changed.
 4. Check it: `curl -sk https://<address>/v1/meta` shows the new `version`, and `protostar auth status` still
    says you are signed in. The registry applies any database migration by itself when it starts.
 
@@ -48,7 +48,8 @@ object store:
 mkdir -p ~/protostar-backups/$(date +%F) && cd ~/protostar-backups/$(date +%F)
 docker exec protostar-postgres pg_dump -U registry -Fc registry > registry.dump
 docker stop protostar-objectstore
-docker run --rm -v protostar-objectstore:/data:ro -v "$PWD":/backup alpine tar czf /backup/objectstore.tgz -C /data .
+docker run --rm -v protostar-objectstore:/data:ro -v "$PWD":/backup -e OWNER="$(id -u):$(id -g)" alpine \
+  sh -c 'tar czf /backup/objectstore.tgz -C /data . && chown "$OWNER" /backup/objectstore.tgz'
 docker start protostar-objectstore
 ```
 
@@ -89,8 +90,9 @@ current data**, so only do it when that data is lost or unwanted.
    docker volume create protostar-objectstore
    docker run --rm -v protostar-objectstore:/data -v "$PWD":/backup:ro alpine tar xzf /backup/objectstore.tgz -C /data
    ```
-5. Start the object store and the registry with the same `docker run` commands as when you set up, then check
-   `/health` and run `protostar sessions list`.
+5. Go back to the folder you set up in (`~/protostar-registry` on a home server, `~/protostar-try` for the
+   trial), because the registry's command mounts files from it. Start the object store and the registry with
+   the same `docker run` commands as when you set up, then check `/health` and run `protostar sessions list`.
 
 On a home server, the token keys come back with the folder, so everyone stays signed in. The trial on
 [Try it on your machine](./try-it-locally.md) keeps its keys in the `protostar-home` volume instead, which this
