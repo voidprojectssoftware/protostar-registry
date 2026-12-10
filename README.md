@@ -53,6 +53,21 @@ Within a major, `/v1/meta` also lists `capabilities`, names for the features thi
 CLI can ask for a registry upgrade instead of failing on a 404 (see
 [docs/api/capabilities.md](docs/api/capabilities.md)).
 
+## Run your own registry
+
+**[docs/self-hosting](docs/self-hosting/index.md)** starts with "pick your situation" and gives each a short,
+complete path with commands to paste:
+
+| Situation | Guide |
+|---|---|
+| Try it on my machine, nothing else | [Try it on your machine](docs/self-hosting/try-it-locally.md) |
+| My own server on my home network | [A server on your home network](docs/self-hosting/home-server.md) |
+| Reachable from anywhere (public hostname, TLS, reverse proxy) | [Reachable from anywhere](docs/self-hosting/public-server.md) |
+| Develop on the registry | [Develop on the registry](docs/self-hosting/develop.md) |
+
+Then [Upgrade, back up and restore](docs/self-hosting/maintain.md). Every registry outside development needs a
+GitHub OAuth app for sign-in; the guide says which callback URL each path uses.
+
 ## Local development
 
 For the full setup — the GitHub OAuth app, running under Aspire, and signing in with the CLI — see
