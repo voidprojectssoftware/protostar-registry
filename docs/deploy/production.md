@@ -1,5 +1,8 @@
 # Running the registry in production
 
+Setting one up for the first time? [Self-hosting the registry](../self-hosting/index.md) has a step-by-step path
+for each situation. This page is the reference those paths link to.
+
 This is the contract between the registry image and whatever runs it. The reference deployment is
 [`docker-compose.example.yml`](docker-compose.example.yml): the API, Postgres 18 and RustFS 1.0.5 (the same
 versions the Aspire AppHost runs in development), with TLS terminated at a reverse proxy in front.
