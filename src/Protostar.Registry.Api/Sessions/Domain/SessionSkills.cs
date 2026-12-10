@@ -8,10 +8,11 @@ namespace Protostar.Registry.Api.Sessions;
 /// <param name="FirstUsedAt">The earliest invocation's timestamp, when one was recorded.</param>
 /// <param name="LastUsedAt">The latest invocation's timestamp, when one was recorded.</param>
 /// <param name="SkillId">The registry skill the name matched; <c>null</c> when it matched none, or the skill was deleted.</param>
+/// <param name="CurrentName">The matched skill's name now, which differs from <paramref name="Name"/> once it was renamed; <c>null</c> when it matched none.</param>
 /// <param name="Version">The version inferred to be the one used; <c>null</c> when no version had been pushed by then (allowing <see cref="SessionSkills.PushGrace"/>).</param>
-/// <param name="Deleted">True when the name was a registry skill that has since been deleted.</param>
+/// <param name="Deleted">True when the name was a registry skill that has since been deleted, or that another skill took the name over from after the use.</param>
 public sealed record SessionSkill(
-    string Name, int Uses, DateTimeOffset? FirstUsedAt, DateTimeOffset? LastUsedAt, Guid? SkillId, int? Version, bool Deleted);
+    string Name, int Uses, DateTimeOffset? FirstUsedAt, DateTimeOffset? LastUsedAt, Guid? SkillId, string? CurrentName, int? Version, bool Deleted);
 
 /// <summary>Matches the skills a session invoked to the registry skills they were, and infers which version was used.</summary>
 /// <remarks>
@@ -36,6 +37,16 @@ public sealed record SessionSkill(
 /// both went with it. A plugin skill (<c>plugin:skill</c>) never matches: plugins' skills are not pushed to the registry.
 /// </para>
 /// <para>
+/// A live skill matches only if it held the name when it was used, judged against the last use plus
+/// <see cref="PushGrace"/> (the cutoff), since names are reused (registry#90). It did not when it was renamed into the
+/// name after the cutoff (the rename's tombstone dates it), or when it took the name over from a removed skill and was
+/// first pushed after the cutoff (its versions then start above 1). In the second case the session used the removed
+/// skill, so the use reads as deleted: pushing a new skill of a removed name drops the name's tombstone, so the registry
+/// no longer knows whether that skill was deleted or renamed away. A skill whose versions start at 1 and that was never
+/// renamed into its name is taken to have held it, even when first pushed after the session. These are
+/// <see cref="SessionAgents"/>' rules, copied rather than shared (ADR 0003).
+/// </para>
+/// <para>
 /// Matching happens when the skills are read, not when the transcript is parsed, so a skill pushed, renamed or deleted
 /// later, or a session filed under its project later, is always reflected.
 /// </para>
@@ -58,7 +69,7 @@ public static class SessionSkills
     /// <param name="uses">The skills the session invoked.</param>
     /// <param name="projectId">The session's project; <c>null</c> when it is not filed under one.</param>
     /// <param name="skills">The owner's skills that may match, with their versions loaded.</param>
-    /// <param name="tombstones">The owner's removed skill names that may match.</param>
+    /// <param name="tombstones">The owner's removed skill names that may match, and those renamed to a name used (they date renames into it).</param>
     public static IReadOnlyList<SessionSkill> Match(
         IReadOnlyList<NamedUse> uses, Guid? projectId, IReadOnlyList<Skill> skills, IReadOnlyList<SkillTombstone> tombstones)
     {
@@ -75,25 +86,40 @@ public static class SessionSkills
 
     private static SessionSkill Match(NamedUse use, Guid?[] scopes, IReadOnlyList<Skill> skills, IReadOnlyList<SkillTombstone> tombstones)
     {
-        var unmatched = new SessionSkill(use.Name, use.Uses, use.FirstUsedAt, use.LastUsedAt, null, null, false);
+        var unmatched = new SessionSkill(use.Name, use.Uses, use.FirstUsedAt, use.LastUsedAt, null, null, null, false);
         if (IsPluginSkill(use.Name))
             return unmatched;
 
+        var cutoff = use.LastUsedAt + PushGrace;
         foreach (var scope in scopes)
         {
-            if (Find(skills, scope, use.Name) is { } live)
+            var live = Find(skills, scope, use.Name);
+            if (live is not null && !RenamedIntoAfter(live, cutoff, tombstones) && !ReplacedAfter(live, cutoff))
                 return Matched(unmatched, live);
 
             if (tombstones.FirstOrDefault(t => t.ProjectId == scope && t.Name == use.Name) is { } removed)
             {
-                return removed.RenamedTo is { } renamedTo && Find(skills, scope, renamedTo) is { } renamed
+                return removed.RenamedTo is { } renamedTo && Find(skills, scope, renamedTo) is { } renamed && !ReplacedAfter(renamed, cutoff)
                     ? Matched(unmatched, renamed)
                     : unmatched with { Deleted = true };
             }
+
+            // The skill holding the name now took it over from a removed skill after the use, so the session used that one.
+            if (live is not null && ReplacedAfter(live, cutoff))
+                return unmatched with { Deleted = true };
         }
 
         return unmatched;
     }
+
+    // As SessionAgents: the skill took its name from a removed skill (its versions number on from that skill's) and was
+    // first pushed after the cutoff.
+    private static bool ReplacedAfter(Skill skill, DateTimeOffset? cutoff) =>
+        cutoff is { } at && skill.Versions.MinBy(v => v.VersionNumber) is { VersionNumber: > 1 } first && first.CreatedAt > at;
+
+    // As SessionAgents: the skill was renamed into its current name after the cutoff, dated by the old name's tombstone.
+    private static bool RenamedIntoAfter(Skill skill, DateTimeOffset? cutoff, IReadOnlyList<SkillTombstone> tombstones) =>
+        cutoff is { } at && tombstones.Any(t => t.ProjectId == skill.ProjectId && t.RenamedTo == skill.Name && t.RemovedAt > at);
 
     private static Skill? Find(IReadOnlyList<Skill> skills, Guid? scope, string name) =>
         skills.FirstOrDefault(s => s.ProjectId == scope && s.Name == name);
@@ -103,6 +129,6 @@ public static class SessionSkills
         var version = use.LastUsedAt is { } at
             ? skill.Versions.Where(v => v.CreatedAt <= at + PushGrace).MaxBy(v => v.VersionNumber)
             : null;
-        return use with { SkillId = skill.Id, Version = version?.VersionNumber };
+        return use with { SkillId = skill.Id, CurrentName = skill.Name, Version = version?.VersionNumber };
     }
 }

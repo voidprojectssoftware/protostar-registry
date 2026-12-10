@@ -9,10 +9,12 @@ namespace Protostar.Registry.Api.Sessions;
 /// <param name="LastUsedAt">The latest delegation's timestamp, when one was recorded.</param>
 /// <param name="AgentId">The registry agent the name matched; <c>null</c> when the agent was deleted.</param>
 /// <param name="ProjectId">The project of the agent matched; <c>null</c> for a personal agent, or one deleted.</param>
+/// <param name="CurrentName">The matched agent's name now, which differs from <paramref name="Name"/> once it was renamed; <c>null</c> when deleted.</param>
 /// <param name="Version">The version inferred to be the one used; <c>null</c> when none had been pushed by the end of the session (allowing <see cref="SessionAgents.PushGrace"/>).</param>
-/// <param name="Deleted">True when the name was a registry agent that has since been deleted.</param>
+/// <param name="Deleted">True when the name was a registry agent that has since been deleted, or that another agent took the name over from after the session.</param>
 public sealed record SessionAgent(
-    string Name, int Uses, DateTimeOffset? FirstUsedAt, DateTimeOffset? LastUsedAt, Guid? AgentId, Guid? ProjectId, int? Version, bool Deleted);
+    string Name, int Uses, DateTimeOffset? FirstUsedAt, DateTimeOffset? LastUsedAt, Guid? AgentId, Guid? ProjectId, string? CurrentName, int? Version,
+    bool Deleted);
 
 /// <summary>When one version of an agent was pushed: all the version inference needs, without the version's bytes.</summary>
 public sealed record AgentVersionStamp(Guid AgentId, int VersionNumber, DateTimeOffset CreatedAt);
@@ -30,8 +32,20 @@ public sealed record AgentVersionStamp(Guid AgentId, int VersionNumber, DateTime
 /// A name is looked up in the session's project first, then among the owner's personal agents, and the first scope
 /// that knows the name decides: a project agent wins over a personal agent of the same name. That is Claude Code's
 /// order for agents (project <c>.claude/agents/</c> before <c>~/.claude/agents/</c>), the reverse of its order for skills
-/// (ADR 0003). Within a scope a live agent of that name matches; otherwise a removed name does: one renamed away matches
-/// the agent under its new name, and one deleted is reported as deleted, with no agent or version.
+/// (ADR 0003). Within a scope a live agent of that name matches if it held the name when the session ran; otherwise a
+/// removed name does: one renamed away matches the agent under its new name (<see cref="SessionAgent.CurrentName"/>), and
+/// one deleted is reported as deleted, with no agent or version.
+/// </para>
+/// <para>
+/// "Held the name when the session ran" is judged against the end of the session plus <see cref="PushGrace"/> (the
+/// cutoff) from what the registry keeps, since names are reused (registry#90). A live agent did not hold it when it was
+/// renamed into the name after the cutoff (the rename's tombstone dates it), or when it took the name over from a removed
+/// agent and was first pushed after the cutoff (its versions then start above 1). In the second case the session used the
+/// removed agent, so the use reads as deleted: pushing a new agent of a removed name drops the name's tombstone, so the
+/// registry no longer knows whether that agent was deleted or renamed away. An agent whose versions start at 1 and that
+/// was never renamed into its name is taken to have held it, even when first pushed after the session: it is most likely
+/// the session's own agent, backed up later. The same check keeps a rename tombstone from leading to an agent that took
+/// the name over after the session.
 /// </para>
 /// <para>
 /// The version is inferred, never known: it is the newest version pushed no later than <paramref name="endedAt"/> of
@@ -53,17 +67,19 @@ public static class SessionAgents
     /// <remarks>
     /// The capture hook pushes changed agents at <c>SessionEnd</c>, in a detached process, a few seconds after the
     /// session's last line; the session's end is stamped by the client's clock and the version by the registry's. As
-    /// <see cref="SessionSkills.PushGrace"/>, two minutes covers both.
+    /// <see cref="SessionSkills.PushGrace"/>, two minutes covers both. A version another machine pushed within the grace is
+    /// taken as the one used too: versions do not record the machine that pushed them, so the grace cannot be narrowed to
+    /// the session's machine (registry#90).
     /// </remarks>
     public static readonly TimeSpan PushGrace = TimeSpan.FromMinutes(2);
 
     /// <summary>The custom agents among <paramref name="uses"/>, earliest first used first, then by name.</summary>
     /// <param name="uses">The agent types the session delegated to.</param>
     /// <param name="projectId">The session's project; <c>null</c> when it is not filed under one.</param>
-    /// <param name="endedAt">When the session last did anything; <c>null</c> when no line carried a timestamp, which leaves every version unknown.</param>
+    /// <param name="endedAt">When the session last did anything; <c>null</c> when no line carried a timestamp, which leaves every version unknown and takes each agent to have held its name.</param>
     /// <param name="agents">The owner's agents that may match.</param>
-    /// <param name="versions">When each version of those agents was pushed.</param>
-    /// <param name="tombstones">The owner's removed agent names that may match.</param>
+    /// <param name="versions">When each version of those agents was pushed: every version, since the first one tells whether an agent took over a removed name.</param>
+    /// <param name="tombstones">The owner's removed agent names that may match, and those renamed to a name used (they date renames into it).</param>
     public static IReadOnlyList<SessionAgent> Match(
         IReadOnlyList<NamedUse> uses, Guid? projectId, DateTimeOffset? endedAt, IReadOnlyList<Agent> agents,
         IReadOnlyList<AgentVersionStamp> versions, IReadOnlyList<AgentTombstone> tombstones)
@@ -85,17 +101,23 @@ public static class SessionAgents
         NamedUse use, Guid?[] scopes, DateTimeOffset? endedAt, IReadOnlyList<Agent> agents, IReadOnlyList<AgentVersionStamp> versions,
         IReadOnlyList<AgentTombstone> tombstones)
     {
+        var cutoff = endedAt + PushGrace;
         foreach (var scope in scopes)
         {
-            if (Find(agents, scope, use.Name) is { } live)
+            var live = Find(agents, scope, use.Name);
+            if (live is not null && !RenamedIntoAfter(live, cutoff, tombstones) && !ReplacedAfter(live, cutoff, versions))
                 return Matched(use, live, endedAt, versions);
 
             if (tombstones.FirstOrDefault(t => t.ProjectId == scope && t.Name == use.Name) is { } removed)
             {
-                return removed.RenamedTo is { } renamedTo && Find(agents, scope, renamedTo) is { } renamed
+                return removed.RenamedTo is { } renamedTo && Find(agents, scope, renamedTo) is { } renamed && !ReplacedAfter(renamed, cutoff, versions)
                     ? Matched(use, renamed, endedAt, versions)
-                    : new SessionAgent(use.Name, use.Uses, use.FirstUsedAt, use.LastUsedAt, null, null, null, Deleted: true);
+                    : Deleted(use);
             }
+
+            // The agent holding the name now took it over from a removed agent after the session, so the session used that one.
+            if (live is not null && ReplacedAfter(live, cutoff, versions))
+                return Deleted(use);
         }
 
         return null;
@@ -104,11 +126,26 @@ public static class SessionAgents
     private static Agent? Find(IReadOnlyList<Agent> agents, Guid? scope, string name) =>
         agents.FirstOrDefault(a => a.ProjectId == scope && a.Name == name);
 
+    private static SessionAgent Deleted(NamedUse use) =>
+        new(use.Name, use.Uses, use.FirstUsedAt, use.LastUsedAt, null, null, null, null, Deleted: true);
+
+    // True when the agent took its name from a removed agent (its versions number on from that agent's, see
+    // Agent.Create) and was first pushed after the cutoff: it did not exist when the session ran, and the name was another
+    // agent's then. An agent whose versions start at 1 never took over a name, so it may be a session's agent pushed later.
+    private static bool ReplacedAfter(Agent agent, DateTimeOffset? cutoff, IReadOnlyList<AgentVersionStamp> versions) =>
+        cutoff is { } at && versions.Where(v => v.AgentId == agent.Id).MinBy(v => v.VersionNumber) is { VersionNumber: > 1 } first && first.CreatedAt > at;
+
+    // True when the agent was renamed into its current name after the cutoff, so it had another name when the session
+    // ran. A rename leaves a tombstone for the old name whose RenamedTo follows the agent, so the newest one naming the
+    // agent's current name dates the rename into it.
+    private static bool RenamedIntoAfter(Agent agent, DateTimeOffset? cutoff, IReadOnlyList<AgentTombstone> tombstones) =>
+        cutoff is { } at && tombstones.Any(t => t.ProjectId == agent.ProjectId && t.RenamedTo == agent.Name && t.RemovedAt > at);
+
     private static SessionAgent Matched(NamedUse use, Agent agent, DateTimeOffset? endedAt, IReadOnlyList<AgentVersionStamp> versions)
     {
         var version = endedAt is { } at
             ? versions.Where(v => v.AgentId == agent.Id && v.CreatedAt <= at + PushGrace).MaxBy(v => v.VersionNumber)
             : null;
-        return new SessionAgent(use.Name, use.Uses, use.FirstUsedAt, use.LastUsedAt, agent.Id, agent.ProjectId, version?.VersionNumber, Deleted: false);
+        return new SessionAgent(use.Name, use.Uses, use.FirstUsedAt, use.LastUsedAt, agent.Id, agent.ProjectId, agent.Name, version?.VersionNumber, Deleted: false);
     }
 }

@@ -54,6 +54,21 @@ Feature: See which of my custom agents a session used
     When alice asks which agents the session used
     Then the session used only "reviewer", 1 time, deleted from the registry
 
+  Scenario: A name pushed again after the session as a new agent does not take the session over (registry#90)
+    Given alice has pushed the agent "reviewer"
+    And alice has backed up a session that delegated to "reviewer", "general-purpose" and "Plan", with the prompt "go"
+    And alice has deleted the agent "reviewer"
+    And an hour after the session, alice pushed a new, unrelated agent "reviewer"
+    When alice asks which agents the session used
+    Then the session used only "reviewer", 1 time, deleted from the registry
+
+  Scenario: An agent renamed since the session is listed under its name now
+    Given alice has pushed the agent "reviewer"
+    And alice has backed up a session that delegated to "reviewer", "general-purpose" and "Plan", with the prompt "go"
+    And alice has renamed the agent "reviewer" to "code-reviewer"
+    When alice asks which agents the session used
+    Then the session used only "reviewer", now named "code-reviewer", at inferred version 1
+
   Scenario: Another user sees nothing of a session's agents
     Given the user "bob" is signed in
     And alice has pushed the agent "reviewer"

@@ -176,6 +176,74 @@ public sealed class SessionSkillsTests
     }
 
     [Fact]
+    public void A_renamed_skill_carries_its_current_name()
+    {
+        // registry#90: after `skills rename lint lint-js`, the session's lint is lint-js, which is what is installed.
+        var skill = SkillWithVersionsAt("lint", null, Monday);
+        skill.Rename(Owner, "lint-js", []);
+        var tombstone = SkillTombstone.Renamed(skill, "lint", 1, Monday.AddDays(1));
+
+        var used = MatchOne(NamedUse.Once("lint", Monday.AddHours(1)), null, [skill], [tombstone]);
+
+        Assert.Equal("lint", used.Name);
+        Assert.Equal("lint-js", used.CurrentName);
+    }
+
+    [Fact]
+    public void An_unmatched_skill_has_no_current_name()
+    {
+        Assert.Null(MatchOne(NamedUse.Once("lint", Monday), null, []).CurrentName);
+    }
+
+    [Fact]
+    public void A_deleted_name_taken_over_after_the_use_by_an_unrelated_skill_still_reads_as_deleted()
+    {
+        var old = SkillWithVersionsAt("brew", null, Monday);
+        var tombstone = SkillTombstone.Deleted(old, 1, Monday.AddDays(1));
+        var replacement = Skill.Create(Owner, "brew", Monday.AddDays(2), replacing: tombstone);
+        PushAt(replacement, Monday.AddDays(2));
+
+        // Pushing the new skill drops the tombstone, so it is not passed.
+        var used = MatchOne(NamedUse.Once("brew", Monday.AddHours(1)), null, [replacement]);
+
+        Assert.True(used.Deleted);
+        Assert.Null(used.SkillId);
+    }
+
+    [Fact]
+    public void A_skill_that_took_over_a_removed_name_before_the_use_matches()
+    {
+        var old = SkillWithVersionsAt("brew", null, Monday);
+        var tombstone = SkillTombstone.Deleted(old, 1, Monday.AddHours(1));
+        var replacement = Skill.Create(Owner, "brew", Monday.AddHours(2), replacing: tombstone);
+        PushAt(replacement, Monday.AddHours(2));
+
+        var used = MatchOne(NamedUse.Once("brew", Monday.AddHours(3)), null, [replacement]);
+
+        Assert.Equal(replacement.Id, used.SkillId);
+        Assert.Equal(2, used.Version);
+    }
+
+    [Fact]
+    public void A_skill_renamed_into_the_name_after_the_use_does_not_match()
+    {
+        var other = SkillWithVersionsAt("format", null, Monday);
+        other.Rename(Owner, "lint", []);
+        var renamedInto = SkillTombstone.Renamed(other, "format", 1, Monday.AddDays(1));
+
+        var used = MatchOne(NamedUse.Once("lint", Monday.AddHours(1)), null, [other], [renamedInto]);
+
+        Assert.Null(used.SkillId);
+        Assert.False(used.Deleted);
+    }
+
+    private static void PushAt(Skill skill, DateTimeOffset at)
+    {
+        var file = SkillFileContent.Create(RelativePath.FromTrusted("SKILL.md"), Encoding.UTF8.GetBytes($"# {skill.Name} at {at:O}"));
+        skill.PushVersion(Owner, SkillManifest.Empty, [file], at);
+    }
+
+    [Fact]
     public void Results_are_earliest_first_used_first()
     {
         var matched = SessionSkills.Match(

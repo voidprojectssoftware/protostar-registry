@@ -54,6 +54,15 @@ public sealed class AgentUseSteps
         await DateVersionAnHourOnAsync(_agentIds[name], version: 2);
     }
 
+    [Given("an hour after the session, alice pushed a new, unrelated agent {string}")]
+    public async Task GivenAliceLaterPushedANewAgentOfTheName(string name)
+    {
+        // The removed agent's versions numbered from 1, so the new agent of its name starts at 2 and drops the tombstone.
+        var pushed = await PushedAsync(Alice.PushAgentAsync(name));
+        Assert.Equal(2, pushed["version"]!.GetValue<int>());
+        await DateVersionAnHourOnAsync(pushed["agentId"]!.GetValue<Guid>(), version: 2);
+    }
+
     [Given("the capture hook pushed the agent {string} when the session ended")]
     public async Task GivenTheCaptureHookPushedAtSessionEnd(string name) => await GivenAliceHasPushedTheAgent(name);
 
@@ -141,6 +150,15 @@ public sealed class AgentUseSteps
         Assert.True(used["deleted"]!.GetValue<bool>());
         Assert.Null(used["agentId"]);
         Assert.Null(used["version"]);
+    }
+
+    [Then("the session used only {string}, now named {string}, at inferred version {int}")]
+    public void ThenUsedOnlyUnderItsCurrentName(string name, string currentName, int version)
+    {
+        var used = Only(name, 1);
+        Assert.Equal(_agentIds[name], used["agentId"]!.GetValue<Guid>());
+        Assert.Equal(currentName, used["currentName"]!.GetValue<string>());
+        Assert.Equal(version, used["version"]!.GetValue<int>());
     }
 
     [Then("the session's {string} is the project agent, not the personal one")]
