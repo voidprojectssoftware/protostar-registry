@@ -75,9 +75,12 @@ Listing and showing are marked `AllowReadOnlyTokens()`. Every other cluster endp
 
 - Clusters depend on Skills, Agents and Projects, one way. Deleting the module would change none of them.
 - Deleting a cluster deletes its membership rows and no member.
-- A cluster can lose a project without anyone deleting one. When a folder outside git is linked to another project, its
-  old project is removed once nothing is left in it (`ProjectService.ForgetFolderProjectsAsync`), and the membership goes
-  with it. The project the folder moved to does not join by itself.
+- Membership follows the project, not the folder. A folder linked to another project takes its sessions there, and the
+  cluster keeps the project it had, which may now be empty.
+- A cluster can lose a project without anyone deleting one. A shallow clone is filed under a stand-in project until a full
+  clone of the same repo is seen. Its sessions then move to the repo's project and the stand-in is deleted if nothing else
+  is in it (`ProjectService.ForgetFolderProjectsAsync`). Its membership goes with it, and the repo's project does not join
+  by itself.
 - Membership has no history: a cluster does not say what was in it before.
 
 ## Options considered

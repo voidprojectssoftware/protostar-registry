@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Agents;
+using Protostar.Registry.Api.Clusters;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Memory;
 using Protostar.Registry.Api.Projects;
@@ -16,7 +17,8 @@ namespace Protostar.Registry.Api.Infrastructure;
 /// <see cref="AgentTombstone"/>s, the sessions feature
 /// (<see cref="Machine"/>, <see cref="Transcript"/>, <see cref="TranscriptChunk"/>; their bytes live in blob storage), the
 /// <see cref="Project"/> aggregate (<see cref="Project"/>, <see cref="ProjectKey"/>), the <see cref="MemoryFile"/> aggregate
-/// (<see cref="MemoryFile"/>, <see cref="MemoryFileVersion"/>, <see cref="MemoryFileCopy"/>), the search index's
+/// (<see cref="MemoryFile"/>, <see cref="MemoryFileVersion"/>, <see cref="MemoryFileCopy"/>), the <see cref="Cluster"/> aggregate
+/// (<see cref="Cluster"/>, <see cref="ClusterMember"/>), the search index's
 /// <see cref="SearchEntry"/> rows, plus OpenIddict's own tables
 /// (applications, authorizations, scopes, tokens), added to the model by the <c>UseOpenIddict()</c> call
 /// configured on the context options. As the infrastructure boundary it applies each feature's
@@ -43,6 +45,8 @@ public sealed class RegistryDbContext(DbContextOptions<RegistryDbContext> option
     public DbSet<AgentVersion> AgentVersions => Set<AgentVersion>();
 
     public DbSet<AgentTombstone> AgentTombstones => Set<AgentTombstone>();
+
+    public DbSet<Cluster> Clusters => Set<Cluster>();
 
     public DbSet<Machine> Machines => Set<Machine>();
 

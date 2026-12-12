@@ -38,6 +38,7 @@ Feature: The registry says which features it serves
       | agent-search             |
       | agent-tombstone-hashes   |
       | access-tokens            |
+      | clusters                 |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -72,3 +73,4 @@ Feature: The registry says which features it serves
       | agent-search             |
       | agent-tombstone-hashes   |
       | access-tokens            |
+      | clusters                 |

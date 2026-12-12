@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using OpenIddict.Abstractions;
 using Protostar.Registry.Api;
 using Protostar.Registry.Api.Agents;
+using Protostar.Registry.Api.Clusters;
 using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
@@ -103,6 +104,7 @@ builder.Services.AddScoped<SkillChangeService>();
 builder.Services.AddScoped<AgentPushService>();
 builder.Services.AddScoped<AgentQueryService>();
 builder.Services.AddScoped<AgentChangeService>();
+builder.Services.AddScoped<ClusterService>();
 
 // Sessions: transcript bookkeeping in Postgres, transcript bytes in any S3-compatible object store
 // (RustFS under Aspire, which sets ObjectStore__* for the API).
@@ -257,6 +259,7 @@ app.MapLoginEndpoints();
 app.MapAccessTokenEndpoints();
 app.MapSkillEndpoints();
 app.MapAgentEndpoints();
+app.MapClusterEndpoints();
 app.MapSessionEndpoints();
 app.MapProjectEndpoints();
 app.MapMemoryEndpoints();
