@@ -16,6 +16,8 @@ public sealed class SecretRedactorTests
     public static TheoryData<string, string, string> Secrets() => new()
     {
         // type, secret as it appears, the text around it ({0} is the secret)
+        { "protostar-token", "protostar" + "_pat_" + Alnum36 + "ABCDEFG", "PROTOSTAR value {0} here" },
+        { "protostar-token", "protostar" + "_pat_" + Alnum36 + "ABCDEFG", "escaped\\n{0}\\n" },
         { "github-token", "gh" + "p_" + Alnum36, "my token {0} please" },
         { "github-token", "gh" + "s_" + Alnum36, "{0}" },
         { "github-token", "github" + "_pat_" + Repeat("11ABCDEFG0_", 82), "use {0} for the API" },

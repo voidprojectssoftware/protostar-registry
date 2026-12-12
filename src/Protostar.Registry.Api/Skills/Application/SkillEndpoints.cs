@@ -1,3 +1,4 @@
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using System.Globalization;
 using System.Security.Claims;
@@ -92,6 +93,7 @@ public static class SkillEndpoints
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
 
         group.MapGet("", ListAsync)
+            .AllowReadOnlyTokens()
             .WithName("ListSkills")
             .WithSummary("List my skills")
             .WithDescription(
@@ -110,6 +112,7 @@ public static class SkillEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized);
 
         group.MapGet("/{name}/files", GetFilesAsync)
+            .AllowReadOnlyTokens()
             .WithName("GetSkillFiles")
             .WithSummary("Download a skill version")
             .WithDescription(

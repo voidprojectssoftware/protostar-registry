@@ -10,7 +10,7 @@ using Protostar.Registry.Api.Skills;
 namespace Protostar.Registry.Api.Infrastructure;
 
 /// <summary>
-/// The registry database and unit of work. Holds <see cref="User"/> and the <see cref="Skill"/> aggregate
+/// The registry database and unit of work. Holds <see cref="User"/> with their <see cref="AccessToken"/>s, and the <see cref="Skill"/> aggregate
 /// (<see cref="Skill"/>, <see cref="SkillVersion"/>, <see cref="SkillFile"/>) with the <see cref="SkillTombstone"/>s of
 /// removed skill names, the <see cref="Agent"/> aggregate (<see cref="Agent"/>, <see cref="AgentVersion"/>) with its
 /// <see cref="AgentTombstone"/>s, the sessions feature
@@ -27,6 +27,8 @@ namespace Protostar.Registry.Api.Infrastructure;
 public sealed class RegistryDbContext(DbContextOptions<RegistryDbContext> options) : DbContext(options)
 {
     public DbSet<User> Users => Set<User>();
+
+    public DbSet<AccessToken> AccessTokens => Set<AccessToken>();
 
     public DbSet<Skill> Skills => Set<Skill>();
 

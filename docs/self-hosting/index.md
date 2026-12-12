@@ -16,7 +16,8 @@ anyone can reach. Pick the situation that matches yours and follow that page fro
 | Run it on a public hostname, reachable from anywhere | [Reachable from anywhere](./public-server.md) | The above, plus a domain name and a reverse proxy with a TLS certificate |
 | Change the registry's code | [Develop on the registry](./develop.md) | The .NET 10 SDK and Docker |
 
-When it is running, [Upgrade, back up and restore](./maintain.md) covers looking after it.
+When it is running, [Upgrade, back up and restore](./maintain.md) covers looking after it, and
+[Run it in a container](./containers.md) connects an agent in a container to it with an access token.
 
 ## What a registry is made of
 

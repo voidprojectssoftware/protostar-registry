@@ -28,6 +28,9 @@ internal sealed class RegistryDocumentTransformer : IOpenApiDocumentTransformer
                 flow with PKCE (S256) and send the resulting access token as `Authorization: Bearer <token>`.
                 The provider's metadata is at [`/.well-known/openid-configuration`](/.well-known/openid-configuration).
 
+                A machine without a browser sends an access token instead, created at `POST /v1/access-tokens`, in the
+                same header. A read-only one is answered `403` by every endpoint that can change something.
+
                 Endpoints that need a token list it under **security** and answer `401` without one.
 
                 ## Compatibility
@@ -83,6 +86,11 @@ internal sealed class RegistryDocumentTransformer : IOpenApiDocumentTransformer
             },
             new()
             {
+                Name = ApiTags.AccessTokens,
+                Description = "Tokens for machines without a browser, such as containers. Managing them needs a signed-in client.",
+            },
+            new()
+            {
                 Name = ApiTags.OAuth,
                 Description = "OAuth 2.0 and OpenID Connect protocol endpoints. Clients normally reach these through an OIDC library " +
                     "configured from the discovery document, not by hand.",
@@ -111,4 +119,5 @@ internal static class ApiTags
     public const string Search = "Search";
     public const string OAuth = "OAuth and OpenID Connect";
     public const string SignIn = "Sign-in pages";
+    public const string AccessTokens = "Access tokens";
 }

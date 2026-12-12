@@ -211,6 +211,7 @@ public static partial class SecretRedactor
         yield return new("azure-client-secret", AzureClientSecret(), Prefilter.AnyOf(StringComparison.Ordinal, "Q~"));
         yield return new("aws-access-key", AwsAccessKey(), none);
         yield return new("aws-secret-key", AwsSecretKey(), none, "secret");
+        yield return new("protostar-token", ProtostarToken(), none);
         yield return new("github-token", GitHubToken(), none);
         yield return new("anthropic-key", AnthropicKey(), none);
         yield return new("openai-key", OpenAiKey(), none);
@@ -277,6 +278,11 @@ public static partial class SecretRedactor
     // AWS secret access keys have no prefix, only a length (40), so only one assigned to a name that says what it is.
     [GeneratedRegex(@"(?i)\baws_?secret(?:_?access)?_?key[""']?\s*[:=]\s*[""']?(?<secret>[A-Za-z0-9/+]{40})(?![A-Za-z0-9/+])", Options, MatchTimeoutMilliseconds)]
     private static partial Regex AwsSecretKey();
+
+    // The registry's own access tokens (Identity's AccessTokenSecret). The prefix is distinctive enough to need no boundary
+    // before it, so one after an escaped newline (\nprotostar_pat_...) is caught too, and so is one cut short.
+    [GeneratedRegex(@"protostar_pat_[A-Za-z0-9]{16,}", Options, MatchTimeoutMilliseconds)]
+    private static partial Regex ProtostarToken();
 
     // GitHub tokens: classic personal (ghp_), OAuth (gho_), user-to-server (ghu_), server-to-server (ghs_), refresh
     // (ghr_), and fine-grained personal tokens (github_pat_). A classic token's body is letters and digits only, so it

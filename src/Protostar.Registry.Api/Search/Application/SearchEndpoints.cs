@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Security.Claims;
 using OpenIddict.Abstractions;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Skills;
 using static OpenIddict.Abstractions.OpenIddictConstants;
@@ -40,6 +41,7 @@ public static class SearchEndpoints
         app.MapGet("/v1/search", SearchAsync)
             .RequireAuthorization(SkillEndpoints.Policy)
             .WithTags(ApiTags.Search)
+            .AllowReadOnlyTokens()
             .WithName("Search")
             .WithSummary("Search my sessions, memory and agents")
             .WithDescription(SearchDescription)
