@@ -1,3 +1,4 @@
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Skills;
 
 namespace Protostar.Registry.Api.Identity;
@@ -18,9 +19,6 @@ public sealed class AccessToken
 
     /// <summary>The longest lifetime a token may be given. There is no token without an end.</summary>
     public static readonly TimeSpan MaxLifetime = TimeSpan.FromDays(365);
-
-    /// <summary>The longest name.</summary>
-    public const int MaxNameLength = 64;
 
     private AccessToken()
     {
@@ -83,10 +81,7 @@ public sealed class AccessToken
     /// <summary>Why <paramref name="name"/> cannot name a token, or <c>null</c> when it can.</summary>
     /// <remarks>Plain characters only: the name becomes a machine name, which ends up in conflict copies' file names.</remarks>
     public static string? NameProblem(string? name) =>
-        name is { Length: > 0 and <= MaxNameLength } && char.IsAsciiLetterOrDigit(name[0]) &&
-        name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-')
-            ? null
-            : $"A token's name is 1 to {MaxNameLength} letters, digits, '.', '_' or '-', starting with a letter or digit.";
+        PlainName.IsValid(name) ? null : $"A token's name is {PlainName.Rule}.";
 
     /// <summary>Why a token cannot live for <paramref name="lifetime"/>, or <c>null</c> when it can.</summary>
     public static string? LifetimeProblem(TimeSpan lifetime) =>

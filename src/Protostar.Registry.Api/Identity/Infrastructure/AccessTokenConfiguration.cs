@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Skills;
 
 namespace Protostar.Registry.Api.Identity;
@@ -11,7 +12,7 @@ public sealed class AccessTokenConfiguration : IEntityTypeConfiguration<AccessTo
     {
         builder.HasKey(t => t.Id);
         builder.Property(t => t.Id).ValueGeneratedNever();
-        builder.Property(t => t.Name).HasMaxLength(AccessToken.MaxNameLength).IsRequired();
+        builder.Property(t => t.Name).HasMaxLength(PlainName.MaxLength).IsRequired();
         builder.Property(t => t.Hash)
             .HasConversion(h => h.Value, v => Sha256Hash.FromTrusted(v))
             .HasMaxLength(64)

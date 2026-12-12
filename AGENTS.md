@@ -75,6 +75,7 @@ bounded context or a larger team makes it pay off.
 src/Protostar.Registry.Api/
   Common/          # shared kernel: AggregateRoot, IDomainEvent
   Skills/          # the Skills feature: aggregate + value objects + policy + events + service + endpoints + EF config
+  Clusters/        # named groups of skills, agents and projects, which do not know about it (ADR 0005)
   Identity/        # the Identity feature: User, auth/OIDC endpoints, EF config
   Infrastructure/  # cross-cutting persistence: RegistryDbContext (unit of work) + Migrations
 ```

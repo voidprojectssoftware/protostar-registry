@@ -145,6 +145,12 @@ internal static class ApiCapabilities
     /// </summary>
     public const string AccessTokens = "access-tokens";
 
+    /// <summary>
+    /// Clusters (ADR 0005): named groups of personal skills, personal agents and projects. List, show, create, rename and delete
+    /// them (<c>/v1/clusters</c>), and add and remove members (<c>POST /v1/clusters/{name}/members</c>, <c>/members/remove</c>).
+    /// </summary>
+    public const string Clusters = "clusters";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -156,5 +162,6 @@ internal static class ApiCapabilities
         MemoryRedactedRead,
         Agents, AgentContent, SessionAgents, AgentSearch, AgentTombstoneHashes,
         AccessTokens,
+        Clusters,
     ];
 }

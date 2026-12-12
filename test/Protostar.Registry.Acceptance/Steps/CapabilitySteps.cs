@@ -53,6 +53,7 @@ public sealed class CapabilitySteps
             ["agent-search"] = UseAgentSearchAsync,
             ["agent-tombstone-hashes"] = UseAgentTombstoneHashesAsync,
             ["access-tokens"] = UseAccessTokensAsync,
+            ["clusters"] = UseClustersAsync,
         };
     }
 
@@ -344,6 +345,18 @@ public sealed class CapabilitySteps
         var hit = Assert.Single((await user.GetJsonAsync("/v1/search?q=flamingo&kind=agent")).AsArray())!;
         Assert.Equal("agent", hit["kind"]!.GetValue<string>());
         Assert.Equal("probe", hit["name"]!.GetValue<string>());
+    }
+
+    private static async Task UseClustersAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSkillAsync("probe"), HttpStatusCode.Created);
+        await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/clusters", new { name = "probe" }), HttpStatusCode.Created);
+        await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/clusters/probe/members", new { items = new[] { new { name = "probe" } } }), HttpStatusCode.OK);
+        await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/clusters/probe/rename", new { newName = "renamed" }), HttpStatusCode.OK);
+        Assert.Equal("probe", Assert.Single((await user.GetJsonAsync("/v1/clusters/renamed"))["skills"]!.AsArray())!["name"]!.GetValue<string>());
+        await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/clusters/renamed/members/remove", new { items = new[] { new { name = "probe" } } }), HttpStatusCode.OK);
+        Assert.Equal(HttpStatusCode.NoContent, (await user.Http.DeleteAsync("/v1/clusters/renamed")).StatusCode);
+        Assert.Empty((await user.GetJsonAsync("/v1/clusters")).AsArray());
     }
 
     private async Task UseAccessTokensAsync(RegistryUser user)

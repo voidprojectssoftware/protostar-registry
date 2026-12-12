@@ -368,6 +368,61 @@ namespace Protostar.Registry.Api.Migrations
                     b.ToTable("AgentVersions");
                 });
 
+            modelBuilder.Entity("Protostar.Registry.Api.Clusters.Cluster", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("Clusters");
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Clusters.ClusterMember", b =>
+                {
+                    b.Property<Guid>("ClusterId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("AgentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("SkillId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("ClusterId", "ItemId");
+
+                    b.HasIndex("AgentId");
+
+                    b.HasIndex("ProjectId");
+
+                    b.HasIndex("SkillId");
+
+                    b.ToTable("ClusterMembers", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ClusterMembers_OneItem", "num_nonnulls(\"SkillId\", \"AgentId\", \"ProjectId\") = 1 AND \"ItemId\" = COALESCE(\"SkillId\", \"AgentId\", \"ProjectId\")");
+                        });
+                });
+
             modelBuilder.Entity("Protostar.Registry.Api.Identity.AccessToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1160,6 +1215,39 @@ namespace Protostar.Registry.Api.Migrations
                     b.Navigation("PushedBy");
                 });
 
+            modelBuilder.Entity("Protostar.Registry.Api.Clusters.Cluster", b =>
+                {
+                    b.HasOne("Protostar.Registry.Api.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Clusters.ClusterMember", b =>
+                {
+                    b.HasOne("Protostar.Registry.Api.Agents.Agent", null)
+                        .WithMany()
+                        .HasForeignKey("AgentId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Protostar.Registry.Api.Clusters.Cluster", null)
+                        .WithMany("Members")
+                        .HasForeignKey("ClusterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Protostar.Registry.Api.Projects.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Protostar.Registry.Api.Skills.Skill", null)
+                        .WithMany()
+                        .HasForeignKey("SkillId")
+                        .OnDelete(DeleteBehavior.Cascade);
+                });
+
             modelBuilder.Entity("Protostar.Registry.Api.Identity.AccessToken", b =>
                 {
                     b.HasOne("Protostar.Registry.Api.Identity.User", null)
@@ -1359,6 +1447,11 @@ namespace Protostar.Registry.Api.Migrations
             modelBuilder.Entity("Protostar.Registry.Api.Agents.Agent", b =>
                 {
                     b.Navigation("Versions");
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Clusters.Cluster", b =>
+                {
+                    b.Navigation("Members");
                 });
 
             modelBuilder.Entity("Protostar.Registry.Api.Memory.MemoryFile", b =>
