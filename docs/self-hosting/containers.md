@@ -30,12 +30,14 @@ FROM debian:stable-slim
 RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates \
  && curl -fsSL https://github.com/voidprojectssoftware/protostar-cli/releases/latest/download/protostar-linux-x64 \
       -o /usr/local/bin/protostar \
- && chmod +x /usr/local/bin/protostar \
- && mkdir -p /root/.claude
+ && chmod +x /usr/local/bin/protostar
 ```
 
-The binary needs glibc, so Alpine does not work. protostar looks for Claude Code's folder, `~/.claude`, and does
-nothing without it: create it, as here, when Claude Code has not run in the image yet.
+The binary needs glibc, so Alpine does not work.
+
+Add Claude Code to the image too. It does not have to run first: protostar 0.5.0 and later only needs `claude` on `PATH`, or `CLAUDE_CONFIG_DIR`
+set to the folder to use, and creates that folder. With neither, and no `~/.claude`, `protostar sync` exits `1` and says
+what to do. Versions before 0.5.0 bring nothing and still exit `0`: add `mkdir -p /root/.claude` to the image for those.
 
 Never put the token in the image: anyone who can pull the image could read it.
 
