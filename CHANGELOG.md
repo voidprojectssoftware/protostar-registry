@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.4.0...v0.5.0) (2026-12-12)
+
+
+### Features
+
+* **clusters:** group skills, agents and projects under a name (protostar-cli[#159](https://github.com/voidprojectssoftware/protostar-registry/issues/159)) ([#105](https://github.com/voidprojectssoftware/protostar-registry/issues/105)) ([e9e23b2](https://github.com/voidprojectssoftware/protostar-registry/commit/e9e23b2ebdb0356c166ed3e03dc8bcb045089bf9))
+
+## [0.4.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.3.0...v0.4.0) (2026-12-12)
+
+
+### Features
+
+* **identity:** access tokens for machines without a browser (protostar-cli[#158](https://github.com/voidprojectssoftware/protostar-registry/issues/158)) ([#102](https://github.com/voidprojectssoftware/protostar-registry/issues/102)) ([cc08441](https://github.com/voidprojectssoftware/protostar-registry/commit/cc08441fb27f00553048d1b653cd9f7b502fb670))
+
 ## [0.3.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.2.0...v0.3.0) (2026-12-10)
 
 

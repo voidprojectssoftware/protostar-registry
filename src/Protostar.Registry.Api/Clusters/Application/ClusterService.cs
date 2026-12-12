@@ -1,0 +1,268 @@
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Protostar.Registry.Api.Infrastructure;
+
+namespace Protostar.Registry.Api.Clusters;
+
+/// <summary>Application service for a user's clusters: reading them, and changing their names and members (ADR 0005).</summary>
+/// <remarks>Everything is scoped to the owner, so another user's cluster or item answers as missing.</remarks>
+public sealed class ClusterService
+{
+    // A request retries when another one changed the same members, or deleted what it was adding, between its read and its save.
+    private const int Attempts = 3;
+
+    // How many projects to name when an item is not found.
+    private const int MaxSuggestions = 5;
+
+    private readonly RegistryDbContext _db;
+
+    public ClusterService(RegistryDbContext db) => _db = db;
+
+    /// <summary>The owner's clusters with their members, by name.</summary>
+    public async Task<IReadOnlyList<ClusterView>> ListAsync(Guid ownerId, CancellationToken cancellationToken)
+    {
+        var clusters = await _db.Clusters.AsNoTracking().Include(c => c.Members).Where(c => c.OwnerId == ownerId).ToListAsync(cancellationToken);
+        var items = await ItemsAsync(ownerId, cancellationToken);
+        return clusters.OrderBy(c => c.Name, StringComparer.Ordinal).Select(c => ClusterView.Of(c, items)).ToList();
+    }
+
+    /// <summary>One cluster with its members.</summary>
+    public async Task<ClusterResult> GetAsync(Guid ownerId, string name, CancellationToken cancellationToken) =>
+        await _db.Clusters.AsNoTracking().Include(c => c.Members).SingleOrDefaultAsync(c => c.OwnerId == ownerId && c.Name == name, cancellationToken) is { } cluster
+            ? ClusterResult.Ok(ClusterView.Of(cluster, await ItemsAsync(ownerId, cancellationToken)))
+            : ClusterResult.NotFound(name);
+
+    /// <summary>Creates an empty cluster.</summary>
+    public async Task<ClusterResult> CreateAsync(Guid ownerId, string? name, CancellationToken cancellationToken)
+    {
+        if (Cluster.NameProblem(name) is { } problem)
+            return ClusterResult.Fail(ClusterError.Invalid, problem);
+        // A sign-in outlives a database that was reset.
+        if (!await _db.Users.AnyAsync(u => u.Id == ownerId, cancellationToken))
+            return ClusterResult.Fail(ClusterError.UnknownOwner, "The signed-in user no longer exists.");
+
+        var cluster = _db.Clusters.Add(Cluster.Create(ownerId, name!, DateTimeOffset.UtcNow)).Entity;
+        return await SaveNameAsync(cluster, cancellationToken) ?? ClusterResult.Ok(ClusterView.Of(cluster, []));
+    }
+
+    /// <summary>Renames a cluster. Its members stay.</summary>
+    public async Task<ClusterResult> RenameAsync(Guid ownerId, string name, string? newName, CancellationToken cancellationToken)
+    {
+        if (Cluster.NameProblem(newName) is { } problem)
+            return ClusterResult.Fail(ClusterError.Invalid, problem);
+        if (await LoadAsync(ownerId, name, cancellationToken) is not { } cluster)
+            return ClusterResult.NotFound(name);
+
+        cluster.Rename(newName!);
+        return await SaveNameAsync(cluster, cancellationToken) ?? ClusterResult.Ok(ClusterView.Of(cluster, await ItemsAsync(ownerId, cancellationToken)));
+    }
+
+    /// <summary>Deletes a cluster and none of its members. Returns whether there was one.</summary>
+    public async Task<bool> DeleteAsync(Guid ownerId, string name, CancellationToken cancellationToken) =>
+        await _db.Clusters.Where(c => c.OwnerId == ownerId && c.Name == name).ExecuteDeleteAsync(cancellationToken) > 0;
+
+    /// <summary>Adds every item <paramref name="references"/> names, or none when one of them cannot be added.</summary>
+    /// <remarks>An item that is a member already is reported as unchanged.</remarks>
+    public Task<ClusterResult> AddAsync(Guid ownerId, string name, IReadOnlyList<ClusterItemReference> references, CancellationToken cancellationToken) =>
+        ChangeMembersAsync(ownerId, name, async (cluster, items) =>
+        {
+            var chosen = new List<ClusterItem>();
+            foreach (var reference in references)
+            {
+                var matches = items.Where(reference.Matches).ToList();
+                if (matches.Count != 1)
+                    return matches.Count > 1 ? ClusterResult.Ambiguous(reference, matches, items) : await MissingAsync(ownerId, reference, items, cancellationToken);
+                chosen.Add(matches[0]);
+            }
+
+            var added = chosen.DistinctBy(i => i.Id).ToLookup(i => cluster.Add(i.Kind, i.Id));
+            return ClusterResult.Ok(ClusterView.Of(cluster, items), [.. added[true]], [.. added[false].Select(i => new ClusterItemReference(i.Kind, i.Name))]);
+        }, cancellationToken);
+
+    /// <summary>Removes every item <paramref name="references"/> names, or none when one of them is ambiguous.</summary>
+    /// <remarks>
+    /// Names are looked up among the members only. One that names no member is reported as unchanged, whether or not such
+    /// an item exists: a deleted item left the cluster by itself.
+    /// </remarks>
+    public Task<ClusterResult> RemoveAsync(Guid ownerId, string name, IReadOnlyList<ClusterItemReference> references, CancellationToken cancellationToken) =>
+        ChangeMembersAsync(ownerId, name, (cluster, items) =>
+        {
+            var members = items.Where(i => cluster.Contains(i.Id)).ToList();
+            var (removed, unchanged) = (new List<ClusterItem>(), new List<ClusterItemReference>());
+            foreach (var reference in references.Distinct())
+            {
+                var matches = members.Where(reference.Matches).ToList();
+                if (matches.Count > 1)
+                    return Task.FromResult(ClusterResult.Ambiguous(reference, matches, members));
+                if (matches.Count == 0)
+                    unchanged.Add(reference);
+                else if (cluster.Remove(matches[0].Id))
+                    removed.Add(matches[0]);
+            }
+
+            return Task.FromResult(ClusterResult.Ok(ClusterView.Of(cluster, items), removed, unchanged));
+        }, cancellationToken);
+
+    /// <summary>Runs <paramref name="change"/> on the loaded cluster and the owner's items, and saves it unless it failed.</summary>
+    private async Task<ClusterResult> ChangeMembersAsync(
+        Guid ownerId, string name, Func<Cluster, IReadOnlyList<ClusterItem>, Task<ClusterResult>> change, CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            if (await LoadAsync(ownerId, name, cancellationToken) is not { } cluster)
+                return ClusterResult.NotFound(name);
+
+            var result = await change(cluster, await ItemsAsync(ownerId, cancellationToken));
+            if (result.Error is not null)
+                return result;
+
+            try
+            {
+                await _db.SaveChangesRacingAsync(cancellationToken);
+                return result;
+            }
+            catch (DbUpdateException ex) when (attempt < Attempts && (ex is DbUpdateConcurrencyException ||
+                ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation or PostgresErrorCodes.ForeignKeyViolation }))
+            {
+                // Another request added or removed the same member first, or deleted the cluster or the item. Look again.
+                _db.ChangeTracker.Clear();
+            }
+        }
+    }
+
+    /// <summary>Saves a new or renamed cluster; the failure when its name was taken or it was deleted meanwhile, else <c>null</c>.</summary>
+    private async Task<ClusterResult?> SaveNameAsync(Cluster cluster, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _db.SaveChangesRacingAsync(cancellationToken);
+            return null;
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return ClusterResult.Fail(ClusterError.NameTaken, $"You already have a cluster named '{cluster.Name}'.");
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return ClusterResult.Fail(ClusterError.NotFound, "The cluster was deleted meanwhile.");
+        }
+    }
+
+    /// <summary>Why nothing that can be a member fits <paramref name="reference"/>: it is in a project, or the user has no such item.</summary>
+    private async Task<ClusterResult> MissingAsync(Guid ownerId, ClusterItemReference reference, IReadOnlyList<ClusterItem> items, CancellationToken cancellationToken)
+    {
+        var (kind, name) = reference;
+        var inProjects = new HashSet<Guid>();
+        if (kind is null or ClusterItemKind.Skill)
+            inProjects.UnionWith(await _db.Skills.Where(s => s.CreatorId == ownerId && s.Name == name && s.ProjectId != null).Select(s => s.ProjectId!.Value).ToListAsync(cancellationToken));
+        if (kind is null or ClusterItemKind.Agent)
+            inProjects.UnionWith(await _db.Agents.Where(a => a.CreatorId == ownerId && a.Name == name && a.ProjectId != null).Select(a => a.ProjectId!.Value).ToListAsync(cancellationToken));
+
+        var projects = items.Where(i => i.Kind == ClusterItemKind.Project).ToList();
+        var holding = projects.Where(p => inProjects.Contains(p.Id)).ToList();
+        if (holding.Count > 0)
+        {
+            return ClusterResult.Fail(
+                ClusterError.ItemInProject,
+                $"'{name}' belongs to the project {string.Join(" and the project ", holding.Select(p => p.Name))}. A project's skills and agents come with it, so add the project instead.",
+                reference, ClusterCandidate.Of(holding, items));
+        }
+
+        var what = kind switch
+        {
+            ClusterItemKind.Skill => "personal skill",
+            ClusterItemKind.Agent => "personal agent",
+            ClusterItemKind.Project => "project",
+            _ => "personal skill, personal agent or project",
+        };
+        // A project's name is often a whole remote URL, so someone who typed part of it is told the rest.
+        var close = kind is null or ClusterItemKind.Project
+            ? projects.Where(p => p.Name.Contains(name, StringComparison.OrdinalIgnoreCase)).Take(MaxSuggestions).ToList()
+            : [];
+        return ClusterResult.Fail(ClusterError.ItemNotFound, $"You have no {what} named '{name}'.", reference, ClusterCandidate.Of(close, items));
+    }
+
+    private Task<Cluster?> LoadAsync(Guid ownerId, string name, CancellationToken cancellationToken) =>
+        _db.Clusters.Include(c => c.Members).SingleOrDefaultAsync(c => c.OwnerId == ownerId && c.Name == name, cancellationToken);
+
+    /// <summary>Everything of the owner's that can be a member, by kind and then name.</summary>
+    private async Task<IReadOnlyList<ClusterItem>> ItemsAsync(Guid ownerId, CancellationToken cancellationToken)
+    {
+        var skills = await _db.Skills.Where(s => s.CreatorId == ownerId && s.ProjectId == null)
+            .Select(s => new ClusterItem(ClusterItemKind.Skill, s.Id, s.Name)).ToListAsync(cancellationToken);
+        var agents = await _db.Agents.Where(a => a.CreatorId == ownerId && a.ProjectId == null)
+            .Select(a => new ClusterItem(ClusterItemKind.Agent, a.Id, a.Name)).ToListAsync(cancellationToken);
+        var projects = await _db.Projects.Where(p => p.OwnerId == ownerId)
+            .Select(p => new ClusterItem(ClusterItemKind.Project, p.Id, p.Name)).ToListAsync(cancellationToken);
+        return [.. skills.Concat(agents).Concat(projects).OrderBy(i => i.Kind).ThenBy(i => i.Name, StringComparer.Ordinal).ThenBy(i => i.Id)];
+    }
+}
+
+/// <summary>A cluster and its members under their current names.</summary>
+public sealed record ClusterView(Guid Id, string Name, DateTimeOffset CreatedAt, IReadOnlyList<ClusterItem> Members)
+{
+    /// <summary><paramref name="cluster"/> with its members named from <paramref name="items"/>, in that order.</summary>
+    internal static ClusterView Of(Cluster cluster, IReadOnlyList<ClusterItem> items) =>
+        new(cluster.Id, cluster.Name, cluster.CreatedAt, items.Where(i => cluster.Contains(i.Id)).ToList());
+}
+
+/// <summary>Why a cluster request failed, so the endpoint can map it to a status code.</summary>
+public enum ClusterError
+{
+    /// <summary>The caller has no cluster of that name.</summary>
+    NotFound,
+
+    /// <summary>The name is not allowed.</summary>
+    Invalid,
+
+    /// <summary>The caller already has a cluster of that name.</summary>
+    NameTaken,
+
+    /// <summary>The caller's sign-in is for a user that does not exist.</summary>
+    UnknownOwner,
+
+    /// <summary>The name fits more than one item.</summary>
+    ItemAmbiguous,
+
+    /// <summary>Nothing fits the name.</summary>
+    ItemNotFound,
+
+    /// <summary>The name is a project's skill or agent, which is a member only through its project.</summary>
+    ItemInProject,
+}
+
+/// <summary>An item a failed request may have meant.</summary>
+/// <param name="Item">The item.</param>
+/// <param name="NameIsUnique">Whether its kind and name are enough to name it; when not, a project needs its id.</param>
+public sealed record ClusterCandidate(ClusterItem Item, bool NameIsUnique)
+{
+    internal static IReadOnlyList<ClusterCandidate> Of(IReadOnlyList<ClusterItem> candidates, IReadOnlyList<ClusterItem> among) =>
+        candidates.Select(c => new ClusterCandidate(c, among.Count(new ClusterItemReference(c.Kind, c.Name).Matches) == 1)).ToList();
+}
+
+/// <summary>The outcome of a cluster request: the cluster afterwards and what changed, or why nothing did.</summary>
+/// <param name="Cluster">The cluster; <c>null</c> on failure.</param>
+/// <param name="Changed">The items added or removed.</param>
+/// <param name="Unchanged">What was asked for and already so.</param>
+/// <param name="Error">Why it failed; <c>null</c> on success.</param>
+/// <param name="Message">The failure in words.</param>
+/// <param name="Item">For an item's failure, the item as the request named it.</param>
+/// <param name="Candidates">For an item's failure, what may have been meant.</param>
+public sealed record ClusterResult(
+    ClusterView? Cluster, IReadOnlyList<ClusterItem> Changed, IReadOnlyList<ClusterItemReference> Unchanged,
+    ClusterError? Error, string? Message, ClusterItemReference? Item, IReadOnlyList<ClusterCandidate> Candidates)
+{
+    internal static ClusterResult Ok(ClusterView cluster, IReadOnlyList<ClusterItem>? changed = null, IReadOnlyList<ClusterItemReference>? unchanged = null) =>
+        new(cluster, changed ?? [], unchanged ?? [], null, null, null, []);
+
+    internal static ClusterResult Fail(ClusterError error, string message, ClusterItemReference? item = null, IReadOnlyList<ClusterCandidate>? candidates = null) =>
+        new(null, [], [], error, message, item, candidates ?? []);
+
+    internal static ClusterResult NotFound(string name) => Fail(ClusterError.NotFound, $"You have no cluster named '{name}'.");
+
+    internal static ClusterResult Ambiguous(ClusterItemReference item, IReadOnlyList<ClusterItem> matches, IReadOnlyList<ClusterItem> among) =>
+        Fail(
+            ClusterError.ItemAmbiguous,
+            $"'{item.Name}' fits more than one item: {string.Join(", ", matches.Select(m => $"the {m.Kind.ToString().ToLowerInvariant()} {m.Name}"))}. Say which.",
+            item, ClusterCandidate.Of(matches, among));
+}

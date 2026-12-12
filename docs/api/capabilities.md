@@ -12,7 +12,7 @@
                    "skill-tombstone-hashes", "sessions", "transcript-lookup", "transcript-prefix-lookup", "session-skills", "redacted-read",
                    "projects", "memory", "memory-content", "memory-base-versions", "search",
                    "memory-redacted-read", "agents", "agent-content", "session-agents", "agent-search",
-                   "agent-tombstone-hashes"]
+                   "agent-tombstone-hashes", "access-tokens", "clusters"]
 }
 ```
 
@@ -62,6 +62,7 @@ be added or dropped unnoticed, and cannot stay listed after its feature is gone.
 | `agent-search` | `GET /v1/search` takes `kind=agent` and searches the caller's custom agents (each one's current file, redacted); a hit has `name`, `version`, `description`, `projectId`, `date` and `snippet`. Without `kind`, search still covers sessions and memory only. |
 | `agent-tombstone-hashes` | Each name in the agent list's `removed` carries `versions`: every version the agent had under that name, as `{version, contentHash}` (the same hash the list gives an agent: SHA-256 of the file's bytes, uppercase hex). A client can tell a copy it has no sync record of is a copy of the removed agent without uploading it. Empty for an agent deleted before this capability. |
 | `access-tokens` | Access tokens for machines without a browser ([ADR 0006](../architecture/decisions/0006-access-tokens.md)): `POST`, `GET` and `DELETE /v1/access-tokens` from a signed-in client; a token is sent as `Authorization: Bearer` on any other API request. `GET /v1/access-tokens/current` describes the one in use. A read-only one is refused with `403` and problem type `read-only-access-token` by everything that can change something. |
+| `clusters` | Clusters ([ADR 0005](../architecture/decisions/0005-clusters-reference-their-members.md)): named groups of personal skills, personal agents and projects. `GET /v1/clusters` lists them and `GET /v1/clusters/{name}` shows one, with `id` and current `name` for each entry of `skills`, `agents` and `projects`. `POST /v1/clusters`, `POST /v1/clusters/{name}/rename` and `DELETE /v1/clusters/{name}` create, rename and delete. `POST /v1/clusters/{name}/members` and `/members/remove` take `items` of `name` and optional `kind`, and answer with `cluster`, `changed` and `unchanged`. A renamed member stays and a deleted one drops out. A name that fits more than one item is refused with `409` and problem type `cluster-item-ambiguous`, a project's skill or agent with `cluster-item-in-project`, both with `candidates`. An unknown cluster is `404` with `unknown-cluster`. |
 
 ## Adding a capability
 

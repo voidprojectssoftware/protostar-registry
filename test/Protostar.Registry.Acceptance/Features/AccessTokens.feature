@@ -42,6 +42,13 @@ Feature: A container signs in with an access token
       | DELETE | /v1/agents/{name}                            | write     |
       | GET    | /v1/agents/{name}/content                    | read      |
       | POST   | /v1/agents/{name}/rename                     | write     |
+      | GET    | /v1/clusters                                 | read      |
+      | POST   | /v1/clusters                                 | write     |
+      | DELETE | /v1/clusters/{name}                          | write     |
+      | GET    | /v1/clusters/{name}                          | read      |
+      | POST   | /v1/clusters/{name}/members                  | write     |
+      | POST   | /v1/clusters/{name}/members/remove           | write     |
+      | POST   | /v1/clusters/{name}/rename                   | write     |
       | GET    | /v1/machines                                 | read      |
       | PUT    | /v1/machines/{machineId:guid}                | write     |
       | GET    | /v1/memory                                   | read      |
