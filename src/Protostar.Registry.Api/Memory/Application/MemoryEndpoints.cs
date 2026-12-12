@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using OpenIddict.Abstractions;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Sessions;
 using Protostar.Registry.Api.Skills;
@@ -61,17 +62,20 @@ public static class MemoryEndpoints
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
         memory.MapGet("", ListProjectsAsync)
+            .AllowReadOnlyTokens()
             .WithName("ListMemoryProjects")
             .WithSummary("List my projects that have memory")
             .WithDescription("One row per project with backed-up memory, most recently changed first.")
             .Produces<MemoryProjectResponse[]>();
         memory.MapGet("/{projectId:guid}", ListFilesAsync)
+            .AllowReadOnlyTokens()
             .WithName("ListProjectMemory")
             .WithSummary("List a project's memory files")
             .WithDescription($"Every memory file of the project, with its versions and each machine's copy (the version it last sent, and when it was deleted there). No content. A `404` with problem `type` `{MemoryProblemTypes.UnknownProject}` means the project is not yours or does not exist.")
             .Produces<MemoryProjectFilesResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound);
         memory.MapGet("/{projectId:guid}/content", GetContentAsync)
+            .AllowReadOnlyTokens()
             .WithName("GetProjectMemoryContent")
             .WithSummary("Download a project's memory files")
             .WithDescription(ContentDescription)

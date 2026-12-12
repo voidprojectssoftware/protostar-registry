@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using OpenIddict.Abstractions;
-using OpenIddict.Validation.AspNetCore;
 using Protostar.Registry.Api;
 using Protostar.Registry.Api.Agents;
 using Protostar.Registry.Api.Common;
@@ -93,17 +92,10 @@ builder.Services.AddRegistrySignIn(builder.Configuration, builder.Environment);
 // discovery document and redirects carry the public https origin.
 builder.Services.AddRegistryForwardedHeaders(builder.Configuration);
 
-// Skill-push endpoints authenticate with a registry access token + "registry" scope, not the default
+// The API accepts a signed-in client's token or one of the registry's own access tokens (ADR 0006), not the default
 // cookie/GitHub login.
-builder.Services.AddAuthorization(options =>
-{
-    options.AddPolicy(SkillEndpoints.Policy, policy =>
-    {
-        policy.AddAuthenticationSchemes(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
-        policy.RequireAuthenticatedUser();
-        policy.RequireAssertion(ctx => ctx.User.HasScope("registry"));
-    });
-});
+builder.Services.AddRegistryAuthorization();
+builder.Services.AddScoped<AccessTokenService>();
 
 builder.Services.AddScoped<SkillPushService>();
 builder.Services.AddScoped<SkillQueryService>();
@@ -262,6 +254,7 @@ if (app.Environment.IsDevelopment())
 
 app.MapAuthEndpoints();
 app.MapLoginEndpoints();
+app.MapAccessTokenEndpoints();
 app.MapSkillEndpoints();
 app.MapAgentEndpoints();
 app.MapSessionEndpoints();

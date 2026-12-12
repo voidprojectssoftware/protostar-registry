@@ -138,6 +138,13 @@ internal static class ApiCapabilities
     /// </summary>
     public const string AgentTombstoneHashes = "agent-tombstone-hashes";
 
+    /// <summary>
+    /// Access tokens for machines without a browser (ADR 0006): create, list and revoke them (<c>/v1/access-tokens</c>), and
+    /// send one as the bearer token of any other API request. <c>GET /v1/access-tokens/current</c> describes the one in use.
+    /// A read-only one is refused with <c>403</c> and problem type <c>read-only-access-token</c> by anything that writes.
+    /// </summary>
+    public const string AccessTokens = "access-tokens";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -148,5 +155,6 @@ internal static class ApiCapabilities
         Search,
         MemoryRedactedRead,
         Agents, AgentContent, SessionAgents, AgentSearch, AgentTombstoneHashes,
+        AccessTokens,
     ];
 }

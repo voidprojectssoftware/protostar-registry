@@ -1,0 +1,127 @@
+Feature: A container signs in with an access token
+  As a developer running an agent in a container
+  I want to give it a token that can do what I allow, for as long as I allow
+  So that it can sync with no browser, and a leaked token does limited harm
+
+  Access tokens are the registry's own credentials (ADR 0006, protostar-cli#158). A read-only one fails closed: an
+  endpoint refuses it unless it is marked as readable.
+
+  Background:
+    Given a running registry
+    And the users "alice" and "bob" are signed in
+
+  Scenario: A token acts as the user who made it, and as nobody else
+    Given alice has created the access token "ci"
+    And bob has pushed the skill "bobs-own"
+    When alice's token "ci" pushes the skill "from-ci"
+    Then alice's skills are "from-ci"
+    And alice's token "ci" sees the skills "from-ci"
+    And bob's skills are "bobs-own"
+
+  Scenario: A token lives 90 days unless asked otherwise, and never without end
+    Given alice has created the access token "ci"
+    Then alice's token "ci" expires in 90 days
+    And alice creating a token named "long" for 366 days is refused with 400
+    And alice creating a token named "none" for 0 days is refused with 400
+    And alice creating a token named "../up" for 1 days is refused with 400
+
+  # The classification of every endpoint the registry maps. A new endpoint fails this scenario until it is added here:
+  # read (changes nothing, read-only tokens may call it), write, signed-in (no access token may), or public (no
+  # credential is looked at, or the OAuth protocol's own).
+  Scenario: A read-only token is refused by every endpoint that is not marked as readable
+    Given alice has created the access token "ci"
+    And alice has created the read-only access token "viewer"
+    Then the registry maps exactly these endpoints
+      | method | route                                        | class     |
+      | GET    | /v1/access-tokens                            | signed-in |
+      | POST   | /v1/access-tokens                            | signed-in |
+      | DELETE | /v1/access-tokens/{id:guid}                  | signed-in |
+      | GET    | /v1/access-tokens/current                    | read      |
+      | GET    | /v1/agents                                   | read      |
+      | POST   | /v1/agents                                   | write     |
+      | DELETE | /v1/agents/{name}                            | write     |
+      | GET    | /v1/agents/{name}/content                    | read      |
+      | POST   | /v1/agents/{name}/rename                     | write     |
+      | GET    | /v1/machines                                 | read      |
+      | PUT    | /v1/machines/{machineId:guid}                | write     |
+      | GET    | /v1/memory                                   | read      |
+      | POST   | /v1/memory                                   | write     |
+      | GET    | /v1/memory/{projectId:guid}                  | read      |
+      | GET    | /v1/memory/{projectId:guid}/content          | read      |
+      | POST   | /v1/projects/link                            | write     |
+      | POST   | /v1/projects/resolve                         | read      |
+      | POST   | /v1/projects/unlink                          | write     |
+      | GET    | /v1/search                                   | read      |
+      | GET    | /v1/skills                                   | read      |
+      | POST   | /v1/skills                                   | write     |
+      | POST   | /v1/skills/bulk                              | write     |
+      | DELETE | /v1/skills/{name}                            | write     |
+      | GET    | /v1/skills/{name}/files                      | read      |
+      | POST   | /v1/skills/{name}/rename                     | write     |
+      | GET    | /v1/transcripts                              | read      |
+      | POST   | /v1/transcripts/lookup                       | read      |
+      | GET    | /v1/transcripts/{harness}/{key}              | read      |
+      | PUT    | /v1/transcripts/{harness}/{key}              | write     |
+      | GET    | /v1/transcripts/{harness}/{key}/agents       | read      |
+      | GET    | /v1/transcripts/{harness}/{key}/content      | read      |
+      | POST   | /v1/transcripts/{harness}/{key}/content      | write     |
+      | GET    | /v1/transcripts/{harness}/{key}/skills       | read      |
+      | GET    | /v1/meta                                     | public    |
+      | ANY    | /health                                      | public    |
+      | ANY    | /alive                                       | public    |
+      | GET    | /connect/authorize                           | public    |
+      | POST   | /connect/authorize                           | public    |
+      | GET    | /connect/logout                              | public    |
+      | POST   | /connect/logout                              | public    |
+      | POST   | /connect/token                               | public    |
+      | GET    | /connect/userinfo                            | public    |
+      | POST   | /connect/userinfo                            | public    |
+      | GET    | /login                                       | public    |
+      | GET    | /login/challenge                             | public    |
+    And alice's token "viewer" is refused as read-only by every "write" endpoint
+    And alice's token "viewer" is let in by every "read" endpoint
+    And alice's token "ci" is let in by every "write" endpoint
+    And alice's token "ci" is refused as a token by every "signed-in" endpoint
+    And alice's token "viewer" is refused by every "signed-in" endpoint
+
+  Scenario: The sign-in endpoints do not take an access token
+    Given alice has created the access token "ci"
+    Then asking who is signed in with alice's token "ci" is refused
+    And starting a sign-in with alice's token "ci" sends the browser to sign in
+
+  Scenario: A read-only token resolves a folder to its project and leaves no trace
+    Given alice has backed up memory of a repository
+    And alice has created the read-only access token "viewer"
+    When alice's token "viewer" resolves that repository and one the registry has never seen
+    Then the first is alice's project and the second has none
+    And the registry holds as many projects, project keys and machines as before
+
+  Scenario: A revoked, an expired and an unknown token get the same answer
+    Given alice has created the access token "revoked"
+    And alice has created the access token "expired"
+    And alice revokes the token "revoked"
+    And alice's token "expired" reaches its expiry
+    Then alice's tokens "revoked" and "expired" and an unknown one are refused with the same 401
+
+  Scenario: One user cannot see or revoke another's tokens
+    Given alice has created the access token "ci"
+    Then bob's token list is empty
+    And bob revoking alice's token "ci" is refused with 404
+    And alice's token "ci" still works
+
+  Scenario: A token replaced under the same name is the same machine
+    Given alice has created the access token "ci"
+    Then alice creating another token named "ci" is refused with 409
+    When alice revokes the token "ci"
+    And alice creates the access token "ci" again
+    Then the new token "ci" has the old one's machine
+    When alice's token "ci" reaches its expiry
+    And alice creates the access token "ci" again
+    Then the new token "ci" has the old one's machine
+
+  Scenario: The value is shown once and only its hash is kept
+    Given alice has created the access token "ci"
+    And alice's token "ci" pushes the skill "from-ci"
+    Then alice's token list has "ci" without its value
+    And no row of the access token table holds the value of "ci"
+    And the registry has not logged the value of "ci"

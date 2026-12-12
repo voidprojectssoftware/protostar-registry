@@ -52,6 +52,7 @@ public sealed class CapabilitySteps
             ["session-agents"] = UseSessionAgentsAsync,
             ["agent-search"] = UseAgentSearchAsync,
             ["agent-tombstone-hashes"] = UseAgentTombstoneHashesAsync,
+            ["access-tokens"] = UseAccessTokensAsync,
         };
     }
 
@@ -343,6 +344,18 @@ public sealed class CapabilitySteps
         var hit = Assert.Single((await user.GetJsonAsync("/v1/search?q=flamingo&kind=agent")).AsArray())!;
         Assert.Equal("agent", hit["kind"]!.GetValue<string>());
         Assert.Equal("probe", hit["name"]!.GetValue<string>());
+    }
+
+    private async Task UseAccessTokensAsync(RegistryUser user)
+    {
+        var created = await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/access-tokens", new { name = "probe", readOnly = true }), HttpStatusCode.Created);
+        var http = _scenario.CreateAnonymousClient();
+        http.DefaultRequestHeaders.Authorization = new("Bearer", created["value"]!.GetValue<string>());
+        var container = new RegistryUser(user.Login, http);
+        Assert.Equal("probe", (await container.GetJsonAsync("/v1/access-tokens/current"))["accessToken"]!["name"]!.GetValue<string>());
+        await AssertStatusAsync(container.PushSkillAsync("probe"), HttpStatusCode.Forbidden);
+        Assert.Equal(HttpStatusCode.NoContent, (await user.Http.DeleteAsync($"/v1/access-tokens/{created["accessToken"]!["id"]}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await container.Http.GetAsync("/v1/skills")).StatusCode);
     }
 
     private static async Task<JsonObject> AssertStatusAsync(Task<HttpResponseMessage> request, HttpStatusCode expected)

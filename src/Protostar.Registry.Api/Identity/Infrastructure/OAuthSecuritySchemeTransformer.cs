@@ -45,7 +45,7 @@ internal sealed class OAuthSecuritySchemeTransformer : IOpenApiDocumentTransform
         document.Components.SecuritySchemes[SchemeId] = new OpenApiSecurityScheme
         {
             Type = SecuritySchemeType.OAuth2,
-            Description = "Authorization code flow with PKCE (S256). Send the access token as `Authorization: Bearer <token>`.",
+            Description = "Authorization code flow with PKCE (S256). Send the access token as `Authorization: Bearer <token>`. A token from `POST /v1/access-tokens` goes in the same header.",
             Flows = new OpenApiOAuthFlows
             {
                 AuthorizationCode = new OpenApiOAuthFlow

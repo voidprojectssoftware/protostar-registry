@@ -128,6 +128,9 @@ Skills/
   them via `ApplyConfigurationsFromAssembly`. Value-object columns are mapped with `HasConversion` there.
 - **Endpoints are thin.** An endpoint maps the request to a service call and shapes the response; it
   contains no logic.
+- **A read endpoint is marked.** An endpoint that changes nothing calls `.AllowReadOnlyTokens()`; one without the mark
+  refuses read-only access tokens (ADR 0006). Decide by what it does, not by its HTTP method, and add it to the table
+  in `AccessTokens.feature`, which fails until every mapped endpoint is classified.
 - **Ubiquitous language.** Use the domain's words in code (push, skill, version, creator). "Creator" is
   provenance, not an ownership or permissions grant.
 

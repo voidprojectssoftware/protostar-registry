@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using OpenIddict.Abstractions;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Skills;
 using static OpenIddict.Abstractions.OpenIddictConstants;
@@ -18,6 +19,7 @@ public static class ProjectEndpoints
         var projects = app.MapGroup("/v1/projects").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery().WithTags(ApiTags.Projects);
 
         projects.MapPost("/resolve", ResolveAsync)
+            .AllowReadOnlyTokens()
             .WithName("ResolveProject")
             .WithSummary("Which project is this folder in")
             .WithDescription("Resolves a folder's facts to a project without changing anything. A folder no backup has created a project for yet has no `projectId`; folders outside git also get suggested projects to link, never applied.")

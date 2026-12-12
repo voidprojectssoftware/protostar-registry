@@ -33,9 +33,9 @@ public sealed class SearchEntry
     /// <remarks>
     /// Bump it whenever what is indexed changes: a parser's text extraction or the redactor's patterns. Entries of an
     /// older version count as missing, so the backfill re-indexes them. 2: the redactor replaces a secret-named value
-    /// whole and reads names through escaped quotes (registry#78, #79), and redacts bearer tokens.
+    /// whole and reads names through escaped quotes (registry#78, #79), and redacts bearer tokens. 3: the redactor knows protostar access tokens.
     /// </remarks>
-    public const int CurrentIndexVersion = 2;
+    public const int CurrentIndexVersion = 3;
 
     /// <summary>The most characters of text one entry holds.</summary>
     public const int MaxSegmentLength = 32_000;

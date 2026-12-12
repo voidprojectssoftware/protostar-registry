@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using OpenIddict.Abstractions;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Search;
 using Protostar.Registry.Api.Skills;
@@ -120,6 +121,7 @@ public static class SessionEndpoints
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .WithResponseDescription(StatusCodes.Status400BadRequest, "The id is all zeros. Generate a random id once and keep it.");
         machines.MapGet("", ListMachinesAsync)
+            .AllowReadOnlyTokens()
             .WithName("ListMachines")
             .WithSummary("List my machines")
             .Produces<MachineResponse[]>();
@@ -150,6 +152,7 @@ public static class SessionEndpoints
             .WithResponseDescription(StatusCodes.Status409Conflict, "The chunk was not at the current position; `revision` and `length` say where to resume.")
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
         transcripts.MapGet("/content", DownloadAsync)
+            .AllowReadOnlyTokens()
             .WithName("DownloadTranscriptContent")
             .WithSummary("Download a transcript")
             .WithDescription(DownloadDescription)
@@ -158,6 +161,7 @@ public static class SessionEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptResponse);
         transcripts.MapGet("", GetAsync)
+            .AllowReadOnlyTokens()
             .WithName("GetTranscript")
             .WithSummary("Get a transcript's summary")
             .WithDescription("Returns what the registry parsed from the transcript, and for a session, its subagents.")
@@ -166,6 +170,7 @@ public static class SessionEndpoints
             .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptResponse);
 
         transcripts.MapGet("/skills", GetSkillsAsync)
+            .AllowReadOnlyTokens()
             .WithName("GetTranscriptSkills")
             .WithSummary("List the skills a session used")
             .WithDescription(SkillsDescription)
@@ -174,6 +179,7 @@ public static class SessionEndpoints
             .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptResponse);
 
         transcripts.MapGet("/agents", GetAgentsAsync)
+            .AllowReadOnlyTokens()
             .WithName("GetTranscriptAgents")
             .WithSummary("List the custom agents a session used")
             .WithDescription(AgentsDescription)
@@ -183,6 +189,7 @@ public static class SessionEndpoints
 
         v1.MapPost("/transcripts/lookup", LookupAsync)
             .WithTags(ApiTags.Transcripts)
+            .AllowReadOnlyTokens()
             .WithName("LookUpTranscripts")
             .WithSummary("Look up many transcripts' positions at once")
             .WithDescription(LookupDescription)
@@ -192,6 +199,7 @@ public static class SessionEndpoints
 
         v1.MapGet("/transcripts", ListAsync)
             .WithTags(ApiTags.Transcripts)
+            .AllowReadOnlyTokens()
             .WithName("ListTranscripts")
             .WithSummary("List my transcripts")
             .WithDescription(ListDescription)

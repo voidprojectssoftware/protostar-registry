@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using OpenIddict.Abstractions;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Projects;
 using Protostar.Registry.Api.Skills;
@@ -56,6 +57,7 @@ public static class AgentEndpoints
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
 
         group.MapGet("", ListAsync)
+            .AllowReadOnlyTokens()
             .WithName("ListAgents")
             .WithSummary("List my agents")
             .WithDescription(
@@ -69,6 +71,7 @@ public static class AgentEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized);
 
         group.MapGet("/{name}/content", GetContentAsync)
+            .AllowReadOnlyTokens()
             .WithName("GetAgentContent")
             .WithSummary("Download an agent version")
             .WithDescription(

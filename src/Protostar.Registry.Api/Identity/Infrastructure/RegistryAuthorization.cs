@@ -1,0 +1,64 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using OpenIddict.Abstractions;
+using OpenIddict.Validation.AspNetCore;
+using Protostar.Registry.Api.Skills;
+
+namespace Protostar.Registry.Api.Identity;
+
+/// <summary>Who may call the registry API: the credentials it accepts, and the two policies its endpoints choose from.</summary>
+/// <remarks>
+/// Read-only access tokens fail closed (ADR 0006). They carry <see cref="ReadScope"/> and not <see cref="FullScope"/>, and the
+/// API policy accepts that only on an endpoint marked with <see cref="AllowReadOnlyTokens"/>. An endpoint nobody marked
+/// refuses them.
+/// </remarks>
+public static class RegistryAuthorization
+{
+    /// <summary>The policy of endpoints that manage the account itself: a signed-in user, never an access token.</summary>
+    public const string SignedInPolicy = "registry-signed-in";
+
+    /// <summary>The scope of a signed-in client and of an access token that is not read-only.</summary>
+    public const string FullScope = "registry";
+
+    /// <summary>The scope of a read-only access token.</summary>
+    public const string ReadScope = "registry:read";
+
+    /// <summary>The scheme both policies use: it hands a bearer value to the one handler that understands it.</summary>
+    private const string BearerScheme = "RegistryBearer";
+
+    /// <summary>Registers the access token scheme and both policies.</summary>
+    public static IServiceCollection AddRegistryAuthorization(this IServiceCollection services)
+    {
+        // Choosing by prefix keeps an access token away from OpenIddict, which would try to read it as a JWT.
+        services.AddAuthentication()
+            .AddScheme<AuthenticationSchemeOptions, AccessTokenHandler>(AccessTokenHandler.SchemeName, null)
+            .AddPolicyScheme(BearerScheme, null, options => options.ForwardDefaultSelector = context =>
+                AccessTokenHandler.Presented(context.Request) is null
+                    ? OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme
+                    : AccessTokenHandler.SchemeName);
+
+        services.AddAuthorization(options =>
+        {
+            options.AddPolicy(SkillEndpoints.Policy, policy => policy
+                .AddAuthenticationSchemes(BearerScheme)
+                .RequireAuthenticatedUser()
+                .RequireAssertion(context => context.User.HasScope(FullScope) ||
+                    context.User.HasScope(ReadScope) && context.Resource is HttpContext http && AllowsReadOnlyTokens(http.GetEndpoint())));
+            options.AddPolicy(SignedInPolicy, policy => policy
+                .AddAuthenticationSchemes(BearerScheme)
+                .RequireAuthenticatedUser()
+                .RequireAssertion(context => context.User.HasScope(FullScope) && !context.User.HasClaim(c => c.Type == AccessTokenHandler.TokenIdClaim)));
+        });
+        return services;
+    }
+
+    /// <summary>Lets read-only access tokens call this endpoint. Only for one that changes nothing, whatever its method.</summary>
+    /// <remarks>Offered for single endpoints, not groups, so a write added to a group later cannot inherit it.</remarks>
+    public static RouteHandlerBuilder AllowReadOnlyTokens(this RouteHandlerBuilder endpoint) =>
+        endpoint.WithMetadata(new ReadOnlyTokensAllowed());
+
+    /// <summary>Whether <paramref name="endpoint"/> opted in with <see cref="AllowReadOnlyTokens"/>.</summary>
+    public static bool AllowsReadOnlyTokens(Endpoint? endpoint) => endpoint?.Metadata.GetMetadata<ReadOnlyTokensAllowed>() is not null;
+
+    private sealed class ReadOnlyTokensAllowed;
+}
