@@ -54,6 +54,7 @@ public sealed class CapabilitySteps
             ["agent-tombstone-hashes"] = UseAgentTombstoneHashesAsync,
             ["access-tokens"] = UseAccessTokensAsync,
             ["clusters"] = UseClustersAsync,
+            ["memory-write"] = UseMemoryWriteAsync,
         };
     }
 
@@ -282,6 +283,18 @@ public sealed class CapabilitySteps
         var file = Assert.Single((await user.GetJsonAsync($"/v1/memory/{projectId}/content?redacted=true"))["files"]!.AsArray())!;
         var read = Encoding.UTF8.GetString(Convert.FromBase64String(file["content"]!.GetValue<string>()));
         Assert.Equal("the token is [redacted:github-token]", read);
+    }
+
+    private static async Task UseMemoryWriteAsync(RegistryUser user)
+    {
+        var projectId = await user.PushMemoryAsync(RegistryUser.GitFolder("/home/alice/src/demo", RegistryUser.NewCommit()), "MEMORY.md", "v1");
+        await AssertStatusAsync(user.WriteMemoryAsync(projectId, "notes.md", "new", baseVersion: null), HttpStatusCode.OK);
+        var exists = await AssertStatusAsync(user.WriteMemoryAsync(projectId, "notes.md", "again", baseVersion: null), HttpStatusCode.Conflict);
+        Assert.Equal("https://protostar.dev/problems/memory-file-exists", exists["type"]!.GetValue<string>());
+        await AssertStatusAsync(user.WriteMemoryAsync(projectId, "MEMORY.md", "v2", baseVersion: 1), HttpStatusCode.OK);
+        var stale = await AssertStatusAsync(user.WriteMemoryAsync(projectId, "MEMORY.md", "v3", baseVersion: 1), HttpStatusCode.Conflict);
+        Assert.Equal("https://protostar.dev/problems/stale-memory-version", stale["type"]!.GetValue<string>());
+        Assert.Equal(2, stale["currentVersion"]!.GetValue<int>());
     }
 
     private static async Task UseAgentsAsync(RegistryUser user)

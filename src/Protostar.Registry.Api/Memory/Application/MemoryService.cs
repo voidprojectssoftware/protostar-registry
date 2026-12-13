@@ -104,6 +104,70 @@ public sealed class MemoryService
         }
     }
 
+    /// <summary>Creates or edits one memory file of one of the owner's projects, from no machine's folder.</summary>
+    /// <remarks>
+    /// <see cref="MemoryFile.Write"/> holds the rules. Two writes from the same base at once both make the next version
+    /// number, which the unique index refuses for one; that one is applied again over the winner and is then refused
+    /// as stale, so one wins and the other is told to pull.
+    /// </remarks>
+    public async Task<MemoryResult<MemoryWriteResult>> WriteAsync(Guid ownerId, Guid projectId, MemoryWriteRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Path is null || request.Path.Length > MemoryLimits.MaxPathLength || !RelativePath.TryCreate(request.Path, out var path))
+            return MemoryResult<MemoryWriteResult>.Invalid($"'{request.Path}' is not a valid relative path of at most {MemoryLimits.MaxPathLength} characters.");
+        if (request.Content is null)
+            return MemoryResult<MemoryWriteResult>.Invalid($"{path.Value} has no content.");
+        if (request.Content.LongLength > MemoryFileSizePolicy.MaxBytes)
+            return MemoryResult<MemoryWriteResult>.TooLarge($"{path.Value} is {request.Content.LongLength} bytes; a memory file may be at most {MemoryFileSizePolicy.MaxBytes / 1024} KiB.");
+        if (request.BaseVersion is < 1)
+            return MemoryResult<MemoryWriteResult>.Invalid("baseVersion must be 1 or more, or absent to create the file.");
+
+        var name = await _db.Projects.AsNoTracking()
+            .Where(p => p.OwnerId == ownerId && p.Id == projectId)
+            .Select(p => p.Name)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (name is null)
+            return MemoryResult<MemoryWriteResult>.UnknownProject($"No project {projectId}.");
+        if (!await _db.Machines.AnyAsync(m => m.OwnerId == ownerId && m.Id == request.MachineId, cancellationToken))
+            return MemoryResult<MemoryWriteResult>.UnknownMachine($"Machine {request.MachineId} is not registered. Register it with PUT /v1/machines/{{machineId}} first.");
+
+        for (var attempt = 1; ; attempt++)
+        {
+            var file = await _db.MemoryFiles
+                .Include(f => f.Versions)
+                .Include(f => f.Copies)
+                .SingleOrDefaultAsync(f => f.OwnerId == ownerId && f.ProjectId == projectId && f.Path == path, cancellationToken);
+            if (file is null && request.BaseVersion is not null)
+                return MemoryResult<MemoryWriteResult>.UnknownFile($"Project {name} has no memory file {path.Value} to edit. Create it instead.");
+            file ??= _db.MemoryFiles.Add(MemoryFile.Create(ownerId, projectId, path, DateTimeOffset.UtcNow)).Entity;
+
+            MemoryFileRecorded recorded;
+            try
+            {
+                recorded = file.Write(request.MachineId, request.Content, request.BaseVersion, DateTimeOffset.UtcNow);
+            }
+            catch (MemoryWriteRefusedException ex)
+            {
+                return ex.Exists
+                    ? MemoryResult<MemoryWriteResult>.Exists(ex.Message, ex.CurrentVersion)
+                    : MemoryResult<MemoryWriteResult>.Stale(ex.Message, ex.CurrentVersion);
+            }
+
+            try
+            {
+                if (attempt < 3)
+                    await _db.SaveChangesRacingAndDispatchAsync(_events, cancellationToken);
+                else
+                    await _db.SaveChangesAndDispatchAsync(_events, cancellationToken);
+                return MemoryResult<MemoryWriteResult>.Ok(new MemoryWriteResult(projectId, name, path.Value, recorded.Change, recorded.Version!.Value));
+            }
+            catch (DbUpdateException ex) when (attempt < 3 && ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                // A concurrent write or push stored this file or its next version first. Apply again over what it stored.
+                _db.ChangeTracker.Clear();
+            }
+        }
+    }
+
     private async Task<List<MemoryFileOutcome>> ApplyAsync(
         Guid ownerId, Guid projectId, Guid machineId, string folder,
         IReadOnlyList<(RelativePath Path, byte[] Content, int? BaseVersion)> sent, IReadOnlyList<RelativePath> gone, CancellationToken cancellationToken)
@@ -321,6 +385,18 @@ public sealed record MemoryPushRequest(Guid MachineId, ProjectFacts? Project, IR
 /// <param name="BaseVersion">The version this machine last synced for the file, which it edited; absent for a file new on this machine.</param>
 public sealed record MemoryFileUpload(string? Path, byte[]? Content, int? BaseVersion = null);
 
+/// <summary>A write of one memory file: its new content, and the version it was edited from.</summary>
+/// <param name="MachineId">The registered machine the write was made on.</param>
+/// <param name="Path">The file's path within the memory folder, with <c>/</c> separators.</param>
+/// <param name="Content">Its new bytes (base64 in JSON).</param>
+/// <param name="BaseVersion">The version the writer edited, which must still be current; absent to create the file.</param>
+public sealed record MemoryWriteRequest(Guid MachineId, string? Path, byte[]? Content, int? BaseVersion = null);
+
+/// <summary>What a write did.</summary>
+/// <param name="Change"><c>Created</c>, <c>Versioned</c>, or <c>Unchanged</c> (the content is a version already, which is now current).</param>
+/// <param name="Version">The file's current version after the write.</param>
+public sealed record MemoryWriteResult(Guid ProjectId, string ProjectName, string Path, MemoryFileChange Change, int Version);
+
 /// <summary>What a push did: the project and folder the memory was filed under, and each file's outcome.</summary>
 public sealed record MemoryPushResult(Guid ProjectId, string ProjectName, string Folder, IReadOnlyList<MemoryFileOutcome> Files);
 
@@ -394,10 +470,17 @@ public enum MemoryFailure
     UnknownMachine,
     UnknownProject,
     UnknownFile,
+
+    /// <summary>A write named a base that is no longer the file's current version.</summary>
+    Stale,
+
+    /// <summary>A create named a path that is in use.</summary>
+    Exists,
 }
 
 /// <summary>A value, or why a memory request was refused.</summary>
-public sealed record MemoryResult<T>(T? Value, MemoryFailure Failure, string? Message)
+/// <param name="CurrentVersion">For <see cref="MemoryFailure.Stale"/> and <see cref="MemoryFailure.Exists"/>, the file's current version.</param>
+public sealed record MemoryResult<T>(T? Value, MemoryFailure Failure, string? Message, int? CurrentVersion = null)
 {
     public static MemoryResult<T> Ok(T value) => new(value, MemoryFailure.None, null);
 
@@ -410,4 +493,8 @@ public sealed record MemoryResult<T>(T? Value, MemoryFailure Failure, string? Me
     public static MemoryResult<T> UnknownProject(string message) => new(default, MemoryFailure.UnknownProject, message);
 
     public static MemoryResult<T> UnknownFile(string message) => new(default, MemoryFailure.UnknownFile, message);
+
+    public static MemoryResult<T> Stale(string message, int currentVersion) => new(default, MemoryFailure.Stale, message, currentVersion);
+
+    public static MemoryResult<T> Exists(string message, int currentVersion) => new(default, MemoryFailure.Exists, message, currentVersion);
 }
