@@ -77,10 +77,13 @@ Listing and showing are marked `AllowReadOnlyTokens()`. Every other cluster endp
 - Deleting a cluster deletes its membership rows and no member.
 - Membership follows the project, not the folder. A folder linked to another project takes its sessions there, and the
   cluster keeps the project it had, which may now be empty.
-- A cluster can lose a project without anyone deleting one. A shallow clone is filed under a stand-in project until a full
-  clone of the same repo is seen. Its sessions then move to the repo's project and the stand-in is deleted if nothing else
-  is in it (`ProjectService.ForgetFolderProjectsAsync`). Its membership goes with it, and the repo's project does not join
-  by itself.
+- A shallow clone is filed under a stand-in project until a full clone of the same repo is seen. Its sessions then move to
+  the repo's project and the stand-in is deleted if nothing else is in it (`ProjectService.ForgetFolderProjectsAsync`).
+  Before the delete, Projects raises `ProjectReplaced` naming the repo's project, and `Clusters/FollowReplacedProject`
+  points the stand-in's memberships at it; a cluster that already held the repo's project keeps that one membership
+  (registry#107). This is the one delete with an event: here something replaces the project, and the foreign key alone
+  could only drop the membership. Dispatch comes before the delete, so a crash between them leaves an empty stand-in,
+  not a lost member.
 - Membership has no history: a cluster does not say what was in it before.
 
 ## Options considered
