@@ -49,6 +49,25 @@ public static class MemoryEndpoints
         exist; `{{MemoryProblemTypes.UnknownFile}}` means it has no such file or version.
         """;
 
+    private static readonly string WriteDescription =
+        $$"""
+        Creates or edits one memory file of the project, from no machine's folder: what `protostar memory create` and
+        `memory edit` send, so the project need not be checked out where they run. The body carries `machineId` (a
+        registered machine), `path`, `content` (base64) and `baseVersion`.
+
+        Without `baseVersion` the file is created. A path in use is refused with `409` and problem `type`
+        `{{MemoryProblemTypes.FileExists}}`; a file deleted on every machine is created again and continues its
+        version numbers. With `baseVersion` the file is edited, and the base must be its current version, as the
+        content download serves it: otherwise `409` with problem `type` `{{MemoryProblemTypes.StaleVersion}}`,
+        carrying `currentVersion`, and the writer should pull and edit again. Content that is already the current
+        version's changes nothing (`unchanged`). Editing a path the project has no file for is `404` with
+        `{{MemoryProblemTypes.UnknownFile}}`.
+
+        The written version becomes current and stays current until a machine's copy changes after it. It records its
+        base, so a machine that holds that base fast-forwards to it on its next pull. A file is at most
+        {{MemoryFileSizePolicy.MaxBytes / 1024}} KiB (`{{MemoryProblemTypes.FileTooLarge}}`, status 413).
+        """;
+
     public static void MapMemoryEndpoints(this WebApplication app)
     {
         var memory = app.MapGroup("/v1/memory").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery().WithTags(ApiTags.Memory);
@@ -60,6 +79,16 @@ public static class MemoryEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(MemoryLimits.MaxRequestBytes))
             .Produces<MemoryPushResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
+        memory.MapPut("/{projectId:guid}/files", WriteAsync)
+            .WithName("WriteMemoryFile")
+            .WithSummary("Create or edit one memory file")
+            .WithDescription(WriteDescription)
+            .WithMetadata(new RequestSizeLimitAttribute((MemoryFileSizePolicy.MaxBytes * 4 / 3) + (64 * 1024)))
+            .Produces<MemoryWriteResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
         memory.MapGet("", ListProjectsAsync)
             .AllowReadOnlyTokens()
@@ -82,6 +111,30 @@ public static class MemoryEndpoints
             .Produces<MemoryProjectContentResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound);
+    }
+
+    private static async Task<IResult> WriteAsync(
+        [Description("The project, as `GET /v1/memory` or `POST /v1/projects/resolve` gives it.")] Guid projectId,
+        MemoryWriteRequest request, ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
+    {
+        if (!TryGetOwner(user, out var ownerId))
+            return Results.Unauthorized();
+
+        var result = await service.WriteAsync(ownerId, projectId, request, cancellationToken);
+        return result.Failure switch
+        {
+            MemoryFailure.None => Results.Ok(MemoryWriteResponse.From(result.Value!)),
+            MemoryFailure.UnknownMachine => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message, type: SessionProblemTypes.UnknownMachine),
+            MemoryFailure.TooLarge => Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: result.Message, type: MemoryProblemTypes.FileTooLarge),
+            MemoryFailure.UnknownProject => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: MemoryProblemTypes.UnknownProject),
+            MemoryFailure.UnknownFile => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: MemoryProblemTypes.UnknownFile),
+            MemoryFailure.Stale or MemoryFailure.Exists => Results.Problem(
+                statusCode: StatusCodes.Status409Conflict,
+                title: result.Message,
+                type: result.Failure == MemoryFailure.Stale ? MemoryProblemTypes.StaleVersion : MemoryProblemTypes.FileExists,
+                extensions: new Dictionary<string, object?> { ["currentVersion"] = result.CurrentVersion }),
+            _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
+        };
     }
 
     private static async Task<IResult> PushAsync(MemoryPushRequest request, ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
@@ -156,6 +209,23 @@ public static class MemoryProblemTypes
 
     /// <summary>The project has no memory file at that path, or the file has no such version (status <c>404</c>).</summary>
     public const string UnknownFile = "https://protostar.dev/problems/unknown-memory-file";
+
+    /// <summary>A write's base is no longer the file's current version (status <c>409</c>); carries <c>currentVersion</c>.</summary>
+    public const string StaleVersion = "https://protostar.dev/problems/stale-memory-version";
+
+    /// <summary>A create named a memory file that is present on some machine or written (status <c>409</c>); carries <c>currentVersion</c>.</summary>
+    public const string FileExists = "https://protostar.dev/problems/memory-file-exists";
+}
+
+/// <summary>What a memory write did.</summary>
+/// <param name="ProjectId">The project.</param>
+/// <param name="ProjectName">Its display name.</param>
+/// <param name="Path">The file's path.</param>
+/// <param name="Change">`created`, `versioned`, or `unchanged`.</param>
+/// <param name="Version">The file's current version after the write.</param>
+public sealed record MemoryWriteResponse(Guid ProjectId, string ProjectName, string Path, MemoryFileChange Change, int Version)
+{
+    internal static MemoryWriteResponse From(MemoryWriteResult r) => new(r.ProjectId, r.ProjectName, r.Path, r.Change, r.Version);
 }
 
 /// <summary>What a memory push did.</summary>
