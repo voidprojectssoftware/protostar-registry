@@ -63,6 +63,13 @@ public sealed class AgentUseSteps
         await DateVersionAnHourOnAsync(pushed["agentId"]!.GetValue<Guid>(), version: 2);
     }
 
+    [Given(@"^(her other machine|the session's own machine) pushed an edited agent ""(.*)"" as version (\d+) just after the session ended, naming itself$")]
+    public async Task GivenAMachinePushedNamingItself(string which, string name, int version)
+    {
+        var machine = which == "the session's own machine" ? await Alice.EnsureMachineAsync() : await Alice.RegisterAnotherMachineAsync();
+        Assert.Equal(version, (await PushedAsync(Alice.PushAgentAsync(name, machineId: machine)))["version"]!.GetValue<int>());
+    }
+
     [Given("the capture hook pushed the agent {string} when the session ended")]
     public async Task GivenTheCaptureHookPushedAtSessionEnd(string name) => await GivenAliceHasPushedTheAgent(name);
 

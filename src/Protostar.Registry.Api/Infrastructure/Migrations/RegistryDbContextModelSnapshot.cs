@@ -349,6 +349,9 @@ namespace Protostar.Registry.Api.Migrations
                     b.Property<Guid>("PushedById")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("PushedFromMachineId")
+                        .HasColumnType("uuid");
+
                     b.Property<long>("Size")
                         .HasColumnType("bigint");
 
@@ -1125,6 +1128,9 @@ namespace Protostar.Registry.Api.Migrations
                         .HasColumnType("jsonb");
 
                     b.Property<Guid>("PushedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("PushedFromMachineId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("SkillId")

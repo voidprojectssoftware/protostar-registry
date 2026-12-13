@@ -46,7 +46,9 @@ public static class AgentEndpoints
                 $"is not current and the content differs, the answer is 409 with problem `type` `{AgentProblemTypes.StaleVersion}` " +
                 "and `currentVersion`. When the name was deleted or renamed away and no agent has taken it, a `baseVersion` from 1 " +
                 $"up to its last version is refused with 409 `{AgentProblemTypes.Deleted}` or `{AgentProblemTypes.Renamed}`, " +
-                "carrying `lastVersion` and, for a rename, `renamedTo`.")
+                "carrying `lastVersion` and, for a rename, `renamedTo`. An optional `machineId` names the machine the push comes from " +
+                "(for a project agent the `project` field's machine stands in when it is absent); it is kept on a new version so that " +
+                "a session's agents credit a version pushed just after the session ended only when that session's machine pushed it.")
             .WithMetadata(new RequestSizeLimitAttribute(UploadMaxBytes))
             .Produces<AgentPushResponse>(StatusCodes.Status201Created)
             .Produces<AgentPushResponse>(StatusCodes.Status200OK)
@@ -114,6 +116,7 @@ public static class AgentEndpoints
         IFormFileCollection files,
         [FromForm] string? project,
         [FromForm] string? baseVersion,
+        [FromForm] string? machineId,
         ClaimsPrincipal user,
         AgentPushService pushService,
         CancellationToken cancellationToken)
@@ -130,6 +133,9 @@ public static class AgentEndpoints
             based = number;
         }
 
+        if (!TryReadMachine(machineId, out var pushedFrom))
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: MachineIdProblem);
+
         ProjectFolderRequest? folder = null;
         if (Blank(project) is { } json && !TryReadProject(json, out folder))
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "The project field must be JSON: {\"machineId\": \"<guid>\", \"facts\": {...}}.");
@@ -143,7 +149,8 @@ public static class AgentEndpoints
             await stream.CopyToAsync(buffer, cancellationToken);
         var path = !string.IsNullOrWhiteSpace(file.FileName) ? file.FileName : file.Name;
 
-        var result = await pushService.PushAsync(creatorId, folder, path, buffer.ToArray(), based, cancellationToken);
+        // A project push already names its machine in the project field, so an older client's project agents are attributed too.
+        var result = await pushService.PushAsync(creatorId, folder, path, buffer.ToArray(), based, pushedFrom ?? folder?.MachineId, cancellationToken);
         return result.Status switch
         {
             AgentPushStatus.Created => Results.Created($"/v1/agents/{Uri.EscapeDataString(result.Name!)}", ToResponse(result)),
@@ -283,6 +290,20 @@ public static class AgentEndpoints
         Guid.TryParse(user.GetClaim(Claims.Subject), out creatorId);
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private const string MachineIdProblem = "machineId must be the pushing machine's id, a GUID.";
+
+    // The optional machineId form field: absent or blank is null (an older client); anything else must be a GUID.
+    private static bool TryReadMachine(string? value, out Guid? machineId)
+    {
+        machineId = null;
+        if (Blank(value) is not { } text)
+            return true;
+        if (!Guid.TryParse(text, out var id) || id == Guid.Empty)
+            return false;
+        machineId = id;
+        return true;
+    }
 }
 
 /// <summary>Problem <c>type</c> URIs that identify an agent push refusal; clients branch on these, never on the title.</summary>

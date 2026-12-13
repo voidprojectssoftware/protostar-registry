@@ -11,6 +11,8 @@ public sealed class SessionAgentsTests
 {
     private static readonly Guid Owner = Guid.NewGuid();
     private static readonly Guid Project = Guid.NewGuid();
+    private static readonly Guid ThisMachine = Guid.NewGuid();
+    private static readonly Guid OtherMachine = Guid.NewGuid();
     private static readonly DateTimeOffset Monday = new(2026, 11, 16, 9, 0, 0, TimeSpan.Zero);
 
     private static Agent AgentWithVersionsAt(string name, Guid? projectId, params DateTimeOffset[] pushedAt)
@@ -27,8 +29,8 @@ public sealed class SessionAgentsTests
     private static IReadOnlyList<SessionAgent> Match(
         IReadOnlyList<NamedUse> uses, Guid? projectId, DateTimeOffset? endedAt, Agent[] agents, AgentTombstone[]? tombstones = null) =>
         SessionAgents.Match(
-            uses, projectId, endedAt, agents,
-            [.. agents.SelectMany(a => a.Versions.Select(v => new AgentVersionStamp(a.Id, v.VersionNumber, v.CreatedAt)))],
+            uses, projectId, ThisMachine, endedAt, agents,
+            [.. agents.SelectMany(a => a.Versions.Select(v => new AgentVersionStamp(a.Id, v.VersionNumber, v.CreatedAt, v.PushedFromMachineId)))],
             tombstones ?? []);
 
     [Fact]
@@ -297,19 +299,48 @@ public sealed class SessionAgentsTests
         Assert.True(Assert.Single(Match([NamedUse.Once("tester", Monday)], Project, Monday, [personal, replacement])).Deleted);
     }
 
-    // The grace cannot be narrowed to the session's machine: a version records no machine (registry#90 finding 3).
+    // registry#90 finding 3, narrowed by registry#96: a version records the machine it was pushed from.
     [Fact]
-    public void A_version_another_machine_pushed_within_the_grace_still_counts()
+    public void A_version_another_machine_pushed_within_the_grace_does_not_count()
+    {
+        var reviewer = AgentWithVersionsAt("reviewer", null, Monday);
+        PushAt(reviewer, Monday.AddHours(1).AddSeconds(45), OtherMachine);
+
+        Assert.Equal(1, Assert.Single(Match([NamedUse.Once("reviewer", Monday.AddHours(1))], null, Monday.AddHours(1), [reviewer])).Version);
+    }
+
+    [Fact]
+    public void A_version_the_sessions_own_machine_pushed_within_the_grace_counts()
+    {
+        var reviewer = AgentWithVersionsAt("reviewer", null, Monday);
+        PushAt(reviewer, Monday.AddHours(1).AddSeconds(45), ThisMachine);
+
+        Assert.Equal(2, Assert.Single(Match([NamedUse.Once("reviewer", Monday.AddHours(1))], null, Monday.AddHours(1), [reviewer])).Version);
+    }
+
+    // An older client sends no machine, which keeps the behaviour from before registry#96.
+    [Fact]
+    public void A_version_that_names_no_machine_pushed_within_the_grace_still_counts()
     {
         var reviewer = AgentWithVersionsAt("reviewer", null, Monday, Monday.AddHours(1).AddSeconds(45));
 
         Assert.Equal(2, Assert.Single(Match([NamedUse.Once("reviewer", Monday.AddHours(1))], null, Monday.AddHours(1), [reviewer])).Version);
     }
 
-    private static void PushAt(Agent agent, DateTimeOffset at)
+    [Fact]
+    public void A_version_another_machine_pushed_before_the_session_ended_counts()
+    {
+        var reviewer = AgentWithVersionsAt("reviewer", null, Monday);
+        PushAt(reviewer, Monday.AddMinutes(30), OtherMachine);
+
+        Assert.Equal(2, Assert.Single(Match([NamedUse.Once("reviewer", Monday)], null, Monday.AddHours(1), [reviewer])).Version);
+    }
+
+    private static void PushAt(Agent agent, DateTimeOffset at, Guid? from = null)
     {
         var manifest = new AgentManifest { Name = agent.Name, Description = "Test agent." };
-        agent.PushVersion(Owner, manifest, RelativePath.FromTrusted($"{agent.Name}.md"), Encoding.UTF8.GetBytes($"---\nname: {agent.Name}\n---\nat {at:O}"), at);
+        agent.PushVersion(
+            Owner, manifest, RelativePath.FromTrusted($"{agent.Name}.md"), Encoding.UTF8.GetBytes($"---\nname: {agent.Name}\n---\nat {at:O}"), at, pushedFrom: from);
     }
 
     [Fact]

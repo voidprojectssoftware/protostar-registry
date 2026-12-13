@@ -175,6 +175,7 @@ public sealed class Skill : AggregateRoot, IMovesWithFolder
     /// The version the pusher's copy was last synced from (0 when it never synced one), or <c>null</c> when the
     /// pusher does not say, as clients from before this rule do.
     /// </param>
+    /// <param name="pushedFrom">The machine the push came from, kept on a new version as <see cref="SkillVersion.PushedFromMachineId"/>; <c>null</c> when the client does not say.</param>
     /// <remarks>
     /// A push that names a base must be based on the current version, or it would stack an edit made from an
     /// older version on top of a newer one and hide the newer one in history. The unchanged check comes first:
@@ -193,7 +194,7 @@ public sealed class Skill : AggregateRoot, IMovesWithFolder
     /// <paramref name="baseVersion"/> is given and is not the current version.
     /// </exception>
     public SkillVersionPushOutcome PushVersion(
-        Guid pushedBy, SkillManifest manifest, IReadOnlyList<SkillFileContent> files, DateTimeOffset now, int? baseVersion = null)
+        Guid pushedBy, SkillManifest manifest, IReadOnlyList<SkillFileContent> files, DateTimeOffset now, int? baseVersion = null, Guid? pushedFrom = null)
     {
         if (!SkillCreatorPolicy.CanChange(this, pushedBy))
             throw new SkillCreatorViolationException(Id, pushedBy);
@@ -210,7 +211,7 @@ public sealed class Skill : AggregateRoot, IMovesWithFolder
 
         // CurrentVersion is always the highest-numbered version, so next = current + 1 (or the first number when new).
         var versionNumber = CurrentVersion is { } previous ? previous.VersionNumber + 1 : _firstVersionNumber;
-        var version = SkillVersion.Create(Id, versionNumber, manifest, files, contentHash, pushedBy, now);
+        var version = SkillVersion.Create(Id, versionNumber, manifest, files, contentHash, pushedBy, pushedFrom, now);
 
         _versions.Add(version);
         CurrentVersion = version;

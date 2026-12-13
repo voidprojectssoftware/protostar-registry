@@ -10,6 +10,8 @@ public sealed class SessionSkillsTests
 {
     private static readonly Guid Owner = Guid.NewGuid();
     private static readonly Guid Project = Guid.NewGuid();
+    private static readonly Guid ThisMachine = Guid.NewGuid();
+    private static readonly Guid OtherMachine = Guid.NewGuid();
     private static readonly DateTimeOffset Monday = new(2026, 11, 16, 9, 0, 0, TimeSpan.Zero);
 
     private static Skill SkillWithVersionsAt(string name, Guid? projectId, params DateTimeOffset[] pushedAt)
@@ -24,7 +26,7 @@ public sealed class SessionSkillsTests
     }
 
     private static SessionSkill MatchOne(NamedUse use, Guid? projectId, Skill[] skills, SkillTombstone[]? tombstones = null) =>
-        Assert.Single(SessionSkills.Match([use], projectId, skills, tombstones ?? []));
+        Assert.Single(SessionSkills.Match([use], projectId, ThisMachine, skills, tombstones ?? []));
 
     [Fact]
     public void The_version_is_the_newest_pushed_at_or_before_the_last_use()
@@ -237,17 +239,58 @@ public sealed class SessionSkillsTests
         Assert.False(used.Deleted);
     }
 
-    private static void PushAt(Skill skill, DateTimeOffset at)
+    private static void PushAt(Skill skill, DateTimeOffset at, Guid? from = null)
     {
         var file = SkillFileContent.Create(RelativePath.FromTrusted("SKILL.md"), Encoding.UTF8.GetBytes($"# {skill.Name} at {at:O}"));
-        skill.PushVersion(Owner, SkillManifest.Empty, [file], at);
+        skill.PushVersion(Owner, SkillManifest.Empty, [file], at, pushedFrom: from);
+    }
+
+    // registry#96: a version records the machine it was pushed from, so the grace is the session's machine's alone.
+    [Fact]
+    public void A_version_another_machine_pushed_within_the_grace_does_not_count()
+    {
+        var use = Monday.AddHours(1);
+        var deploy = SkillWithVersionsAt("deploy", null, Monday);
+        PushAt(deploy, use.AddSeconds(30), OtherMachine);
+
+        Assert.Equal(1, MatchOne(NamedUse.Once("deploy", use), null, [deploy]).Version);
+    }
+
+    [Fact]
+    public void A_version_the_sessions_own_machine_pushed_within_the_grace_counts()
+    {
+        var use = Monday.AddHours(1);
+        var deploy = SkillWithVersionsAt("deploy", null, Monday);
+        PushAt(deploy, use.AddSeconds(30), ThisMachine);
+
+        Assert.Equal(2, MatchOne(NamedUse.Once("deploy", use), null, [deploy]).Version);
+    }
+
+    // An older client sends no machine, which keeps the behaviour from before registry#96.
+    [Fact]
+    public void A_version_that_names_no_machine_pushed_within_the_grace_still_counts()
+    {
+        var use = Monday.AddHours(1);
+        var deploy = SkillWithVersionsAt("deploy", null, Monday, use.AddSeconds(30));
+
+        Assert.Equal(2, MatchOne(NamedUse.Once("deploy", use), null, [deploy]).Version);
+    }
+
+    [Fact]
+    public void A_version_another_machine_pushed_before_the_use_counts()
+    {
+        var use = Monday.AddHours(1);
+        var deploy = SkillWithVersionsAt("deploy", null, Monday);
+        PushAt(deploy, use.AddMinutes(-5), OtherMachine);
+
+        Assert.Equal(2, MatchOne(NamedUse.Once("deploy", use), null, [deploy]).Version);
     }
 
     [Fact]
     public void Results_are_earliest_first_used_first()
     {
         var matched = SessionSkills.Match(
-            [NamedUse.Once("late", Monday.AddHours(2)), NamedUse.Once("untimed", null), NamedUse.Once("early", Monday)], null, [], []);
+            [NamedUse.Once("late", Monday.AddHours(2)), NamedUse.Once("untimed", null), NamedUse.Once("early", Monday)], null, ThisMachine, [], []);
 
         Assert.Equal(["early", "late", "untimed"], matched.Select(m => m.Name));
     }

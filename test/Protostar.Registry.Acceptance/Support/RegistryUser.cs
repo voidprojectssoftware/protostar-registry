@@ -32,7 +32,8 @@ public sealed class RegistryUser
 
     /// <summary>Pushes a one-file skill named <paramref name="name"/> whose content differs from every earlier push.</summary>
     /// <param name="project">The facts of the folder whose project the skill belongs to; <c>null</c> for a global skill.</param>
-    public async Task<HttpResponseMessage> PushSkillAsync(string name, int? baseVersion = null, JsonObject? project = null)
+    /// <param name="machineId">The machine to name as the pusher, as the CLI does since registry#96; <c>null</c> to name none, as older clients.</param>
+    public async Task<HttpResponseMessage> PushSkillAsync(string name, int? baseVersion = null, JsonObject? project = null, Guid? machineId = null)
     {
         var manifest = $"---\nname: {name}\ndescription: An acceptance test skill.\n---\nPush {++_pushes} from {Login}, {Guid.NewGuid()}.\n";
         var form = new MultipartFormDataContent();
@@ -43,6 +44,8 @@ public sealed class RegistryUser
             form.Add(new StringContent(based.ToString()), "baseVersion");
         if (project is not null)
             form.Add(new StringContent(new JsonObject { ["machineId"] = await EnsureMachineAsync(), ["facts"] = project.DeepClone() }.ToJsonString()), "project");
+        if (machineId is { } machine)
+            form.Add(new StringContent(machine.ToString()), "machineId");
         return await Http.PostAsync("/v1/skills", form);
     }
 
@@ -62,8 +65,9 @@ public sealed class RegistryUser
     /// <param name="project">The facts of the folder whose project the agent belongs to; <c>null</c> for a personal agent.</param>
     /// <param name="path">The file's path relative to the agents folder.</param>
     /// <param name="markdown">The whole file, instead of one generated for <paramref name="name"/>.</param>
+    /// <param name="machineId">The machine to name as the pusher, as the CLI does since registry#96; <c>null</c> to name none, as older clients.</param>
     public async Task<HttpResponseMessage> PushAgentAsync(
-        string name, int? baseVersion = null, JsonObject? project = null, string? path = null, string? markdown = null)
+        string name, int? baseVersion = null, JsonObject? project = null, string? path = null, string? markdown = null, Guid? machineId = null)
     {
         markdown ??= $"---\nname: {name}\ndescription: An acceptance test agent.\ntools: Read, Grep\n---\nPush {++_pushes} from {Login}, {Guid.NewGuid()}.\n";
         LastAgentFile = markdown;
@@ -75,6 +79,8 @@ public sealed class RegistryUser
             form.Add(new StringContent(based.ToString()), "baseVersion");
         if (project is not null)
             form.Add(new StringContent(new JsonObject { ["machineId"] = await EnsureMachineAsync(), ["facts"] = project.DeepClone() }.ToJsonString()), "project");
+        if (machineId is { } machine)
+            form.Add(new StringContent(machine.ToString()), "machineId");
         return await Http.PostAsync("/v1/agents", form);
     }
 
@@ -88,6 +94,15 @@ public sealed class RegistryUser
         var response = await Http.PutAsJsonAsync($"/v1/machines/{id}", new { name = $"{Login}-laptop", operatingSystem = "linux" });
         Assert.True(response.IsSuccessStatusCode, $"Registering {Login}'s machine answered {(int)response.StatusCode}.");
         _machineId = id;
+        return id;
+    }
+
+    /// <summary>Registers a second machine of this user, other than <see cref="EnsureMachineAsync"/>'s, and returns it.</summary>
+    public async Task<Guid> RegisterAnotherMachineAsync()
+    {
+        var id = Guid.NewGuid();
+        var response = await Http.PutAsJsonAsync($"/v1/machines/{id}", new { name = $"{Login}-desktop", operatingSystem = "linux" });
+        Assert.True(response.IsSuccessStatusCode, $"Registering {Login}'s other machine answered {(int)response.StatusCode}.");
         return id;
     }
 
