@@ -164,6 +164,13 @@ internal static class ApiCapabilities
     /// </summary>
     public const string SkillRedactedRead = "skill-redacted-read";
 
+    /// <summary>
+    /// A pull can record which memory files a checkout took: <c>POST /v1/memory/{projectId}/pulled</c> with <c>machineId</c>,
+    /// <c>project</c> and <c>files</c> (<c>path</c> and <c>version</c>). The checkout then has a copy in the file listing, as if it
+    /// had sent the file; only a file's current version is recorded (<c>notCurrent</c> otherwise). Read-only tokens are refused.
+    /// </summary>
+    public const string MemoryPulledCopies = "memory-pulled-copies";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -178,5 +185,6 @@ internal static class ApiCapabilities
         Clusters,
         MemoryWrite,
         SkillRedactedRead,
+        MemoryPulledCopies,
     ];
 }
