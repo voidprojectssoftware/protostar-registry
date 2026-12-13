@@ -71,6 +71,29 @@ public sealed class ProjectTests
     }
 
     [Fact]
+    public void A_stand_in_replaced_by_another_project_says_so_so_what_refers_to_it_can_follow()
+    {
+        var standIn = Project.Create(Guid.NewGuid(), "w", Now);
+        standIn.Attach(ProjectKeyKind.Folder, "m:/w", Now);
+        var repo = Guid.NewGuid();
+
+        standIn.ReplaceWith(repo);
+
+        Assert.Equal(new ProjectReplaced(standIn.OwnerId, standIn.Id, repo), Assert.Single(standIn.DomainEvents));
+    }
+
+    [Fact]
+    public void Only_a_stand_in_can_be_replaced_and_never_by_itself()
+    {
+        var repo = Project.Create(Guid.NewGuid(), "w", Now);
+        repo.Attach(ProjectKeyKind.RootCommit, new string('a', 40), Now);
+        var standIn = Project.Create(Guid.NewGuid(), "w", Now);
+
+        Assert.Throws<InvalidOperationException>(() => repo.ReplaceWith(Guid.NewGuid()));
+        Assert.Throws<InvalidOperationException>(() => standIn.ReplaceWith(standIn.Id));
+    }
+
+    [Fact]
     public void Only_a_project_with_nothing_but_folder_keys_stands_only_for_folders()
     {
         var folder = Project.Create(Guid.NewGuid(), "w", Now);

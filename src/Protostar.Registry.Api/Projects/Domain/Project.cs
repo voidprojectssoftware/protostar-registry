@@ -80,6 +80,16 @@ public sealed class Project : AggregateRoot
         return true;
     }
 
+    /// <summary>Records that <paramref name="replacementId"/> took over everything this stand-in held, before it is deleted.</summary>
+    /// <remarks>Raises <see cref="ProjectReplaced"/>, so what refers to this project can follow it.</remarks>
+    /// <exception cref="InvalidOperationException">This project is not a stand-in (<see cref="StandsOnlyForFolders"/>), or <paramref name="replacementId"/> is this project.</exception>
+    public void ReplaceWith(Guid replacementId)
+    {
+        if (!StandsOnlyForFolders || replacementId == Id)
+            throw new InvalidOperationException($"Project {Id} is not a stand-in that {replacementId} can replace.");
+        RaiseDomainEvent(new ProjectReplaced(OwnerId, Id, replacementId));
+    }
+
     /// <summary>Whether every key is a folder key: nothing a git repo or the user attached, so an empty one can go.</summary>
     public bool StandsOnlyForFolders => _keys.All(k => k.Kind == ProjectKeyKind.Folder);
 

@@ -31,12 +31,23 @@ Feature: A cluster groups skills, agents and projects
     Then the cluster "laptop" holds ""
 
   # The one way a project is deleted: the stand-in for a shallow clone, once a full clone shows which repo it is.
-  Scenario: A project that goes away leaves its clusters
+  # Its memberships follow it to the repo's project (registry#107).
+  Scenario: A shallow clone's stand-in, replaced by the repo's project, leaves that project in its clusters
     Given alice has a session in a shallow clone of "github.com/example/tools"
     And alice adds "project:github.com/example/tools" to "laptop"
     And the cluster "laptop" holds "project:github.com/example/tools"
     When alice backs up a session in a full clone of "github.com/example/tools"
-    Then the cluster "laptop" holds ""
+    Then the cluster "laptop" holds "project:github.com/example/tools"
+    And the project in "laptop" is the one the full clone belongs to
+
+  Scenario: A cluster that held the stand-in and the repo's project holds the project once
+    Given alice has a session in a shallow clone of "github.com/example/tools"
+    And alice has a session in a full clone of "github.com/example/tools" that has no remote yet
+    And alice adds "project:github.com/example/tools, project:full" to "laptop"
+    And the cluster "laptop" holds "project:full, project:github.com/example/tools"
+    When alice backs up a session in that full clone, now with its remote
+    Then the cluster "laptop" holds one project
+    And the project in "laptop" is the one the full clone belongs to
 
   Scenario: Renaming a cluster keeps its members
     Given alice adds "notes" to "laptop"
