@@ -46,6 +46,15 @@ public sealed class RegistryUser
         return await Http.PostAsync("/v1/skills", form);
     }
 
+    /// <summary>Pushes a global skill made of exactly <paramref name="files"/>, keyed by path relative to the skill root.</summary>
+    public async Task<HttpResponseMessage> PushSkillFilesAsync(IReadOnlyDictionary<string, byte[]> files)
+    {
+        var form = new MultipartFormDataContent();
+        foreach (var (path, bytes) in files)
+            form.Add(new ByteArrayContent(bytes), "files", path);
+        return await Http.PostAsync("/v1/skills", form);
+    }
+
     /// <summary>The file the last <see cref="PushAgentAsync"/> sent, so a scenario can push the same bytes again.</summary>
     public string? LastAgentFile { get; private set; }
 

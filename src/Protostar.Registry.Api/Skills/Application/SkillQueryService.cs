@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Infrastructure;
+using Protostar.Registry.Api.Search;
 
 namespace Protostar.Registry.Api.Skills;
 
@@ -76,9 +79,15 @@ public sealed class SkillQueryService
     /// <param name="projectId">The skill's project; <c>null</c> for the global skill of that name.</param>
     /// <param name="name">The skill's exact name, as <see cref="ListAsync"/> reports it.</param>
     /// <param name="version">The version number to fetch; <c>null</c> for the current version.</param>
+    /// <param name="redacted">
+    /// Read each file as UTF-8 text and pass it through <see cref="SecretRedactor"/>, as search and the agent read do, for
+    /// an agent or person to read; each file's size and hash then describe the redacted bytes. A file that is not valid
+    /// UTF-8 comes back with no content and <see cref="SkillFileData.Binary"/> set, because no marker can be put in it. A
+    /// pull wants the stored bytes.
+    /// </param>
     /// <param name="cancellationToken">Cancels the query.</param>
     public async Task<SkillVersionContent?> GetContentAsync(
-        Guid creatorId, Guid? projectId, string name, int? version, CancellationToken cancellationToken)
+        Guid creatorId, Guid? projectId, string name, int? version, bool redacted, CancellationToken cancellationToken)
     {
         var skill = await _db.Skills
             .AsNoTracking()
@@ -102,9 +111,33 @@ public sealed class SkillQueryService
         var files = found.Files
             .OrderBy(f => f.RelativePath.Value, StringComparer.Ordinal)
             .Select(f => new SkillFileData(f.RelativePath.Value, f.Size, f.Sha256.Value, f.Content))
+            .Select(f => redacted ? Redact(f) : f)
             .ToList();
 
-        return new SkillVersionContent(skill.Name, skill.ProjectId, found.VersionNumber, found.Description, found.ContentHash.Value, found.CreatedAt, files);
+        return new SkillVersionContent(skill.Name, skill.ProjectId, found.VersionNumber, found.Description, found.ContentHash.Value, found.CreatedAt, files, redacted);
+    }
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    // The file with known secrets replaced by markers, its size and hash those of what is returned; a file with none comes
+    // back as it was, and one that is not text comes back empty.
+    private static SkillFileData Redact(SkillFileData file)
+    {
+        string text;
+        try
+        {
+            text = StrictUtf8.GetString(file.Content);
+        }
+        catch (DecoderFallbackException)
+        {
+            return file with { Content = [], Binary = true };
+        }
+
+        var redacted = SecretRedactor.Redact(text);
+        if (ReferenceEquals(redacted, text))
+            return file;
+        var bytes = Encoding.UTF8.GetBytes(redacted);
+        return file with { Content = bytes, Size = bytes.LongLength, Sha256 = Convert.ToHexString(SHA256.HashData(bytes)) };
     }
 }
 
@@ -150,12 +183,15 @@ public sealed record SkillRemoval(
 /// <param name="ContentHash">That version's content hash (see <see cref="Sha256Hash.OfFiles"/>).</param>
 /// <param name="PushedAt">When that version was pushed.</param>
 /// <param name="Files">Every file of the version, ordered by path (ordinal).</param>
+/// <param name="Redacted">True when the files are the redacted read, so they may not hash to <paramref name="ContentHash"/>.</param>
 public sealed record SkillVersionContent(
-    string Name, Guid? ProjectId, int Version, string? Description, string ContentHash, DateTimeOffset PushedAt, IReadOnlyList<SkillFileData> Files);
+    string Name, Guid? ProjectId, int Version, string? Description, string ContentHash, DateTimeOffset PushedAt, IReadOnlyList<SkillFileData> Files,
+    bool Redacted = false);
 
 /// <summary>One file of a fetched skill version.</summary>
 /// <param name="Path">The path relative to the skill root, with <c>/</c> separators.</param>
 /// <param name="Size">The file size in bytes.</param>
 /// <param name="Sha256">The uppercase hex SHA-256 of <paramref name="Content"/>.</param>
-/// <param name="Content">The file's bytes, verbatim.</param>
-public sealed record SkillFileData(string Path, long Size, string Sha256, byte[] Content);
+/// <param name="Content">The file's bytes, verbatim, or the redacted text as UTF-8; empty for a <paramref name="Binary"/> file in a redacted read.</param>
+/// <param name="Binary">True in a redacted read for a file that is not UTF-8 text, whose content is left out.</param>
+public sealed record SkillFileData(string Path, long Size, string Sha256, byte[] Content, bool Binary = false);

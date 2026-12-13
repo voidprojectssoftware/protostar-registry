@@ -40,6 +40,7 @@ Feature: The registry says which features it serves
       | access-tokens            |
       | clusters                 |
       | memory-write             |
+      | skill-redacted-read      |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -76,3 +77,4 @@ Feature: The registry says which features it serves
       | access-tokens            |
       | clusters                 |
       | memory-write             |
+      | skill-redacted-read      |

@@ -118,7 +118,10 @@ public static class SkillEndpoints
             .WithDescription(
                 "Returns one version of the caller's skill with every file's bytes (base64 in JSON). " +
                 "Omit `projectId` for the global skill of that name, and `version` for the current version. Paths are relative to the skill root with `/` " +
-                "separators and never absolute or containing `..`.")
+                "separators and never absolute or containing `..`. With `redacted=true` each file is read as UTF-8 text with known secrets " +
+                "replaced by markers such as `[redacted:github-token]`, `redacted` is `true`, each file's `size` and `sha256` describe the " +
+                "redacted bytes, and the files may no longer hash to `contentHash`; a file that is not UTF-8 text has `binary: true` and " +
+                "empty content. A pull uses the default, the stored bytes.")
             .Produces<SkillFilesResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
@@ -216,6 +219,7 @@ public static class SkillEndpoints
         string name,
         [FromQuery] int? version,
         [FromQuery] Guid? projectId,
+        [FromQuery] bool? redacted,
         ClaimsPrincipal user,
         SkillQueryService queries,
         CancellationToken cancellationToken)
@@ -223,7 +227,7 @@ public static class SkillEndpoints
         if (!TryGetCreator(user, out var creatorId))
             return Results.Unauthorized();
 
-        var content = await queries.GetContentAsync(creatorId, projectId, name, version, cancellationToken);
+        var content = await queries.GetContentAsync(creatorId, projectId, name, version, redacted ?? false, cancellationToken);
         if (content is null)
         {
             var skill = projectId is { } p ? $"skill '{name}' in project {p}" : $"global skill '{name}'";
@@ -238,7 +242,8 @@ public static class SkillEndpoints
             content.Description,
             content.ContentHash,
             content.PushedAt,
-            content.Files.Select(f => new SkillFileResponse(f.Path, f.Size, f.Sha256, f.Content)).ToArray()));
+            content.Files.Select(f => new SkillFileResponse(f.Path, f.Size, f.Sha256, f.Content, f.Binary)).ToArray(),
+            content.Redacted));
     }
 
     /// <summary>
@@ -495,7 +500,9 @@ public sealed record SkillRenameResponse(string OldName, string Name, Guid? Proj
 /// <summary>The JSON shape returned when downloading a skill version.</summary>
 /// <remarks><c>ProjectId</c> is null for a global skill.</remarks>
 public sealed record SkillFilesResponse(
-    string Name, Guid? ProjectId, int Version, string? Description, string ContentHash, DateTimeOffset PushedAt, IReadOnlyList<SkillFileResponse> Files);
+    string Name, Guid? ProjectId, int Version, string? Description, string ContentHash, DateTimeOffset PushedAt, IReadOnlyList<SkillFileResponse> Files,
+    bool Redacted);
 
 /// <summary>One file in <see cref="SkillFilesResponse"/>; <c>Content</c> is base64 in JSON.</summary>
-public sealed record SkillFileResponse(string Path, long Size, string Sha256, byte[] Content);
+/// <remarks><c>Binary</c> is true only in a redacted read, for a file that is not UTF-8 text and whose content is left out.</remarks>
+public sealed record SkillFileResponse(string Path, long Size, string Sha256, byte[] Content, bool Binary);
