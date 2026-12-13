@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.5.0...v0.6.0) (2026-12-13)
+
+
+### Features
+
+* **memory:** write a memory file by project id, refusing a stale base (protostar-cli[#164](https://github.com/voidprojectssoftware/protostar-registry/issues/164)) ([#109](https://github.com/voidprojectssoftware/protostar-registry/issues/109)) ([18e802b](https://github.com/voidprojectssoftware/protostar-registry/commit/18e802b60b6f930ca7f02936aa3f81af07680247))
+* **skills:** a skill can be read with its secrets redacted (protostar-cli[#165](https://github.com/voidprojectssoftware/protostar-registry/issues/165)) ([#110](https://github.com/voidprojectssoftware/protostar-registry/issues/110)) ([1a002e0](https://github.com/voidprojectssoftware/protostar-registry/commit/1a002e0c4faed989b15505adc7bd7a181eeb8a29))
+
+
+### Bug Fixes
+
+* **clusters:** a stand-in's cluster memberships follow it to the repo's project ([#107](https://github.com/voidprojectssoftware/protostar-registry/issues/107)) ([#112](https://github.com/voidprojectssoftware/protostar-registry/issues/112)) ([4f12cf9](https://github.com/voidprojectssoftware/protostar-registry/commit/4f12cf9e2c10976278dffff20e81afb4d0012d43))
+* **projects:** resolve, link and unlink refuse a body without facts with 400 ([#103](https://github.com/voidprojectssoftware/protostar-registry/issues/103)) ([#111](https://github.com/voidprojectssoftware/protostar-registry/issues/111)) ([6d83076](https://github.com/voidprojectssoftware/protostar-registry/commit/6d8307624bd33d406f9e90fa41553afdb4bd4b7e))
+
 ## [0.5.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.4.0...v0.5.0) (2026-12-12)
 
 
