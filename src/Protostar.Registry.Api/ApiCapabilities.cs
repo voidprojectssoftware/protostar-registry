@@ -158,6 +158,12 @@ internal static class ApiCapabilities
     /// </summary>
     public const string MemoryWrite = "memory-write";
 
+    /// <summary>
+    /// A skill download takes <c>redacted=true</c> and returns each file with known secrets replaced by markers, for reading a
+    /// skill as a person or an agent should; a file that is not UTF-8 text comes back empty with <c>binary: true</c>.
+    /// </summary>
+    public const string SkillRedactedRead = "skill-redacted-read";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -171,5 +177,6 @@ internal static class ApiCapabilities
         AccessTokens,
         Clusters,
         MemoryWrite,
+        SkillRedactedRead,
     ];
 }

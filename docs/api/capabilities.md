@@ -12,7 +12,8 @@
                    "skill-tombstone-hashes", "sessions", "transcript-lookup", "transcript-prefix-lookup", "session-skills", "redacted-read",
                    "projects", "memory", "memory-content", "memory-base-versions", "search",
                    "memory-redacted-read", "agents", "agent-content", "session-agents", "agent-search",
-                   "agent-tombstone-hashes", "access-tokens", "clusters"]
+                   "agent-tombstone-hashes", "access-tokens", "clusters",
+                   "memory-write", "skill-redacted-read"]
 }
 ```
 
@@ -64,6 +65,7 @@ be added or dropped unnoticed, and cannot stay listed after its feature is gone.
 | `access-tokens` | Access tokens for machines without a browser ([ADR 0006](../architecture/decisions/0006-access-tokens.md)): `POST`, `GET` and `DELETE /v1/access-tokens` from a signed-in client; a token is sent as `Authorization: Bearer` on any other API request. `GET /v1/access-tokens/current` describes the one in use. A read-only one is refused with `403` and problem type `read-only-access-token` by everything that can change something. |
 | `clusters` | Clusters ([ADR 0005](../architecture/decisions/0005-clusters-reference-their-members.md)): named groups of personal skills, personal agents and projects. `GET /v1/clusters` lists them and `GET /v1/clusters/{name}` shows one, with `id` and current `name` for each entry of `skills`, `agents` and `projects`. `POST /v1/clusters`, `POST /v1/clusters/{name}/rename` and `DELETE /v1/clusters/{name}` create, rename and delete. `POST /v1/clusters/{name}/members` and `/members/remove` take `items` of `name` and optional `kind`, and answer with `cluster`, `changed` and `unchanged`. A renamed member stays and a deleted one drops out. A name that fits more than one item is refused with `409` and problem type `cluster-item-ambiguous`, a project's skill or agent with `cluster-item-in-project`, both with `candidates`. An unknown cluster is `404` with `unknown-cluster`. |
 | `memory-write` | `PUT /v1/memory/{projectId}/files` creates or edits one memory file of a project by its id, from no machine's folder, with `machineId`, `path`, `content` (base64) and `baseVersion`. Without `baseVersion` it creates, and a path present on any machine is refused with `409` and problem type `memory-file-exists`; a file deleted everywhere is created again. With `baseVersion` it edits, and a base that is not the current version is refused with `409` and problem type `stale-memory-version`; both carry `currentVersion`. Content already current answers `unchanged`. The written version is current until a machine's copy changes after it, and records its base, so a machine holding that base fast-forwards on its next pull. There is no delete yet. |
+| `skill-redacted-read` | `GET /v1/skills/{name}/files` takes `redacted=true`: `redacted` is `true`, each file is read as UTF-8 text with known secrets replaced by markers such as `[redacted:github-token]`, and its `size` and `sha256` describe the redacted bytes; `contentHash` is always the stored version's. A file that is not UTF-8 text has `binary: true` and empty `content`. A pull uses the stored bytes. |
 
 ## Adding a capability
 

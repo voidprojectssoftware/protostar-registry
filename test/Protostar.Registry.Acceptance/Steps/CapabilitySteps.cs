@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Protostar.Registry.Acceptance.Support;
@@ -55,6 +56,7 @@ public sealed class CapabilitySteps
             ["access-tokens"] = UseAccessTokensAsync,
             ["clusters"] = UseClustersAsync,
             ["memory-write"] = UseMemoryWriteAsync,
+            ["skill-redacted-read"] = UseSkillRedactedReadAsync,
         };
     }
 
@@ -370,6 +372,30 @@ public sealed class CapabilitySteps
         await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/clusters/renamed/members/remove", new { items = new[] { new { name = "probe" } } }), HttpStatusCode.OK);
         Assert.Equal(HttpStatusCode.NoContent, (await user.Http.DeleteAsync("/v1/clusters/renamed")).StatusCode);
         Assert.Empty((await user.GetJsonAsync("/v1/clusters")).AsArray());
+    }
+
+    private static async Task UseSkillRedactedReadAsync(RegistryUser user)
+    {
+        var manifest = $"---\nname: probe\ndescription: Probes.\n---\nUse {GitHubToken}.\n";
+        byte[] image = [0x89, 0x50, 0x4E, 0x47, 0xFF, 0xFE, 0x00, 0xC3];
+        await AssertStatusAsync(user.PushSkillFilesAsync(new Dictionary<string, byte[]> { ["SKILL.md"] = Encoding.UTF8.GetBytes(manifest), ["logo.png"] = image }), HttpStatusCode.Created);
+
+        var stored = (await user.GetJsonAsync("/v1/skills/probe/files"))["files"]!.AsArray();
+        Assert.Contains(GitHubToken, Encoding.UTF8.GetString(Convert.FromBase64String(stored.Single(f => f!["path"]!.GetValue<string>() == "SKILL.md")!["content"]!.GetValue<string>())));
+
+        var redacted = await user.GetJsonAsync("/v1/skills/probe/files?redacted=true&version=1");
+        Assert.True(redacted["redacted"]!.GetValue<bool>());
+        var files = redacted["files"]!.AsArray();
+        var skill = files.Single(f => f!["path"]!.GetValue<string>() == "SKILL.md")!;
+        var bytes = Convert.FromBase64String(skill["content"]!.GetValue<string>());
+        var text = Encoding.UTF8.GetString(bytes);
+        Assert.Contains("[redacted:github-token]", text);
+        Assert.DoesNotContain(GitHubToken, text);
+        Assert.Equal(bytes.LongLength, skill["size"]!.GetValue<long>());
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(bytes)), skill["sha256"]!.GetValue<string>());
+        var logo = files.Single(f => f!["path"]!.GetValue<string>() == "logo.png")!;
+        Assert.True(logo["binary"]!.GetValue<bool>());
+        Assert.Empty(Convert.FromBase64String(logo["content"]!.GetValue<string>()));
     }
 
     private async Task UseAccessTokensAsync(RegistryUser user)
