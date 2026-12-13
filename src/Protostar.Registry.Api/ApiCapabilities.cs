@@ -151,6 +151,13 @@ internal static class ApiCapabilities
     /// </summary>
     public const string Clusters = "clusters";
 
+    /// <summary>
+    /// Create or edit one memory file by project id, from no machine's folder: <c>PUT /v1/memory/{projectId}/files</c> with
+    /// <c>machineId</c>, <c>path</c>, <c>content</c> and <c>baseVersion</c>. A stale base is refused with <c>409</c> and problem type
+    /// <c>stale-memory-version</c>, a create of a path in use with <c>memory-file-exists</c>, both carrying <c>currentVersion</c>.
+    /// </summary>
+    public const string MemoryWrite = "memory-write";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -163,5 +170,6 @@ internal static class ApiCapabilities
         Agents, AgentContent, SessionAgents, AgentSearch, AgentTombstoneHashes,
         AccessTokens,
         Clusters,
+        MemoryWrite,
     ];
 }

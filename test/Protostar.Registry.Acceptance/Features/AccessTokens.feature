@@ -55,6 +55,7 @@ Feature: A container signs in with an access token
       | POST   | /v1/memory                                   | write     |
       | GET    | /v1/memory/{projectId:guid}                  | read      |
       | GET    | /v1/memory/{projectId:guid}/content          | read      |
+      | PUT    | /v1/memory/{projectId:guid}/files            | write     |
       | POST   | /v1/projects/link                            | write     |
       | POST   | /v1/projects/resolve                         | read      |
       | POST   | /v1/projects/unlink                          | write     |
