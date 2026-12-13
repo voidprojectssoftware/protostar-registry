@@ -68,6 +68,24 @@ public static class MemoryEndpoints
         {{MemoryFileSizePolicy.MaxBytes / 1024}} KiB (`{{MemoryProblemTypes.FileTooLarge}}`, status 413).
         """;
 
+    private static readonly string PulledDescription =
+        $$"""
+        Records which memory files one checkout took in a pull, so the file listing names every machine that holds a
+        file, not only those that sent it. The body carries `machineId` (a registered machine), `project` (the
+        checkout's facts, as for a push, which name the folder its copy is filed by) and `files`, each a `path` with
+        the `version` the pull downloaded and the checkout now holds: the files it wrote, fast-forwarded or found
+        already equal. Report nothing for a file the checkout kept its own version of.
+
+        Each file's `change` is `recorded` (the checkout's copy now holds that version), `unchanged` (it already did),
+        `notCurrent` (another machine sent a newer version since the download, so nothing is recorded and the next
+        pull reports again) or `unknown` (the project has no such file). Only the current version is recorded, so a
+        late report never sends the file back to an older version.
+
+        This is a write, so a read-only access token is refused. At most {{MemoryLimits.MaxFilesPerPush}} files per
+        report. A `404` with problem `type` `{{MemoryProblemTypes.UnknownProject}}` means the project is not yours;
+        a `400` with `{{SessionProblemTypes.UnknownMachine}}` means `machineId` is not registered.
+        """;
+
     public static void MapMemoryEndpoints(this WebApplication app)
     {
         var memory = app.MapGroup("/v1/memory").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery().WithTags(ApiTags.Memory);
@@ -90,6 +108,13 @@ public static class MemoryEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
+        memory.MapPost("/{projectId:guid}/pulled", RecordPulledAsync)
+            .WithName("RecordPulledMemory")
+            .WithSummary("Record the memory files a pull took")
+            .WithDescription(PulledDescription)
+            .Produces<MemoryPulledResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound);
         memory.MapGet("", ListProjectsAsync)
             .AllowReadOnlyTokens()
             .WithName("ListMemoryProjects")
@@ -100,7 +125,7 @@ public static class MemoryEndpoints
             .AllowReadOnlyTokens()
             .WithName("ListProjectMemory")
             .WithSummary("List a project's memory files")
-            .WithDescription($"Every memory file of the project, with its versions and each machine's copy (the version it last sent, and when it was deleted there). No content. A `404` with problem `type` `{MemoryProblemTypes.UnknownProject}` means the project is not yours or does not exist.")
+            .WithDescription($"Every memory file of the project, with its versions and each machine's copy (the version it last sent or took in a pull, and when it was deleted there). No content. A `404` with problem `type` `{MemoryProblemTypes.UnknownProject}` means the project is not yours or does not exist.")
             .Produces<MemoryProjectFilesResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound);
         memory.MapGet("/{projectId:guid}/content", GetContentAsync)
@@ -148,6 +173,23 @@ public static class MemoryEndpoints
             MemoryFailure.None => Results.Ok(MemoryPushResponse.From(result.Value!)),
             MemoryFailure.UnknownMachine => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message, type: SessionProblemTypes.UnknownMachine),
             MemoryFailure.TooLarge => Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: result.Message, type: MemoryProblemTypes.FileTooLarge),
+            _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
+        };
+    }
+
+    private static async Task<IResult> RecordPulledAsync(
+        [Description("The project, as `POST /v1/projects/resolve` gave it for the checkout.")] Guid projectId,
+        MemoryPulledRequest request, ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
+    {
+        if (!TryGetOwner(user, out var ownerId))
+            return Results.Unauthorized();
+
+        var result = await service.RecordPulledAsync(ownerId, projectId, request, cancellationToken);
+        return result.Failure switch
+        {
+            MemoryFailure.None => Results.Ok(MemoryPulledResponse.From(result.Value!)),
+            MemoryFailure.UnknownMachine => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message, type: SessionProblemTypes.UnknownMachine),
+            MemoryFailure.UnknownProject => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: MemoryProblemTypes.UnknownProject),
             _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
         };
     }
@@ -245,12 +287,29 @@ public sealed record MemoryPushResponse(Guid ProjectId, string ProjectName, stri
 /// <param name="Version">The version this machine's copy now points at; absent for `unknown`.</param>
 public sealed record MemoryFileOutcomeResponse(string Path, MemoryFileChange Change, int? Version);
 
+/// <summary>What recording a pull did.</summary>
+/// <param name="ProjectId">The project.</param>
+/// <param name="ProjectName">Its display name.</param>
+/// <param name="Folder">The folder the checkout's copies are filed by: the main worktree for git.</param>
+/// <param name="Files">Each reported file's outcome, in request order.</param>
+public sealed record MemoryPulledResponse(Guid ProjectId, string ProjectName, string Folder, IReadOnlyList<MemoryPulledOutcomeResponse> Files)
+{
+    internal static MemoryPulledResponse From(MemoryPulledResult r) =>
+        new(r.ProjectId, r.ProjectName, r.Folder, r.Files.Select(f => new MemoryPulledOutcomeResponse(f.Path, f.Change, f.Version)).ToList());
+}
+
+/// <summary>One reported file's outcome.</summary>
+/// <param name="Path">The file's path.</param>
+/// <param name="Change">`recorded`, `unchanged`, `notCurrent` or `unknown`.</param>
+/// <param name="Version">The version reported.</param>
+public sealed record MemoryPulledOutcomeResponse(string Path, MemoryPulledChange Change, int Version);
+
 /// <summary>A project that has memory.</summary>
 /// <param name="ProjectId">The project.</param>
 /// <param name="ProjectName">Its display name.</param>
 /// <param name="Files">How many memory files it has, deleted ones included.</param>
 /// <param name="Versions">How many versions across them.</param>
-/// <param name="Machines">How many machines have backed up memory for it.</param>
+/// <param name="Machines">How many machines hold or held memory for it: those that backed it up, and those that recorded a pull.</param>
 /// <param name="UpdatedAt">When any of its files last changed.</param>
 public sealed record MemoryProjectResponse(Guid ProjectId, string ProjectName, int Files, int Versions, int Machines, DateTimeOffset UpdatedAt)
 {

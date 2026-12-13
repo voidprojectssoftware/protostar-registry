@@ -168,6 +168,79 @@ public sealed class MemoryService
         }
     }
 
+    /// <summary>Records which versions one checkout took in a pull, so the listing names the machines that hold a file without having sent it.</summary>
+    /// <remarks>
+    /// <see cref="MemoryFile.RecordPulled"/> holds the rules. The checkout is named by its facts, from which the folder is
+    /// taken exactly as a push takes it, so a pull and a later push from the same checkout keep one copy. The facts are not
+    /// resolved: the pull already resolved them to <paramref name="projectId"/>, and resolving again could file a project.
+    /// A concurrent push or pull that adds the same copy first collides on the copy's unique index; the loser applies
+    /// again over it.
+    /// </remarks>
+    public async Task<MemoryResult<MemoryPulledResult>> RecordPulledAsync(Guid ownerId, Guid projectId, MemoryPulledRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Project is null)
+            return MemoryResult<MemoryPulledResult>.Invalid("project is required: the facts of the checkout the files were written to.");
+        if (request.Project.Problem() is { } badFacts)
+            return MemoryResult<MemoryPulledResult>.Invalid(badFacts);
+
+        var files = request.Files ?? [];
+        if (files.Count > MemoryLimits.MaxFilesPerPush)
+            return MemoryResult<MemoryPulledResult>.Invalid($"A pull may report at most {MemoryLimits.MaxFilesPerPush} files at once.");
+        var taken = new List<(RelativePath Path, int Version)>(files.Count);
+        foreach (var file in files)
+        {
+            if (file.Path is null || file.Path.Length > MemoryLimits.MaxPathLength || !RelativePath.TryCreate(file.Path, out var path))
+                return MemoryResult<MemoryPulledResult>.Invalid($"'{file.Path}' is not a valid relative path of at most {MemoryLimits.MaxPathLength} characters.");
+            if (file.Version < 1)
+                return MemoryResult<MemoryPulledResult>.Invalid($"{path.Value}: version must be 1 or more.");
+            taken.Add((path, file.Version));
+        }
+
+        if (taken.Select(t => t.Path.Value).Distinct(StringComparer.Ordinal).Count() != taken.Count)
+            return MemoryResult<MemoryPulledResult>.Invalid("Each path may appear once per report.");
+
+        var name = await _db.Projects.AsNoTracking()
+            .Where(p => p.OwnerId == ownerId && p.Id == projectId)
+            .Select(p => p.Name)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (name is null)
+            return MemoryResult<MemoryPulledResult>.UnknownProject($"No project {projectId}.");
+        if (!await _db.Machines.AnyAsync(m => m.OwnerId == ownerId && m.Id == request.MachineId, cancellationToken))
+            return MemoryResult<MemoryPulledResult>.UnknownMachine($"Machine {request.MachineId} is not registered. Register it with PUT /v1/machines/{{machineId}} first.");
+
+        var folder = ProjectIdentity.From(request.MachineId, request.Project).Folder;
+        var wanted = taken.Select(t => t.Path).ToList();
+        for (var attempt = 1; ; attempt++)
+        {
+            var existing = await _db.MemoryFiles
+                .Include(f => f.Versions)
+                .Include(f => f.Copies)
+                .Where(f => f.OwnerId == ownerId && f.ProjectId == projectId && wanted.Contains(f.Path))
+                .ToDictionaryAsync(f => f.Path.Value, StringComparer.Ordinal, cancellationToken);
+
+            var now = DateTimeOffset.UtcNow;
+            var outcomes = taken
+                .Select(t => new MemoryPulledOutcome(
+                    t.Path.Value,
+                    existing.TryGetValue(t.Path.Value, out var file) ? file.RecordPulled(request.MachineId, folder, t.Version, now) : MemoryPulledChange.Unknown,
+                    t.Version))
+                .ToList();
+            try
+            {
+                if (attempt < 3)
+                    await _db.SaveChangesRacingAndDispatchAsync(_events, cancellationToken);
+                else
+                    await _db.SaveChangesAndDispatchAsync(_events, cancellationToken);
+                return MemoryResult<MemoryPulledResult>.Ok(new MemoryPulledResult(projectId, name, folder, outcomes));
+            }
+            catch (DbUpdateException ex) when (attempt < 3 && ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                // A concurrent push or pull added this checkout's copy first. Apply again over it.
+                _db.ChangeTracker.Clear();
+            }
+        }
+    }
+
     private async Task<List<MemoryFileOutcome>> ApplyAsync(
         Guid ownerId, Guid projectId, Guid machineId, string folder,
         IReadOnlyList<(RelativePath Path, byte[] Content, int? BaseVersion)> sent, IReadOnlyList<RelativePath> gone, CancellationToken cancellationToken)
@@ -392,6 +465,26 @@ public sealed record MemoryFileUpload(string? Path, byte[]? Content, int? BaseVe
 /// <param name="BaseVersion">The version the writer edited, which must still be current; absent to create the file.</param>
 public sealed record MemoryWriteRequest(Guid MachineId, string? Path, byte[]? Content, int? BaseVersion = null);
 
+/// <summary>A pull's report of what one checkout took: the files it wrote or found equal, each at the version it downloaded.</summary>
+/// <param name="MachineId">The registered machine the checkout is on.</param>
+/// <param name="Project">The checkout's facts, as for a push; they name the folder its copy is filed by.</param>
+/// <param name="Files">Each file the checkout now holds at the registry's version.</param>
+public sealed record MemoryPulledRequest(Guid MachineId, ProjectFacts? Project, IReadOnlyList<MemoryPulledFile>? Files);
+
+/// <summary>One file a pull took.</summary>
+/// <param name="Path">Its path within the memory folder, with <c>/</c> separators.</param>
+/// <param name="Version">The version the pull downloaded and the checkout now holds.</param>
+public sealed record MemoryPulledFile(string? Path, int Version);
+
+/// <summary>What recording a pull did: the project, the folder the copies are filed by, and each file's outcome.</summary>
+public sealed record MemoryPulledResult(Guid ProjectId, string ProjectName, string Folder, IReadOnlyList<MemoryPulledOutcome> Files);
+
+/// <summary>What happened to one reported file.</summary>
+/// <param name="Path">The file's path.</param>
+/// <param name="Change">What changed.</param>
+/// <param name="Version">The version reported.</param>
+public sealed record MemoryPulledOutcome(string Path, MemoryPulledChange Change, int Version);
+
 /// <summary>What a write did.</summary>
 /// <param name="Change"><c>Created</c>, <c>Versioned</c>, or <c>Unchanged</c> (the content is a version already, which is now current).</param>
 /// <param name="Version">The file's current version after the write.</param>
@@ -427,7 +520,7 @@ public sealed record MemoryVersionView(int Version, string Sha256, long Size, Gu
 /// <param name="MachineId">The machine.</param>
 /// <param name="MachineName">The machine's name, or <c>null</c> once it is no longer registered.</param>
 /// <param name="Folder">The folder on that machine: the main worktree for git.</param>
-/// <param name="Version">The version it last sent.</param>
+/// <param name="Version">The version it last sent, or took in a pull.</param>
 /// <param name="DeletedAt">When the file was found deleted there; <c>null</c> while present.</param>
 /// <param name="UpdatedAt">When this copy last changed.</param>
 public sealed record MemoryCopyView(Guid MachineId, string? MachineName, string Folder, int Version, DateTimeOffset? DeletedAt, DateTimeOffset UpdatedAt);

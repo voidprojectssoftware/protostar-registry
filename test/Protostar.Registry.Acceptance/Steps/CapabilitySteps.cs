@@ -57,6 +57,7 @@ public sealed class CapabilitySteps
             ["clusters"] = UseClustersAsync,
             ["memory-write"] = UseMemoryWriteAsync,
             ["skill-redacted-read"] = UseSkillRedactedReadAsync,
+            ["memory-pulled-copies"] = UseMemoryPulledCopiesAsync,
         };
     }
 
@@ -396,6 +397,22 @@ public sealed class CapabilitySteps
         var logo = files.Single(f => f!["path"]!.GetValue<string>() == "logo.png")!;
         Assert.True(logo["binary"]!.GetValue<bool>());
         Assert.Empty(Convert.FromBase64String(logo["content"]!.GetValue<string>()));
+    }
+
+    private static async Task UseMemoryPulledCopiesAsync(RegistryUser user)
+    {
+        var projectId = await user.PushMemoryAsync(RegistryUser.GitFolder("/home/alice/src/demo", RegistryUser.NewCommit()), "MEMORY.md", "remember this");
+        var desktop = Guid.NewGuid();
+        await AssertStatusAsync(user.Http.PutAsJsonAsync($"/v1/machines/{desktop}", new { name = "alice-desktop", operatingSystem = "linux" }), HttpStatusCode.Created);
+        var recorded = await AssertStatusAsync(user.Http.PostAsJsonAsync($"/v1/memory/{projectId}/pulled", new
+        {
+            machineId = desktop,
+            project = RegistryUser.GitFolder("/home/alice/work/demo", RegistryUser.NewCommit()),
+            files = new[] { new { path = "MEMORY.md", version = 1 } },
+        }), HttpStatusCode.OK);
+        Assert.Equal("recorded", Assert.Single(recorded["files"]!.AsArray())!["change"]!.GetValue<string>());
+        var copies = Assert.Single((await user.GetJsonAsync($"/v1/memory/{projectId}"))["files"]!.AsArray())!["copies"]!.AsArray();
+        Assert.Contains(copies, c => c!["machineId"]!.GetValue<Guid>() == desktop && c["folder"]!.GetValue<string>() == "/home/alice/work/demo");
     }
 
     private async Task UseAccessTokensAsync(RegistryUser user)

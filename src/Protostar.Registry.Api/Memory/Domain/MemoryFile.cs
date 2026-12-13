@@ -130,6 +130,41 @@ public sealed class MemoryFile : AggregateRoot
         return new MemoryFileRecorded(MemoryFileChange.MarkedDeleted, copy.VersionNumber);
     }
 
+    /// <summary>Records that the copy in <paramref name="folder"/> on <paramref name="machineId"/> took <paramref name="version"/> in a pull (registry#101).</summary>
+    /// <returns>
+    /// <see cref="MemoryPulledChange.Recorded"/> (raising <see cref="MemoryFileChanged"/>) when the copy now holds it,
+    /// <see cref="MemoryPulledChange.Unchanged"/> when it already did, or <see cref="MemoryPulledChange.NotCurrent"/>
+    /// when the version is no longer the file's current one, which records nothing.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// A pull writes the current version into a checkout; without this the registry knew only the machines that sent a
+    /// file, so a machine that only pulled it was missing from the listing. The copy is the same one a push from that
+    /// checkout keeps, so its next push of the file is <see cref="MemoryFileChange.Unchanged"/>.
+    /// </para>
+    /// <para>
+    /// Only the current version is recorded. A pull reports after it downloaded, and another machine may have sent a
+    /// newer version in between: a copy pointed at the older one now would be the most recently changed present copy,
+    /// and <see cref="Current"/> would go back to it, reverting everyone's next pull. A file deleted everywhere is never
+    /// written by a pull, so it is never current either.
+    /// </para>
+    /// </remarks>
+    public MemoryPulledChange RecordPulled(Guid machineId, string folder, int version, DateTimeOffset now)
+    {
+        if (_versions.Count == 0 || Current() is not { DeletedEverywhere: false } current || current.Version != version)
+            return MemoryPulledChange.NotCurrent;
+
+        var copy = CopyOn(machineId, folder);
+        if (copy is null)
+            _copies.Add(MemoryFileCopy.Create(Id, machineId, folder, version, now));
+        else if (!copy.Holds(version, now))
+            return MemoryPulledChange.Unchanged;
+
+        UpdatedAt = now;
+        RaiseDomainEvent(new MemoryFileChanged(OwnerId, Id));
+        return MemoryPulledChange.Recorded;
+    }
+
     /// <summary>Writes <paramref name="content"/> as the file's current version, from no machine's folder (protostar-cli#164).</summary>
     /// <param name="machineId">The machine the write was made on, kept as the version's sender when the content is new.</param>
     /// <param name="baseVersion">
@@ -293,7 +328,7 @@ public sealed class MemoryFileCopy
     /// <summary>The folder the memory belongs to on that machine: the main worktree for git, else the working directory.</summary>
     public string Folder { get; private set; } = default!;
 
-    /// <summary>The version this copy last sent.</summary>
+    /// <summary>The version this copy last sent, or took in a pull (<see cref="MemoryFile.RecordPulled"/>).</summary>
     public int VersionNumber { get; private set; }
 
     /// <summary>When the file was found deleted on this copy; <c>null</c> while it is present.</summary>
@@ -349,6 +384,22 @@ public enum MemoryFileChange
     MarkedDeleted,
 
     /// <summary>A deletion of a path the registry has no file for; nothing to mark.</summary>
+    Unknown,
+}
+
+/// <summary>What recording a pulled file did (<see cref="MemoryFile.RecordPulled"/>).</summary>
+public enum MemoryPulledChange
+{
+    /// <summary>The checkout's copy now holds the version: it was new, or held another version, or was marked deleted.</summary>
+    Recorded,
+
+    /// <summary>The copy already held the version.</summary>
+    Unchanged,
+
+    /// <summary>The version is not the file's current one any more (or the file is deleted everywhere); nothing recorded.</summary>
+    NotCurrent,
+
+    /// <summary>The project has no memory file at that path; nothing recorded.</summary>
     Unknown,
 }
 

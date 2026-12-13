@@ -41,6 +41,7 @@ Feature: The registry says which features it serves
       | clusters                 |
       | memory-write             |
       | skill-redacted-read      |
+      | memory-pulled-copies     |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -78,3 +79,4 @@ Feature: The registry says which features it serves
       | clusters                 |
       | memory-write             |
       | skill-redacted-read      |
+      | memory-pulled-copies     |
