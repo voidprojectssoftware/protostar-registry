@@ -122,6 +122,15 @@ public sealed class ProjectTests
     }
 
     [Fact]
+    public void Facts_with_a_list_sent_as_null_have_a_problem_that_names_it()
+    {
+        Assert.Equal("facts.roots must be at most 100 full lowercase hex commit hashes.", new ProjectFacts { WorkingDirectory = "/w", Directory = "/w", Roots = null! }.Problem("facts"));
+        Assert.StartsWith("project.roots", new ProjectFacts { WorkingDirectory = "/w", Directory = "/w", Roots = [null!] }.Problem());
+        Assert.StartsWith("project.remotes", new ProjectFacts { WorkingDirectory = "/w", Directory = "/w", Remotes = null! }.Problem());
+        Assert.StartsWith("project.remotes", new ProjectFacts { WorkingDirectory = "/w", Directory = "/w", Remotes = [null!] }.Problem());
+    }
+
+    [Fact]
     public void Facts_round_trip_through_their_stored_form()
     {
         var facts = new ProjectFacts

@@ -60,20 +60,21 @@ public sealed partial record ProjectFacts
     private static partial Regex CommitPattern();
 
     /// <summary>Why these facts cannot be used, or <c>null</c> when they can.</summary>
-    public string? Problem()
+    /// <param name="field">The facts' name in the request body, as the reason names it.</param>
+    public string? Problem(string field = "project")
     {
         if (string.IsNullOrWhiteSpace(WorkingDirectory) || WorkingDirectory.Length > MaxPath)
-            return "project.workingDirectory is required and may be at most 2000 characters.";
+            return $"{field}.workingDirectory is required and may be at most 2000 characters.";
         if (string.IsNullOrWhiteSpace(Directory) || Directory.Length > MaxPath)
-            return "project.directory is required and may be at most 2000 characters.";
+            return $"{field}.directory is required and may be at most 2000 characters.";
         if (RootCommit is not null && !CommitPattern().IsMatch(RootCommit))
-            return "project.rootCommit must be a full lowercase hex commit hash.";
-        if (Roots.Count > 100 || Roots.Any(r => !CommitPattern().IsMatch(r)))
-            return "project.roots must be at most 100 full lowercase hex commit hashes.";
-        if (Remotes.Count > 20 || Remotes.Any(r => string.IsNullOrWhiteSpace(r.Name) || r.Name.Length > 200 || string.IsNullOrWhiteSpace(r.Url) || r.Url.Length > MaxPath))
-            return "project.remotes must be at most 20, each with a name and a URL.";
+            return $"{field}.rootCommit must be a full lowercase hex commit hash.";
+        if (Roots is null || Roots.Count > 100 || Roots.Any(r => r is null || !CommitPattern().IsMatch(r)))
+            return $"{field}.roots must be at most 100 full lowercase hex commit hashes.";
+        if (Remotes is null || Remotes.Count > 20 || Remotes.Any(r => r is null || string.IsNullOrWhiteSpace(r.Name) || r.Name.Length > 200 || string.IsNullOrWhiteSpace(r.Url) || r.Url.Length > MaxPath))
+            return $"{field}.remotes must be at most 20, each with a name and a URL.";
         if (new[] { TopLevel, MainWorktree, Subpath, DefaultBranch }.Any(p => p?.Length > MaxPath))
-            return "project paths may be at most 2000 characters.";
+            return $"{field} paths may be at most 2000 characters.";
         return null;
     }
 
