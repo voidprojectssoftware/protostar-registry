@@ -71,22 +71,43 @@ public sealed class ProjectService
         }
     }
 
-    /// <summary>Deletes the projects among <paramref name="projectIds"/> that only ever stood for a folder (<see cref="Project.StandsOnlyForFolders"/>).</summary>
+    /// <summary>Deletes the projects among <paramref name="replacements"/> that only ever stood for a folder (<see cref="Project.StandsOnlyForFolders"/>).</summary>
+    /// <param name="ownerId">The caller.</param>
+    /// <param name="replacements">Each project to forget, with the one project its sessions moved to, or null when there is not one.</param>
+    /// <param name="cancellationToken">Cancels the lookup, the dispatch and the save.</param>
     /// <remarks>
     /// The caller checks no transcript is filed under them. A project that has skills, agents or memory is kept: they are
-    /// keyed by it, and deleting it would either fail on the foreign key or orphan their history.
+    /// keyed by it, and deleting it would either fail on the foreign key or orphan their history. A project with a
+    /// replacement raises <see cref="ProjectReplaced"/>, dispatched before the delete, so what refers to it moves across
+    /// first: a crash between the two leaves an empty stand-in, never a lost reference.
     /// </remarks>
-    public async Task ForgetFolderProjectsAsync(Guid ownerId, IReadOnlyCollection<Guid> projectIds, CancellationToken cancellationToken)
+    public async Task ForgetFolderProjectsAsync(Guid ownerId, IReadOnlyDictionary<Guid, Guid?> replacements, CancellationToken cancellationToken)
     {
-        if (projectIds.Count == 0)
+        if (replacements.Count == 0)
             return;
-        var projects = await _db.Projects.Include(p => p.Keys)
+        var projectIds = replacements.Keys.ToList();
+        var projects = (await _db.Projects.Include(p => p.Keys)
             .Where(p => p.OwnerId == ownerId && projectIds.Contains(p.Id))
             .Where(p => !_db.Skills.Any(s => s.ProjectId == p.Id))
             .Where(p => !_db.Agents.Any(a => a.ProjectId == p.Id))
             .Where(p => !_db.MemoryFiles.Any(m => m.ProjectId == p.Id))
-            .ToListAsync(cancellationToken);
-        _db.Projects.RemoveRange(projects.Where(p => p.StandsOnlyForFolders));
+            .ToListAsync(cancellationToken))
+            .Where(p => p.StandsOnlyForFolders)
+            .ToList();
+
+        foreach (var project in projects)
+        {
+            if (replacements[project.Id] is { } replacement && replacement != project.Id)
+                project.ReplaceWith(replacement);
+        }
+
+        // Only these events, not whatever else this context is tracking: the delete is what they announce.
+        var replaced = projects.SelectMany(p => p.DomainEvents).ToList();
+        projects.ForEach(p => p.ClearDomainEvents());
+        if (replaced.Count > 0)
+            await _events.DispatchAsync(replaced, cancellationToken);
+
+        _db.Projects.RemoveRange(projects);
         await _db.SaveChangesAsync(cancellationToken);
     }
 

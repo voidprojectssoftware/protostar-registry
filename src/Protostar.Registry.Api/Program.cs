@@ -135,6 +135,7 @@ builder.Services.AddScoped<MemoryService>();
 builder.Services.AddScoped<IFolderFilings, TranscriptFolderFilings>();
 builder.Services.AddScoped<IDomainEventHandler<ProjectRemoteAttached>, RefileShallowClones>();
 builder.Services.AddScoped<IDomainEventHandler<FolderLinkChanged>, RefileLinkedFolder>();
+builder.Services.AddScoped<IDomainEventHandler<ProjectReplaced>, FollowReplacedProject>();
 
 // Search: an owner-scoped Postgres full-text index over redacted session, memory and agent text, kept current by
 // domain event handlers as content arrives.

@@ -16,11 +16,14 @@ public sealed class ClusterSteps
     private string[] _moreSkills = [];
     private HttpStatusCode _status;
     private JsonNode _answer = new JsonObject();
+    private JsonObject? _fullClone;
     private HttpStatusCode[] _statuses = [];
 
     public ClusterSteps(RegistryScenario scenario) => _scenario = scenario;
 
     private RegistryUser Alice => _scenario.User("alice");
+
+    private JsonObject FullClone => _fullClone ?? throw new InvalidOperationException("alice has no full clone in this scenario.");
 
     private JsonObject Repository => RegistryUser.GitFolder("/home/alice/src/demo", _rootCommit);
 
@@ -57,7 +60,32 @@ public sealed class ClusterSteps
     }
 
     [When("alice backs up a session in a full clone of {string}")]
-    public Task WhenASessionInAFullClone(string repo) => BackUpSessionAsync(Clone("/home/alice/full", repo));
+    public Task WhenASessionInAFullClone(string repo) => BackUpSessionAsync(_fullClone = Clone("/home/alice/full", repo));
+
+    [Given("alice has a session in a full clone of {string} that has no remote yet")]
+    public Task GivenASessionInAFullCloneWithNoRemote(string repo)
+    {
+        _fullClone = Clone("/home/alice/full", repo);
+        var facts = (JsonObject)_fullClone.DeepClone();
+        facts["remotes"] = new JsonArray();
+        return BackUpSessionAsync(facts);
+    }
+
+    [When("alice backs up a session in that full clone, now with its remote")]
+    public Task WhenTheFullCloneHasItsRemote() => BackUpSessionAsync(FullClone);
+
+    [Then("the cluster {string} holds one project")]
+    public async Task ThenHoldsOneProject(string name) =>
+        Assert.Single((await Alice.GetJsonAsync($"/v1/clusters/{name}"))["projects"]!.AsArray());
+
+    [Then("the project in {string} is the one the full clone belongs to")]
+    public async Task ThenTheProjectIsTheFullClones(string name)
+    {
+        var resolved = await Alice.Http.PostAsJsonAsync("/v1/projects/resolve", new { machineId = await Alice.EnsureMachineAsync(), facts = FullClone });
+        var projectId = (await resolved.Content.ReadFromJsonAsync<JsonNode>())!["projectId"]!.GetValue<Guid>();
+        var member = Assert.Single((await Alice.GetJsonAsync($"/v1/clusters/{name}"))["projects"]!.AsArray());
+        Assert.Equal(projectId, member!["id"]!.GetValue<Guid>());
+    }
 
     [Given("alice has {int} more skills")]
     public async Task GivenMoreSkills(int count)

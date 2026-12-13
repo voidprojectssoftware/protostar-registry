@@ -46,7 +46,7 @@ public static class ProjectEndpoints
     {
         if (!TryGetOwner(user, out var ownerId))
             return Results.Unauthorized();
-        if (request.Facts.Problem() is { } problem)
+        if (Invalid(request.MachineId, request.Facts) is { } problem)
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: problem);
 
         var view = await service.ShowAsync(ownerId, ProjectIdentity.From(request.MachineId, request.Facts), cancellationToken);
@@ -57,7 +57,7 @@ public static class ProjectEndpoints
     {
         if (!TryGetOwner(user, out var ownerId))
             return Results.Unauthorized();
-        if (request.Facts.Problem() is { } problem)
+        if (Invalid(request.MachineId, request.Facts) is { } problem)
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: problem);
         if (string.IsNullOrWhiteSpace(request.Project))
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Name the project to link to, by id or name.");
@@ -70,7 +70,7 @@ public static class ProjectEndpoints
     {
         if (!TryGetOwner(user, out var ownerId))
             return Results.Unauthorized();
-        if (request.Facts.Problem() is { } problem)
+        if (Invalid(request.MachineId, request.Facts) is { } problem)
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: problem);
 
         var result = await service.UnlinkAsync(ownerId, ProjectIdentity.From(request.MachineId, request.Facts), cancellationToken);
@@ -83,6 +83,12 @@ public static class ProjectEndpoints
         ProjectLinkFailure.SkillNameClash or ProjectLinkFailure.AgentNameClash => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Error),
         _ => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Error),
     };
+
+    // A body that leaves out a part binds it as null or empty; say which part, rather than fail on it further in.
+    private static string? Invalid(Guid machineId, ProjectFacts? facts) =>
+        facts is null ? "facts is required: what the client found out about the folder."
+        : machineId == Guid.Empty ? "machineId is required: the id of the machine the folder is on."
+        : facts.Problem("facts");
 
     private static bool TryGetOwner(ClaimsPrincipal user, out Guid ownerId) =>
         Guid.TryParse(user.GetClaim(Claims.Subject), out ownerId);

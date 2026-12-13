@@ -41,8 +41,8 @@ public sealed class TranscriptProjects
     }
 
     /// <summary>Re-resolves the owner's filed transcripts that match <paramref name="which"/>, and moves the ones whose project changed.</summary>
-    /// <returns>The projects transcripts moved out of.</returns>
-    public async Task<IReadOnlyCollection<Guid>> RefileAsync(Guid ownerId, Expression<Func<Transcript, bool>> which, CancellationToken cancellationToken)
+    /// <returns>The projects transcripts moved out of, each with the one project they moved to, or null when they went to more than one.</returns>
+    public async Task<IReadOnlyDictionary<Guid, Guid?>> RefileAsync(Guid ownerId, Expression<Func<Transcript, bool>> which, CancellationToken cancellationToken)
     {
         var groups = await _db.Transcripts.AsNoTracking()
             .Where(t => t.OwnerId == ownerId && t.ProjectFolder != null)
@@ -51,7 +51,7 @@ public sealed class TranscriptProjects
             .Select(g => g.Key)
             .ToListAsync(cancellationToken);
 
-        var vacated = new HashSet<Guid>();
+        var vacated = new Dictionary<Guid, Guid?>();
         foreach (var group in groups)
         {
             var facts = group.ProjectFactsJson is { } json ? ProjectFacts.FromJson(json) : null;
@@ -60,28 +60,30 @@ public sealed class TranscriptProjects
                 .Where(t => t.OwnerId == ownerId && t.MachineId == group.MachineId && t.ProjectFolder == group.ProjectFolder &&
                             t.ProjectFactsJson == group.ProjectFactsJson && t.ProjectId != resolution.ProjectId)
                 .Where(which);
-            vacated.UnionWith(await moving.Where(t => t.ProjectId != null).Select(t => t.ProjectId!.Value).Distinct().ToListAsync(cancellationToken));
+            foreach (var from in await moving.Where(t => t.ProjectId != null).Select(t => t.ProjectId!.Value).Distinct().ToListAsync(cancellationToken))
+                vacated[from] = vacated.TryGetValue(from, out var to) && to != resolution.ProjectId ? null : resolution.ProjectId;
             await moving.ExecuteUpdateAsync(set => set.SetProperty(t => t.ProjectId, resolution.ProjectId), cancellationToken);
         }
 
         return vacated;
     }
 
-    /// <summary>Deletes the projects among <paramref name="projectIds"/> that no transcript is filed under and that only ever stood for a folder.</summary>
+    /// <summary>Deletes the projects among <paramref name="vacated"/> that no transcript is filed under and that only ever stood for a folder.</summary>
     /// <remarks>
     /// A shallow clone backed up before any full clone gets a machine-and-folder project; once it is refiled to the
     /// repo's project, that one is left empty and would otherwise linger in listings and suggestions.
     /// </remarks>
-    public async Task ForgetEmptyFolderProjectsAsync(Guid ownerId, IReadOnlyCollection<Guid> projectIds, CancellationToken cancellationToken)
+    public async Task ForgetEmptyFolderProjectsAsync(Guid ownerId, IReadOnlyDictionary<Guid, Guid?> vacated, CancellationToken cancellationToken)
     {
-        if (projectIds.Count == 0)
+        if (vacated.Count == 0)
             return;
+        var projectIds = vacated.Keys.ToList();
         var used = await _db.Transcripts
             .Where(t => t.OwnerId == ownerId && t.ProjectId != null && projectIds.Contains(t.ProjectId.Value))
             .Select(t => t.ProjectId!.Value)
             .Distinct()
             .ToListAsync(cancellationToken);
-        await _projects.ForgetFolderProjectsAsync(ownerId, projectIds.Except(used).ToList(), cancellationToken);
+        await _projects.ForgetFolderProjectsAsync(ownerId, vacated.Where(v => !used.Contains(v.Key)).ToDictionary(), cancellationToken);
     }
 }
 
