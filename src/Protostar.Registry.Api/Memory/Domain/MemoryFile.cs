@@ -47,6 +47,12 @@ public sealed class MemoryFile : AggregateRoot
     /// <summary>The checkouts that back the file up, one per machine and folder.</summary>
     public IReadOnlyCollection<MemoryFileCopy> Copies => _copies;
 
+    /// <summary>The version last written directly (<see cref="Write"/>); <c>null</c> when the file never was.</summary>
+    public int? WrittenVersion { get; private set; }
+
+    /// <summary>When <see cref="WrittenVersion"/> was written; <c>null</c> when the file never was.</summary>
+    public DateTimeOffset? WrittenAt { get; private set; }
+
     /// <summary>Starts a file with no versions yet; <see cref="Record"/> adds the first.</summary>
     public static MemoryFile Create(Guid ownerId, Guid projectId, RelativePath path, DateTimeOffset now) => new()
     {
@@ -124,25 +130,90 @@ public sealed class MemoryFile : AggregateRoot
         return new MemoryFileRecorded(MemoryFileChange.MarkedDeleted, copy.VersionNumber);
     }
 
+    /// <summary>Writes <paramref name="content"/> as the file's current version, from no machine's folder (protostar-cli#164).</summary>
+    /// <param name="machineId">The machine the write was made on, kept as the version's sender when the content is new.</param>
+    /// <param name="baseVersion">
+    /// The version the writer edited; <c>null</c> to create the file. A create is refused while the file is present
+    /// anywhere; one deleted everywhere is created again and continues its version numbers.
+    /// </param>
+    /// <returns>What changed, and the version that is now current.</returns>
+    /// <exception cref="MemoryWriteRefusedException">The base is not the current version, or a create names a file in use.</exception>
+    /// <exception cref="MemoryFileTooLargeException">The content is over <see cref="MemoryFileSizePolicy.MaxBytes"/>.</exception>
+    /// <remarks>
+    /// <para>
+    /// Unlike <see cref="Record"/>, which says what one checkout holds, a write says what the file should be: the CLI's
+    /// <c>memory create</c> and <c>memory edit</c>, which work on the registry's version and need no checkout. The written
+    /// version is current until a copy changes after it (<see cref="Current"/>), and the machines that pull it next
+    /// fast-forward to it, since its base is the version they hold.
+    /// </para>
+    /// <para>
+    /// An edit whose content is already the current version's changes nothing, even from an older base: nothing would
+    /// be lost by taking it. Content equal to an older version points the file back at that version, as a revert does
+    /// in <see cref="Record"/>.
+    /// </para>
+    /// </remarks>
+    public MemoryFileRecorded Write(Guid machineId, byte[] content, int? baseVersion, DateTimeOffset now)
+    {
+        MemoryFileSizePolicy.Check(Path, content.LongLength);
+
+        var hash = Sha256Hash.Of(content);
+        var current = _versions.Count == 0 ? null : Current();
+        if (current is not null)
+        {
+            var currentHash = _versions.Single(v => v.Number == current.Version).Sha256;
+            if (baseVersion is null && !current.DeletedEverywhere)
+                throw new MemoryWriteRefusedException(current.Version, exists: true, $"{Path.Value} already exists, at version {current.Version}. Edit it instead.");
+            if (baseVersion is not null && hash == currentHash && !current.DeletedEverywhere)
+                return new MemoryFileRecorded(MemoryFileChange.Unchanged, current.Version);
+            if (baseVersion is not null && baseVersion != current.Version)
+                throw new MemoryWriteRefusedException(
+                    current.Version, exists: false,
+                    $"{Path.Value} was edited from version {baseVersion}, but the registry is at version {current.Version}: it changed elsewhere meanwhile.");
+        }
+
+        var version = _versions.FirstOrDefault(v => v.Sha256 == hash);
+        var change = MemoryFileChange.Unchanged;
+        if (version is null)
+        {
+            change = _versions.Count == 0 ? MemoryFileChange.Created : MemoryFileChange.Versioned;
+            var knownBase = _versions.Any(v => v.Number == baseVersion) ? baseVersion : null;
+            version = MemoryFileVersion.Create(Id, _versions.Count == 0 ? 1 : _versions.Max(v => v.Number) + 1, content, hash, machineId, knownBase, now);
+            _versions.Add(version);
+        }
+
+        WrittenVersion = version.Number;
+        WrittenAt = now;
+        UpdatedAt = now;
+        RaiseDomainEvent(new MemoryFileChanged(OwnerId, Id));
+        return new MemoryFileRecorded(change, version.Number);
+    }
+
     /// <summary>The version a checkout that does not have the file yet should take, and whether every copy has deleted it.</summary>
     /// <remarks>
     /// <para>
     /// The current version is the one the most recently changed present copy holds, not the highest number: a machine
     /// that reverted a note to earlier content points its copy at the earlier version, and that is what it holds now.
+    /// A direct <see cref="Write"/> counts as a present copy changed when it was written.
     /// </para>
     /// <para>
     /// A copy deleted on one machine says nothing about the others, so deleted copies count only when no copy is
     /// present; then the current version is what the most recently changed copy last held, and
-    /// <see cref="MemoryFileCurrent.DeletedEverywhere"/> is set.
+    /// <see cref="MemoryFileCurrent.DeletedEverywhere"/> is set. A written version is deleted everywhere only once
+    /// every copy is deleted and one was deleted after the write: deleting the file from a machine that took the
+    /// written version is how a write is deleted, and a deletion from before the write says nothing about it.
     /// </para>
     /// </remarks>
     public MemoryFileCurrent Current()
     {
         var present = _copies.Where(c => c.DeletedAt is null).MaxBy(c => c.UpdatedAt);
+        if (WrittenAt is { } writtenAt && (present?.UpdatedAt ?? DateTimeOffset.MinValue) < writtenAt &&
+            !(present is null && _copies.Any(c => c.DeletedAt > writtenAt)))
+            return new MemoryFileCurrent(WrittenVersion!.Value, false);
         if (present is not null)
             return new MemoryFileCurrent(present.VersionNumber, false);
 
-        // Every file has a copy: Record adds one with the first version, and nothing removes copies.
+        // Every file has a copy or a write, and a file never deleted after its write returned above: so there is a
+        // copy here, and the last one changed is later than any write.
         var last = _copies.MaxBy(c => c.UpdatedAt)!;
         return new MemoryFileCurrent(last.VersionNumber, true);
     }

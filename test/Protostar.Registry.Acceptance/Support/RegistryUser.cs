@@ -202,6 +202,13 @@ public sealed class RegistryUser
         return (await response.Content.ReadFromJsonAsync<JsonObject>())!["projectId"]!.GetValue<Guid>();
     }
 
+    /// <summary>Creates (no <paramref name="baseVersion"/>) or edits one memory file of <paramref name="projectId"/>, as <c>memory create</c> and <c>memory edit</c> do.</summary>
+    public async Task<HttpResponseMessage> WriteMemoryAsync(Guid projectId, string path, string content, int? baseVersion)
+    {
+        var machineId = await EnsureMachineAsync();
+        return await Http.PutAsJsonAsync($"/v1/memory/{projectId}/files", new { machineId, path, content = Encoding.UTF8.GetBytes(content), baseVersion });
+    }
+
     /// <summary>GETs <paramref name="path"/> and parses the JSON body, asserting success.</summary>
     public async Task<JsonNode> GetJsonAsync(string path)
     {
