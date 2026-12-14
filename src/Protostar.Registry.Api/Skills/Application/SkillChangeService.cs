@@ -22,8 +22,13 @@ namespace Protostar.Registry.Api.Skills;
 public sealed class SkillChangeService
 {
     private readonly RegistryDbContext _db;
+    private readonly IDomainEventDispatcher _dispatcher;
 
-    public SkillChangeService(RegistryDbContext db) => _db = db;
+    public SkillChangeService(RegistryDbContext db, IDomainEventDispatcher dispatcher)
+    {
+        _db = db;
+        _dispatcher = dispatcher;
+    }
 
     /// <summary>Renames the caller's skill <paramref name="name"/> to <paramref name="newName"/>, keeping its version history.</summary>
     /// <param name="caller">The caller.</param>
@@ -31,13 +36,18 @@ public sealed class SkillChangeService
     /// <param name="name">The skill's current name.</param>
     /// <param name="newName">The name it takes.</param>
     /// <param name="cancellationToken">Cancels the rename.</param>
-    public async Task<SkillChangeResult> RenameAsync(RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken)
+    /// <param name="rewriteName">
+    /// Also store the current version with its SKILL.md <c>name:</c> set to the new name, as the next version, in the same transaction
+    /// (capability <c>rename-rewrites-name</c>, registry#181). A client that does not ask gets the rename alone, as before.
+    /// </param>
+    public async Task<SkillChangeResult> RenameAsync(
+        RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken, bool rewriteName = false)
     {
         using var activity = ProtostarTelemetry.StartService<SkillChangeService>();
         activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller).Project(projectId);
         try
         {
-            var result = await RenameSkillAsync(caller, projectId, name, newName, cancellationToken);
+            var result = await RenameSkillAsync(caller, projectId, name, newName, rewriteName, cancellationToken);
             Record(activity, result);
             return result;
         }
@@ -48,10 +58,14 @@ public sealed class SkillChangeService
         }
     }
 
-    private async Task<SkillChangeResult> RenameSkillAsync(RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken)
+    private async Task<SkillChangeResult> RenameSkillAsync(
+        RegistryCaller caller, Guid? projectId, string name, string newName, bool rewriteName, CancellationToken cancellationToken)
     {
         var creatorId = caller.UserId;
-        var skill = await FindAsync(creatorId, projectId, name, cancellationToken);
+        var skill = rewriteName
+            ? await _db.Skills.Include(s => s.CurrentVersion!).ThenInclude(v => v.Files)
+                .FirstOrDefaultAsync(s => s.CreatorId == creatorId && s.ProjectId == projectId && s.Name == name, cancellationToken)
+            : await FindAsync(creatorId, projectId, name, cancellationToken);
         if (skill is null)
             return SkillChangeResult.Fail(SkillChangeError.NotFound, Missing(projectId, name));
         var renamed = SkillChangeResult.Ok(newName, skill);
@@ -60,10 +74,10 @@ public sealed class SkillChangeService
             .Where(s => s.CreatorId == creatorId && s.ProjectId == projectId)
             .Select(s => s.Name)
             .ToListAsync(cancellationToken);
+        bool changedName;
         try
         {
-            if (!skill.Rename(creatorId, newName, namesInScope))
-                return SkillChangeResult.Ok(name, skill);
+            changedName = skill.Rename(creatorId, newName, namesInScope);
         }
         catch (ArgumentException)
         {
@@ -74,22 +88,56 @@ public sealed class SkillChangeService
             return SkillChangeResult.Fail(SkillChangeError.NameTaken, ex.Message);
         }
 
-        var tombstones = await TombstonesAsync(creatorId, projectId, cancellationToken);
-        _db.SkillTombstones.RemoveRange(Tombstones.Renamed(tombstones, name, newName));
-        var versions = await VersionsAsync(skill, cancellationToken);
-        _db.SkillTombstones.Add(SkillTombstone.Renamed(skill, name, LastVersion(versions), DateTimeOffset.UtcNow, versions));
+        if (!rewriteName && !changedName)
+            return SkillChangeResult.Ok(name, skill);
+
+        // registry#181: the next version's SKILL.md says the name the skill has now, saved with the rename in one transaction.
+        SkillVersionPushOutcome? named = null;
+        if (rewriteName)
+        {
+            var provenance = await PushProvenance.CaptureAsync(_db, caller, caller.MachineId, cancellationToken);
+            try
+            {
+                named = skill.NameManifest(creatorId, DateTimeOffset.UtcNow, caller.MachineId, provenance);
+            }
+            catch (SkillSizeExceededException ex)
+            {
+                return SkillChangeResult.Fail(SkillChangeError.TooLarge, ex.Message);
+            }
+
+            if (named is { IsUnchanged: false })
+                _db.Add(named.Version);
+        }
+
+        if (changedName)
+        {
+            var tombstones = await TombstonesAsync(creatorId, projectId, cancellationToken);
+            _db.SkillTombstones.RemoveRange(Tombstones.Renamed(tombstones, name, newName));
+            var versions = await VersionsAsync(skill, cancellationToken);
+            _db.SkillTombstones.Add(SkillTombstone.Renamed(skill, name, LastVersion(versions), DateTimeOffset.UtcNow, versions));
+        }
 
         try
         {
-            await _db.SaveChangesRacingAsync(cancellationToken);
+            if (rewriteName)
+                await _db.SaveChangesRacingAndDispatchAsync(_dispatcher, cancellationToken);
+            else
+                await _db.SaveChangesRacingAsync(cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            // A push of a skill with the new name landed between the check and the save; the unique index refused it.
-            return SkillChangeResult.Fail(SkillChangeError.NameTaken, new SkillNameTakenException(newName).Message);
+            // A push landed between the check and the save: of a skill with the new name, which the name index refused, or (with the
+            // name rewritten) of this skill's next version, which the version index refused. Nothing was saved either way.
+            _db.ChangeTracker.Clear();
+            if (!rewriteName || await _db.Skills.AnyAsync(s => s.CreatorId == creatorId && s.ProjectId == projectId && s.Name == newName && s.Id != skill.Id, cancellationToken))
+                return SkillChangeResult.Fail(SkillChangeError.NameTaken, new SkillNameTakenException(newName).Message);
+            return SkillChangeResult.Fail(SkillChangeError.Raced, $"Another push of '{name}' landed during the rename, so nothing changed. Rename it again.");
         }
 
-        return renamed;
+        var result = changedName ? renamed : SkillChangeResult.Ok(name, skill);
+        return rewriteName
+            ? result with { Version = skill.CurrentVersion?.VersionNumber, NameRewritten = named is { IsUnchanged: false } }
+            : result;
     }
 
     /// <summary>Renames the caller's skill with id <paramref name="id"/> to <paramref name="newName"/>, as <see cref="RenameAsync"/> does.</summary>
@@ -104,15 +152,15 @@ public sealed class SkillChangeService
     /// is taken as a name.
     /// </remarks>
     public async Task<SkillChangeResult> RenameByIdAsync(
-        RegistryCaller caller, string id, Guid? projectId, string newName, CancellationToken cancellationToken)
+        RegistryCaller caller, string id, Guid? projectId, string newName, CancellationToken cancellationToken, bool rewriteName = false)
     {
         using var activity = ProtostarTelemetry.StartService<SkillChangeService>();
         activity.Resource(ProtostarAttributes.ResourceKinds.Skill, IdOf(id)).Caller(caller).Project(projectId);
         try
         {
             var result = await LocateAsync(caller.UserId, id, projectId, cancellationToken) is { } skill
-                ? await RenameAsync(caller, skill.ProjectId, skill.Name, newName, cancellationToken)
-                : await RenameAsync(caller, projectId, id, newName, cancellationToken);
+                ? await RenameAsync(caller, skill.ProjectId, skill.Name, newName, cancellationToken, rewriteName)
+                : await RenameAsync(caller, projectId, id, newName, cancellationToken, rewriteName);
             Record(activity, result);
             return result;
         }
@@ -256,6 +304,12 @@ public enum SkillChangeError
 
     /// <summary>Another skill in the same scope already has the new name.</summary>
     NameTaken,
+
+    /// <summary>With the name rewritten, the new SKILL.md takes the skill over its size limit; nothing changed.</summary>
+    TooLarge,
+
+    /// <summary>With the name rewritten, a push of the skill landed during the rename; nothing changed.</summary>
+    Raced,
 }
 
 /// <summary>The outcome of a rename or delete: the skill's name afterwards, or why nothing changed.</summary>
@@ -270,6 +324,12 @@ public sealed record SkillChangeResult(string? Name, SkillChangeError? Error, st
 
     /// <summary>The skill's project; <c>null</c> for a global skill.</summary>
     public Guid? ProjectId { get; init; }
+
+    /// <summary>With the name rewritten (registry#181), the skill's current version after the rename; otherwise <c>null</c>.</summary>
+    public int? Version { get; init; }
+
+    /// <summary>With the name rewritten, whether the rename stored a new version to do it; otherwise <c>null</c>.</summary>
+    public bool? NameRewritten { get; init; }
 
     public static SkillChangeResult Ok(string name, Skill skill) => new(name, null, null) { Id = skill.Id, OldName = skill.Name, ProjectId = skill.ProjectId };
 

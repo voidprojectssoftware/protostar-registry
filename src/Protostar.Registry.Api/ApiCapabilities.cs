@@ -375,6 +375,31 @@ internal static class ApiCapabilities
     /// </summary>
     public const string VersionProvenance = "version-provenance";
 
+    /// <summary>
+    /// A rename can set the item's own <c>name:</c> line (registry#181, ADR 0007): <c>POST /v1/skills/{id or name}/rename</c> and
+    /// <c>POST /v1/agents/{id or name}/rename</c> take <c>rewriteName: true</c>, and then also store the current version with its SKILL.md's or
+    /// file's <c>name:</c> set to the new name, as the next version, in the rename's transaction; the answer adds <c>version</c> and
+    /// <c>nameRewritten</c>. Without the field the rename and its answer are as before. The MCP <c>rename_skill</c> and <c>rename_agent</c>
+    /// always do it.
+    /// </summary>
+    public const string RenameRewritesName = "rename-rewrites-name";
+
+    /// <summary>
+    /// One rule for what a skill or agent name means, for HTTP and MCP alike (registry#181, ADR 0005): <c>GET /v1/skills/lookup</c> and
+    /// <c>GET /v1/agents/lookup</c> take <c>name</c> and the scopes to consider (<c>global</c> or <c>personal</c>, <c>project</c>, both, or
+    /// neither for all) and answer the one item, or refuse a name in more than one of them with <c>409</c> and <c>candidates</c>
+    /// (<c>id</c>, <c>name</c>, <c>projectId</c>, <c>project</c>, <c>version</c>), and none with <c>404</c> and the candidates in other
+    /// scopes. The MCP tools refuse with the same type and <c>candidates</c>, and take <c>global</c> or <c>personal</c> with <c>project</c>.
+    /// </summary>
+    public const string NameLookup = "name-lookup";
+
+    /// <summary>
+    /// The registry serves what a new skill or agent starts from (registry#181, ADR 0007): <c>GET /v1/skills/template?name=</c> answers
+    /// its files (SKILL.md) as text, <c>GET /v1/agents/template?name=</c> its file's <c>content</c>; a name that cannot name one is
+    /// <c>400</c>. The MCP tools <c>get_skill_template</c> and <c>get_agent_template</c> answer the same.
+    /// </summary>
+    public const string CreateTemplates = "create-templates";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -413,5 +438,6 @@ internal static class ApiCapabilities
         TranscriptIds,
         SnapshotIds,
         VersionProvenance,
+        RenameRewritesName, NameLookup, CreateTemplates,
     ];
 }

@@ -27,6 +27,14 @@ public static class AgentEndpoints
         "One agent is addressed by its id (ADR 0009): `GET /v1/agents/{id}` (with `content=true` for its file), " +
         "`POST /v1/agents/{id}/rename` and `DELETE /v1/agents/{id}`; the list gives every agent's `id`. This route keeps working until a new API major.";
 
+    // registry#181: a rename that also sets the file's name: line, asked for per request so an older client keeps its answer.
+    private const string RewriteNameHelp =
+        "With `\"rewriteName\": true` (capability `rename-rewrites-name`) the registry also stores the current version with its " +
+        "`name:` line set to the new name, as the next version, in the same transaction, and the answer adds `version` (the current " +
+        "version after) and `nameRewritten` (whether that version was stored: false when the file has no `name:` line or already says it). " +
+        "The version keeps its `path`. With it, renaming to the current name still sets a `name:` line that says another. A push landing " +
+        "during it is `409` `stale-agent-version` and nothing changes. Without it the answer is as before, `{oldName, name, projectId, id}`.";
+
     public static void MapAgentEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/v1/agents")
@@ -71,6 +79,38 @@ public static class AgentEndpoints
                 "`versions`: each version the agent had under that name as `{version, contentHash}`, so a client can recognise a copy " +
                 "it has no sync record of by its content hash alone (empty for a delete from before these were kept). The content hash is the uppercase hex SHA-256 of the file's bytes alone.")
             .Produces<AgentListResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized);
+
+        group.MapGet("/lookup", LookupAsync)
+            .AllowReadOnlyTokens()
+            .WithName("LookupAgent")
+            .WithSummary("Find one agent by name, refusing a name that means more than one")
+            .WithDescription(
+                "Which of the caller's agents `name` means, by the registry's one rule for skills and agents (registry#181), the rule the MCP " +
+                "tools use. The name matches exactly. `personal=true` considers the personal agent of that name, `project` (a project's id, or " +
+                "text in its name) that project's agent, both together just those two, and neither every agent of that name. Exactly one: " +
+                "`200` with the agent as `GET /v1/agents/{id}` describes it. More than one: `409` with problem `type` " +
+                $"`{AgentProblemTypes.AmbiguousAgent}` and `candidates`, each `{{id, name, projectId, project, version}}`; the registry never " +
+                $"picks one (ADR 0005), so ask again by id. None: `404` with `type` `{AgentProblemTypes.UnknownAgent}` and `candidates`, the " +
+                "agents of that name in the scopes not asked (empty when there are none). The MCP tools refuse with the same `type` and " +
+                "`candidates`. Capability `name-lookup`.")
+            .Produces<AgentResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        group.MapGet("/template", Template)
+            .AllowReadOnlyTokens()
+            .WithName("GetAgentTemplate")
+            .WithSummary("The file a new custom agent starts from")
+            .WithDescription(
+                "The smallest valid custom agent named `name`, which a client's `create` starts from (registry#181): front matter naming it " +
+                "and an empty `description`, as `content`. Where the file goes on a machine, and its file name, are the client's. A name " +
+                "that cannot name an agent (blank, or holding `/` or `\\`) is `400`. A name in use or reserved is refused by the create " +
+                "itself, not here. Capability `create-templates`.")
+            .Produces<AgentTemplateResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized);
 
         group.MapGet("/{id:guid}", GetByIdAsync)
@@ -151,7 +191,7 @@ public static class AgentEndpoints
             .WithDescription(
                 "Renames the caller's agent, keeping its id and every version. Omit `projectId` for the personal agent of that " +
                 "name. The body is `{\"newName\": \"...\"}`. 409 when the caller already has an agent of that name in the same " +
-                "scope. The stored files keep the name they were pushed with. The old name is remembered (see `removed`).")
+                "scope. Without `rewriteName` the stored files keep the name they were pushed with. The old name is remembered (see `removed`). " + RewriteNameHelp)
             .Produces<AgentRenameResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -345,7 +385,7 @@ public static class AgentEndpoints
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.RenameByIdAsync(caller, id, projectId, request.NewName ?? "", cancellationToken);
+        var result = await changes.RenameByIdAsync(caller, id, projectId, request.NewName ?? "", cancellationToken, request.RewriteName == true);
         return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
     }
 
@@ -359,7 +399,9 @@ public static class AgentEndpoints
         return result.Error is null ? Results.NoContent() : ChangeFailure(result);
     }
 
-    private static AgentRenameResponse RenameResponse(AgentChangeResult result) => new(result.OldName!, result.Name!, result.ProjectId, result.Id!.Value);
+    // Version and NameRewritten are null, and so left out, unless the rename was asked to rewrite the name: an older client reads the bytes it always did.
+    private static AgentRenameResponse RenameResponse(AgentChangeResult result) =>
+        new(result.OldName!, result.Name!, result.ProjectId, result.Id!.Value) { Version = result.Version, NameRewritten = result.NameRewritten };
 
     private static async Task<IResult> RenameAsync(
         string name, [FromQuery] Guid? projectId, AgentRenameRequest request, ClaimsPrincipal user, AgentChangeService changes, CancellationToken cancellationToken)
@@ -367,7 +409,7 @@ public static class AgentEndpoints
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken);
+        var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken, request.RewriteName == true);
         return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
     }
 
@@ -381,14 +423,54 @@ public static class AgentEndpoints
         return result.Error is null ? Results.NoContent() : ChangeFailure(result);
     }
 
+    /// <summary>Finds the one agent a name means, or refuses with the candidates.</summary>
+    private static async Task<IResult> LookupAsync(
+        [Description("The agent's exact name.")] string? name,
+        [Description("A project's id, or text in its name: consider that project's agent.")] string? project,
+        [Description("`true` to consider the personal agent of that name.")] bool? personal,
+        ClaimsPrincipal user,
+        AgentQueryService queries,
+        CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var find = await queries.FindAsync(caller, null, name, project, personal ?? false, cancellationToken);
+        return find.Outcome switch
+        {
+            AgentReadOutcome.Found => Results.Ok(AgentResponse.From(find.Agent!, null)),
+            AgentReadOutcome.Invalid => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: find.Message),
+            AgentReadOutcome.Ambiguous => Results.Problem(
+                statusCode: StatusCodes.Status409Conflict, title: find.Message, type: AgentProblemTypes.AmbiguousAgent,
+                extensions: new Dictionary<string, object?> { ["candidates"] = NameCandidate.Json(find.NameCandidates) }),
+            _ => Results.Problem(
+                statusCode: StatusCodes.Status404NotFound, title: find.Message, type: AgentProblemTypes.UnknownAgent,
+                extensions: new Dictionary<string, object?> { ["candidates"] = NameCandidate.Json(find.NameCandidates) }),
+        };
+    }
+
+    /// <summary>The file a new custom agent starts from.</summary>
+    private static IResult Template([Description("The new agent's name.")] string? name, ClaimsPrincipal user, AgentQueryService queries)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var template = queries.Template(caller, name);
+        return template.Content is { } content
+            ? Results.Ok(new AgentTemplateResponse(template.Name!, content))
+            : Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: template.Problem);
+    }
+
     private static IResult ChangeFailure(AgentChangeResult result) => Results.Problem(
         statusCode: result.Error switch
         {
             AgentChangeError.NotFound => StatusCodes.Status404NotFound,
-            AgentChangeError.NameTaken => StatusCodes.Status409Conflict,
+            AgentChangeError.NameTaken or AgentChangeError.Raced => StatusCodes.Status409Conflict,
+            AgentChangeError.TooLarge => StatusCodes.Status413PayloadTooLarge,
             _ => StatusCodes.Status400BadRequest,
         },
-        title: result.Message);
+        title: result.Message,
+        type: result.Error == AgentChangeError.Raced ? AgentProblemTypes.StaleVersion : null);
 
     private static IResult Failure(AgentPushResult result)
     {
@@ -499,7 +581,25 @@ public sealed record AgentContentResponse(
     bool Redacted, long Size, byte[] Content, Guid Id, Provenance? Provenance);
 
 /// <summary>The JSON body of a rename.</summary>
-public sealed record AgentRenameRequest(string? NewName);
+/// <param name="NewName">The name the agent takes.</param>
+/// <param name="RewriteName">
+/// <c>true</c> to have the registry also store the agent's file with its <c>name:</c> set to the new name, as the next version, in the same
+/// transaction (capability <c>rename-rewrites-name</c>). Left out, the rename changes the name alone, as before.
+/// </param>
+public sealed record AgentRenameRequest(string? NewName, bool? RewriteName = null);
 
 /// <summary>The JSON shape returned by a rename: the name before and after, the project, and the agent's id, which the rename kept.</summary>
-public sealed record AgentRenameResponse(string OldName, string Name, Guid? ProjectId, Guid Id);
+public sealed record AgentRenameResponse(string OldName, string Name, Guid? ProjectId, Guid Id)
+{
+    /// <summary>With <c>rewriteName</c>, the agent's current version after the rename; absent otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? Version { get; init; }
+
+    /// <summary>With <c>rewriteName</c>, whether the rename stored that version to set the <c>name:</c> line; absent otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? NameRewritten { get; init; }
+}
+
+/// <summary>What a new custom agent starts from (registry#181): its name and its file's text.</summary>
+/// <remarks>No path: where the file goes on a machine is the client's.</remarks>
+public sealed record AgentTemplateResponse(string Name, string Content);

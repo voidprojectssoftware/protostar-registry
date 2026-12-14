@@ -66,6 +66,9 @@ Feature: The registry says which features it serves
       | transcript-ids           |
       | snapshot-ids             |
       | version-provenance       |
+      | rename-rewrites-name     |
+      | name-lookup              |
+      | create-templates         |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -128,3 +131,6 @@ Feature: The registry says which features it serves
       | transcript-ids           |
       | snapshot-ids             |
       | version-provenance       |
+      | rename-rewrites-name     |
+      | name-lookup              |
+      | create-templates         |

@@ -43,10 +43,10 @@ public static class WriteResult
         {
             WriteFailure.Stale => ToolResult.Problem(problems.Stale, message, StatusCodes.Status409Conflict, new JsonObject { ["currentVersion"] = write.CurrentVersion }),
             WriteFailure.Exists => ToolResult.Problem(problems.Exists, message, StatusCodes.Status409Conflict, new JsonObject { ["currentVersion"] = write.CurrentVersion }),
-            WriteFailure.NotFound => ToolResult.Problem(problems.NotFound, message, StatusCodes.Status404NotFound),
+            WriteFailure.NotFound => ToolResult.Problem(problems.NotFound, message, StatusCodes.Status404NotFound,
+                write.Candidates.Count == 0 ? null : new JsonObject { ["candidates"] = NameCandidate.Json(write.Candidates) }),
             WriteFailure.Ambiguous when problems.Ambiguous is { } ambiguous => ToolResult.Problem(
-                ambiguous, message, StatusCodes.Status409Conflict,
-                new JsonObject { ["candidates"] = new JsonArray([.. write.Candidates.Select(Candidate)]) }),
+                ambiguous, message, StatusCodes.Status409Conflict, new JsonObject { ["candidates"] = NameCandidate.Json(write.Candidates) }),
             WriteFailure.Deleted or WriteFailure.Renamed when (write.Failure == WriteFailure.Deleted ? problems.Deleted : problems.Renamed) is { } removed =>
                 ToolResult.Problem(removed, message, StatusCodes.Status409Conflict, new JsonObject { ["lastVersion"] = write.LastVersion, ["renamedTo"] = write.RenamedTo }),
             WriteFailure.UnknownProject => ToolResult.Problem(MemoryProblemTypes.UnknownProject, message, StatusCodes.Status404NotFound, Projects(write.Projects)),
@@ -69,11 +69,6 @@ public static class WriteResult
         RedactedEditRefusal.NotText => ToolResult.Problem(RedactedEditProblemTypes.NotText, message, StatusCodes.Status400BadRequest),
         _ => ToolResult.Invalid(message),
     };
-
-    // One item of that name: its project by id, as the scope argument that names it, or null for the global or personal one.
-    private static JsonNode Candidate(ProjectChoice? project) => project is null
-        ? new JsonObject { ["projectId"] = null, ["project"] = null }
-        : new JsonObject { ["projectId"] = project.ProjectId, ["project"] = project.Name };
 
     private static JsonObject Projects(IReadOnlyList<ProjectChoice> projects) => new()
     {

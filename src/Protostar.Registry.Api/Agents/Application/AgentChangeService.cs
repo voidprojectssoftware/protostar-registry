@@ -22,8 +22,13 @@ namespace Protostar.Registry.Api.Agents;
 public sealed class AgentChangeService
 {
     private readonly RegistryDbContext _db;
+    private readonly IDomainEventDispatcher _dispatcher;
 
-    public AgentChangeService(RegistryDbContext db) => _db = db;
+    public AgentChangeService(RegistryDbContext db, IDomainEventDispatcher dispatcher)
+    {
+        _db = db;
+        _dispatcher = dispatcher;
+    }
 
     /// <summary>Renames the caller's agent <paramref name="name"/> to <paramref name="newName"/>, keeping its version history.</summary>
     /// <param name="caller">The caller.</param>
@@ -31,13 +36,18 @@ public sealed class AgentChangeService
     /// <param name="name">The agent's current name.</param>
     /// <param name="newName">The name it takes.</param>
     /// <param name="cancellationToken">Cancels the rename.</param>
-    public async Task<AgentChangeResult> RenameAsync(RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken)
+    /// <param name="rewriteName">
+    /// Also store the current version with its file's <c>name:</c> set to the new name, as the next version, in the same transaction
+    /// (capability <c>rename-rewrites-name</c>, registry#181). A client that does not ask gets the rename alone, as before.
+    /// </param>
+    public async Task<AgentChangeResult> RenameAsync(
+        RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken, bool rewriteName = false)
     {
         using var activity = ProtostarTelemetry.StartService<AgentChangeService>();
         activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller).Project(projectId);
         try
         {
-            var result = await RenameAgentAsync(caller, projectId, name, newName, cancellationToken);
+            var result = await RenameAgentAsync(caller, projectId, name, newName, rewriteName, cancellationToken);
             Record(activity, result);
             return result;
         }
@@ -48,10 +58,14 @@ public sealed class AgentChangeService
         }
     }
 
-    private async Task<AgentChangeResult> RenameAgentAsync(RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken)
+    private async Task<AgentChangeResult> RenameAgentAsync(
+        RegistryCaller caller, Guid? projectId, string name, string newName, bool rewriteName, CancellationToken cancellationToken)
     {
         var creatorId = caller.UserId;
-        var agent = await FindAsync(creatorId, projectId, name, cancellationToken);
+        var agent = rewriteName
+            ? await _db.Agents.Include(a => a.CurrentVersion)
+                .FirstOrDefaultAsync(a => a.CreatorId == creatorId && a.ProjectId == projectId && a.Name == name, cancellationToken)
+            : await FindAsync(creatorId, projectId, name, cancellationToken);
         if (agent is null)
             return AgentChangeResult.Fail(AgentChangeError.NotFound, Missing(projectId, name));
         var renamed = AgentChangeResult.Ok(newName, agent);
@@ -60,10 +74,10 @@ public sealed class AgentChangeService
             .Where(s => s.CreatorId == creatorId && s.ProjectId == projectId)
             .Select(s => s.Name)
             .ToListAsync(cancellationToken);
+        bool changedName;
         try
         {
-            if (!agent.Rename(creatorId, newName, namesInScope))
-                return AgentChangeResult.Ok(name, agent);
+            changedName = agent.Rename(creatorId, newName, namesInScope);
         }
         catch (ArgumentException)
         {
@@ -74,22 +88,56 @@ public sealed class AgentChangeService
             return AgentChangeResult.Fail(AgentChangeError.NameTaken, ex.Message);
         }
 
-        var tombstones = await TombstonesAsync(creatorId, projectId, cancellationToken);
-        _db.AgentTombstones.RemoveRange(Tombstones.Renamed(tombstones, name, newName));
-        var versions = await VersionsAsync(agent, cancellationToken);
-        _db.AgentTombstones.Add(AgentTombstone.Renamed(agent, name, LastVersion(versions), DateTimeOffset.UtcNow, versions));
+        if (!rewriteName && !changedName)
+            return AgentChangeResult.Ok(name, agent);
+
+        // registry#181: the next version's file says the name the agent has now, saved with the rename in one transaction.
+        AgentVersionPushOutcome? named = null;
+        if (rewriteName)
+        {
+            var provenance = await PushProvenance.CaptureAsync(_db, caller, caller.MachineId, cancellationToken);
+            try
+            {
+                named = agent.NameFile(creatorId, DateTimeOffset.UtcNow, caller.MachineId, provenance);
+            }
+            catch (AgentSizeExceededException ex)
+            {
+                return AgentChangeResult.Fail(AgentChangeError.TooLarge, ex.Message);
+            }
+
+            if (named is { IsUnchanged: false })
+                _db.Add(named.Version);
+        }
+
+        if (changedName)
+        {
+            var tombstones = await TombstonesAsync(creatorId, projectId, cancellationToken);
+            _db.AgentTombstones.RemoveRange(Tombstones.Renamed(tombstones, name, newName));
+            var versions = await VersionsAsync(agent, cancellationToken);
+            _db.AgentTombstones.Add(AgentTombstone.Renamed(agent, name, LastVersion(versions), DateTimeOffset.UtcNow, versions));
+        }
 
         try
         {
-            await _db.SaveChangesRacingAsync(cancellationToken);
+            if (rewriteName)
+                await _db.SaveChangesRacingAndDispatchAsync(_dispatcher, cancellationToken);
+            else
+                await _db.SaveChangesRacingAsync(cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            // A push of an agent with the new name landed between the check and the save; the unique index refused it.
-            return AgentChangeResult.Fail(AgentChangeError.NameTaken, new AgentNameTakenException(newName).Message);
+            // A push landed between the check and the save: of an agent with the new name, which the name index refused, or (with the
+            // name rewritten) of this agent's next version, which the version index refused. Nothing was saved either way.
+            _db.ChangeTracker.Clear();
+            if (!rewriteName || await _db.Agents.AnyAsync(a => a.CreatorId == creatorId && a.ProjectId == projectId && a.Name == newName && a.Id != agent.Id, cancellationToken))
+                return AgentChangeResult.Fail(AgentChangeError.NameTaken, new AgentNameTakenException(newName).Message);
+            return AgentChangeResult.Fail(AgentChangeError.Raced, $"Another push of '{name}' landed during the rename, so nothing changed. Rename it again.");
         }
 
-        return renamed;
+        var result = changedName ? renamed : AgentChangeResult.Ok(name, agent);
+        return rewriteName
+            ? result with { Version = agent.CurrentVersion?.VersionNumber, NameRewritten = named is { IsUnchanged: false } }
+            : result;
     }
 
     /// <summary>Renames the caller's agent with id <paramref name="id"/> to <paramref name="newName"/>, as <see cref="RenameAsync"/> does.</summary>
@@ -104,15 +152,15 @@ public sealed class AgentChangeService
     /// is taken as a name.
     /// </remarks>
     public async Task<AgentChangeResult> RenameByIdAsync(
-        RegistryCaller caller, string id, Guid? projectId, string newName, CancellationToken cancellationToken)
+        RegistryCaller caller, string id, Guid? projectId, string newName, CancellationToken cancellationToken, bool rewriteName = false)
     {
         using var activity = ProtostarTelemetry.StartService<AgentChangeService>();
         activity.Resource(ProtostarAttributes.ResourceKinds.Agent, IdOf(id)).Caller(caller).Project(projectId);
         try
         {
             var result = await LocateAsync(caller.UserId, id, projectId, cancellationToken) is { } agent
-                ? await RenameAsync(caller, agent.ProjectId, agent.Name, newName, cancellationToken)
-                : await RenameAsync(caller, projectId, id, newName, cancellationToken);
+                ? await RenameAsync(caller, agent.ProjectId, agent.Name, newName, cancellationToken, rewriteName)
+                : await RenameAsync(caller, projectId, id, newName, cancellationToken, rewriteName);
             Record(activity, result);
             return result;
         }
@@ -256,6 +304,12 @@ public enum AgentChangeError
 
     /// <summary>Another agent in the same scope already has the new name.</summary>
     NameTaken,
+
+    /// <summary>With the name rewritten, the new file takes the agent over its size limit; nothing changed.</summary>
+    TooLarge,
+
+    /// <summary>With the name rewritten, a push of the agent landed during the rename; nothing changed.</summary>
+    Raced,
 }
 
 /// <summary>The outcome of a rename or delete: the agent's name afterwards, or why nothing changed.</summary>
@@ -270,6 +324,12 @@ public sealed record AgentChangeResult(string? Name, AgentChangeError? Error, st
 
     /// <summary>The agent's project; <c>null</c> for a personal agent.</summary>
     public Guid? ProjectId { get; init; }
+
+    /// <summary>With the name rewritten (registry#181), the agent's current version after the rename; otherwise <c>null</c>.</summary>
+    public int? Version { get; init; }
+
+    /// <summary>With the name rewritten, whether the rename stored a new version to do it; otherwise <c>null</c>.</summary>
+    public bool? NameRewritten { get; init; }
 
     public static AgentChangeResult Ok(string name, Agent agent) => new(name, null, null) { Id = agent.Id, OldName = agent.Name, ProjectId = agent.ProjectId };
 

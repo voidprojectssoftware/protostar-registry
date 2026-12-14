@@ -124,8 +124,8 @@ public static partial class FrontMatter
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    // A plain scalar when the name is plainly safe in YAML, otherwise a double-quoted one.
-    private static string YamlScalar(string value) =>
+    /// <summary><paramref name="value"/> as a YAML scalar: plain when it is plainly safe in YAML, otherwise double-quoted.</summary>
+    public static string YamlScalar(string value) =>
         PlainScalar().IsMatch(value) ? value : "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
     [GeneratedRegex(@"^name\s*:")]
