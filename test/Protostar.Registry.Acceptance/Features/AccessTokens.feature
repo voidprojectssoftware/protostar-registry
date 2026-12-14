@@ -101,7 +101,8 @@ Feature: A container signs in with an access token
       | GET    | /v1/snapshots                                | read      |
       | POST   | /v1/snapshots                                | write     |
       | POST   | /v1/snapshots/diff                           | read      |
-      | DELETE | /v1/snapshots/{machineId:guid}               | write     |
+      | DELETE | /v1/snapshots/{id:guid}                      | write     |
+      | GET    | /v1/snapshots/{id:guid}                      | read      |
       | GET    | /v1/snapshots/{machineId:guid}/content       | read      |
       | POST   | /v1/sync-state                               | read      |
       | GET    | /v1/transcripts                              | read      |
@@ -114,6 +115,12 @@ Feature: A container signs in with an access token
       | GET    | /v1/transcripts/{harness}/{key}/delete-preview | read    |
       | POST   | /v1/transcripts/{harness}/{key}/content      | write     |
       | GET    | /v1/transcripts/{harness}/{key}/skills       | read      |
+      | DELETE | /v1/transcripts/{id:guid}                    | write     |
+      | GET    | /v1/transcripts/{id:guid}                    | read      |
+      | GET    | /v1/transcripts/{id:guid}/agents             | read      |
+      | GET    | /v1/transcripts/{id:guid}/delete-preview     | read      |
+      | GET    | /v1/transcripts/{id:guid}/content            | read      |
+      | GET    | /v1/transcripts/{id:guid}/skills             | read      |
       | POST   | /mcp                                         | tools     |
       | GET    | /v1/meta                                     | public    |
       | ANY    | /health                                      | public    |

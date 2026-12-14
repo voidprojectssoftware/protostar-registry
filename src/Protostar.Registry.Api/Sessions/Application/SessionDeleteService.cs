@@ -59,6 +59,24 @@ public sealed class SessionDeleteService
         }
     }
 
+    /// <summary>What deleting the session with the registry id <paramref name="id"/> (ADR 0009) would remove.</summary>
+    public async Task<DeleteStep<SessionLookup, SessionDeletePreview>> PreviewAsync(RegistryCaller caller, Guid id, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SessionDeleteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session, id).Caller(caller);
+        try
+        {
+            return Record(activity, await _transcripts.LocateAsync(caller, id, cancellationToken) is { } at
+                ? await PreviewAsync(caller, at.Harness, at.Key, cancellationToken)
+                : Preview(SessionLookup.NotFound(id.ToString())));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
     /// <summary>Deletes the session <paramref name="id"/> names when <paramref name="confirm"/> is its whole id; answers what went.</summary>
     /// <param name="confirm">The session's whole id, ignoring case as the CLI's <c>--yes</c> does; the start of it is refused.</param>
     public async Task<DeleteStep<SessionLookup, SessionDeletePreview>> DeleteAsync(
@@ -128,9 +146,10 @@ public sealed class SessionDeleteService
 /// <param name="Subagents">How many subagent transcripts go with it.</param>
 /// <param name="Goes">What the delete removes, in a sentence.</param>
 /// <param name="Stays">What it leaves, in a sentence or two.</param>
+/// <param name="RegistryId">The id the registry gave the session (ADR 0009), which <c>/v1/transcripts/{id}</c> takes; <c>Id</c> is its key, as the MCP session tools name it.</param>
 public sealed record SessionDeletePreview(
     string Id, string Harness, string Confirm, string? Title, Guid? ProjectId, string? Project, Guid MachineId, string? MachineName,
-    DateTimeOffset? StartedAt, DateTimeOffset? LastActivityAt, long Bytes, int Subagents, string Goes, string Stays)
+    DateTimeOffset? StartedAt, DateTimeOffset? LastActivityAt, long Bytes, int Subagents, string Goes, string Stays, Guid RegistryId)
 {
     internal static SessionDeletePreview Of(TranscriptView session, IReadOnlyList<TranscriptView> subagents)
     {
@@ -142,6 +161,7 @@ public sealed record SessionDeletePreview(
             $"The session {t.Key.Value} goes from the registry for good, with {subagentWords}, their search entries and their stored content; " +
             "it cannot be undone.",
             "Transcripts on machines are not deleted, and no machine backs the session up again: the registry keeps only its id, and refuses " +
-            "an upload of it. Backups of the registry made before the delete still hold it.");
+            "an upload of it. Backups of the registry made before the delete still hold it.",
+            t.Id);
     }
 }

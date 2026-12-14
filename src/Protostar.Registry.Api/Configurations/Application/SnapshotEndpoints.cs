@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Security.Claims;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc;
@@ -88,7 +89,25 @@ public static class SnapshotEndpoints
             .Produces<SnapshotListResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized);
 
+        group.MapGet("/{id:guid}", GetByIdAsync)
+            .AllowReadOnlyTokens()
+            .WithName("GetSnapshot")
+            .WithSummary("Read one snapshot by its id")
+            .WithDescription(
+                "One of the caller's snapshots by its id, described by its current version as the list describes it. With `content=true`, " +
+                "also `content`: the current version as `GET /v1/snapshots/{machineId}/content` returns it; with `version`, that version; " +
+                "with `redacted=true`, redacted. Every snapshot has an id of its own (ADR 0009), which is not its machine's: it is the " +
+                "registry's key for the snapshot, and stays the same wherever it is read from. A deleted snapshot's id finds nothing, and the " +
+                "machine's next push starts a snapshot with a new one. 404 with problem `type` " +
+                $"`{ConfigurationProblemTypes.UnknownSnapshot}` when no snapshot of yours has that id, or it has no such version.")
+            .Produces<SnapshotResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         group.MapGet("/{machineId:guid}/content", GetContentAsync)
+            .Deprecated(
+                "One snapshot is addressed by its id (ADR 0009): `GET /v1/snapshots/{id}?content=true` reads it, and the list gives every " +
+                "snapshot's `id`. This route keeps working until a new API major.")
             .AllowReadOnlyTokens()
             .WithName("GetSnapshotContent")
             .WithSummary("Read a machine's snapshot")
@@ -115,13 +134,15 @@ public static class SnapshotEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
 
-        group.MapDelete("/{machineId:guid}", DeleteAsync)
+        group.MapDelete("/{id:guid}", DeleteAsync)
             .WithName("DeleteSnapshot")
-            .WithSummary("Delete a machine's snapshot")
+            .WithSummary("Delete a snapshot")
             .WithDescription(
-                $"Deletes the caller's snapshot of the machine for `harness` (default `{DefaultHarness}`) with every version. " +
-                "Unrecoverable. The machine stays registered, and its next push starts again at version 1. Returns 204, or 404 " +
-                $"with problem `type` `{ConfigurationProblemTypes.UnknownSnapshot}`.")
+                "Deletes the caller's snapshot with that id, with every version. Unrecoverable. The machine stays registered, and its next " +
+                "push starts again at version 1, as a new snapshot with a new id. Returns 204, or 404 with problem `type` " +
+                $"`{ConfigurationProblemTypes.UnknownSnapshot}`. **Deprecated form:** before snapshots had ids (ADR 0009) this route took a " +
+                $"machine id, and deleted that machine's snapshot for `harness` (default `{DefaultHarness}`). It still does: with `harness`, " +
+                "the id is a machine's; without it, an id that is none of your snapshots' is taken as a machine's.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
@@ -135,8 +156,9 @@ public static class SnapshotEndpoints
         var result = await snapshots.PushAsync(caller, request.MachineId, request.Harness, request.Document, cancellationToken);
         if (result.Pushed is { } pushed)
         {
-            var response = new SnapshotPushResponse(result.Created ? "created" : "unchanged", pushed.MachineId, pushed.Harness, pushed.Version, pushed.DocumentHash, pushed.Entries);
-            return result.Created ? Results.Created($"/v1/snapshots/{pushed.MachineId}/content", response) : Results.Ok(response);
+            var response = new SnapshotPushResponse(
+                result.Created ? "created" : "unchanged", pushed.MachineId, pushed.Harness, pushed.Version, pushed.DocumentHash, pushed.Entries, pushed.Id);
+            return result.Created ? Results.Created($"/v1/snapshots/{pushed.Id}", response) : Results.Ok(response);
         }
 
         return result switch
@@ -162,7 +184,7 @@ public static class SnapshotEndpoints
 
         var list = await snapshots.ListAsync(caller, cancellationToken);
         return Results.Ok(new SnapshotListResponse(list
-            .Select(s => new SnapshotListItem(s.MachineId, s.MachineName, s.OperatingSystem, s.Harness, s.Version, s.DocumentHash, s.Entries, s.Size, s.PushedAt))
+            .Select(SnapshotListItem.From)
             .ToArray()));
     }
 
@@ -182,9 +204,27 @@ public static class SnapshotEndpoints
         if (found.Value is not { } content)
             return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: found.Missing, type: ConfigurationProblemTypes.UnknownSnapshot);
 
-        return Results.Ok(new SnapshotContentResponse(
-            content.MachineId, content.MachineName, content.OperatingSystem, content.Harness, content.Version, content.DocumentHash, content.PushedAt,
-            content.Redacted, content.Document));
+        return Results.Ok(SnapshotContentResponse.From(content));
+    }
+
+    private static async Task<IResult> GetByIdAsync(
+        [Description("The snapshot's id, as the list or a push gives it.")] Guid id,
+        [Description("`true` to include the current version's document.")] bool? content,
+        [Description("This version's document instead; implies `content`.")] int? version,
+        [Description("`true` to pass the document through the secret patterns.")] bool? redacted,
+        ClaimsPrincipal user,
+        SnapshotService snapshots,
+        CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var found = await snapshots.GetByIdAsync(caller, id, content ?? false, version, redacted ?? false, cancellationToken);
+        if (found.Missing is not null)
+            return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: found.Missing, type: ConfigurationProblemTypes.UnknownSnapshot);
+
+        var (snapshot, document) = found.Value;
+        return Results.Ok(SnapshotResponse.From(snapshot, document is null ? null : SnapshotContentResponse.From(document)));
     }
 
     private static async Task<IResult> DiffAsync(
@@ -225,16 +265,18 @@ public static class SnapshotEndpoints
             side is null ? null : new ConfigurationDiffRequestSide(side.MachineId, side.Version, side.Document, side.OperatingSystem, side.Configuration);
 
         static ConfigurationDiffSideResponse SideResponse(ConfigurationDiffSideDescription side) =>
-            new(side.MachineId, side.MachineName, side.OperatingSystem, side.Version, side.Configuration);
+            new(side.MachineId, side.MachineName, side.OperatingSystem, side.Version, side.Configuration, side.SnapshotId);
     }
 
     private static async Task<IResult> DeleteAsync(
-        Guid machineId, [FromQuery] string? harness, ClaimsPrincipal user, SnapshotService snapshots, CancellationToken cancellationToken)
+        [Description("The snapshot's id; or, deprecated, a machine id as before snapshots had ids.")] Guid id,
+        [FromQuery, Description("Only with a machine id: the harness whose snapshot to delete.")] string? harness,
+        ClaimsPrincipal user, SnapshotService snapshots, CancellationToken cancellationToken)
     {
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var deleted = await snapshots.DeleteAsync(caller, machineId, harness, cancellationToken);
+        var deleted = await snapshots.DeleteByIdAsync(caller, id, harness, cancellationToken);
         return deleted.Missing is null
             ? Results.NoContent()
             : Results.Problem(statusCode: StatusCodes.Status404NotFound, title: deleted.Missing, type: ConfigurationProblemTypes.UnknownSnapshot);
@@ -281,20 +323,40 @@ public static class ConfigurationProblemTypes
 /// <param name="Document">The configuration document.</param>
 public sealed record SnapshotPushRequest(Guid? MachineId, string? Harness, JsonNode? Document);
 
-/// <summary>The JSON shape returned for a push: <c>created</c> or <c>unchanged</c>, and the version now current.</summary>
-public sealed record SnapshotPushResponse(string Status, Guid MachineId, string Harness, int Version, string DocumentHash, int Entries);
+/// <summary>The JSON shape returned for a push: <c>created</c> or <c>unchanged</c>, the version now current, and the snapshot's id.</summary>
+public sealed record SnapshotPushResponse(string Status, Guid MachineId, string Harness, int Version, string DocumentHash, int Entries, Guid Id);
 
 /// <summary>The JSON shape returned by the list endpoint.</summary>
 public sealed record SnapshotListResponse(IReadOnlyList<SnapshotListItem> Snapshots);
 
 /// <summary>One snapshot in <see cref="SnapshotListResponse"/>, described by its current version.</summary>
+/// <remarks><c>Id</c> is the snapshot's own id (ADR 0009), not its machine's.</remarks>
 public sealed record SnapshotListItem(
-    Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, int Entries, long Size, DateTimeOffset PushedAt);
+    Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, int Entries, long Size, DateTimeOffset PushedAt,
+    Guid Id)
+{
+    internal static SnapshotListItem From(SnapshotSummary s) =>
+        new(s.MachineId, s.MachineName, s.OperatingSystem, s.Harness, s.Version, s.DocumentHash, s.Entries, s.Size, s.PushedAt, s.Id);
+}
+
+/// <summary>One snapshot read by its id: as the list describes it, and one version's document when it was asked for.</summary>
+/// <remarks><c>Content</c> is null unless <c>content=true</c> or a <c>version</c> was asked for.</remarks>
+public sealed record SnapshotResponse(
+    Guid Id, Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, int Entries, long Size,
+    DateTimeOffset PushedAt, SnapshotContentResponse? Content)
+{
+    internal static SnapshotResponse From(SnapshotSummary s, SnapshotContentResponse? content) =>
+        new(s.Id, s.MachineId, s.MachineName, s.OperatingSystem, s.Harness, s.Version, s.DocumentHash, s.Entries, s.Size, s.PushedAt, content);
+}
 
 /// <summary>The JSON shape returned when reading a snapshot version.</summary>
 public sealed record SnapshotContentResponse(
     Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, DateTimeOffset PushedAt, bool Redacted,
-    JsonObject Document);
+    JsonObject Document, Guid Id)
+{
+    internal static SnapshotContentResponse From(SnapshotContent c) =>
+        new(c.MachineId, c.MachineName, c.OperatingSystem, c.Harness, c.Version, c.DocumentHash, c.PushedAt, c.Redacted, c.Document, c.Id);
+}
 
 /// <summary>The JSON body of a diff: two sides and the harness.</summary>
 public sealed record ConfigurationDiffRequest(string? Harness, ConfigurationDiffSideRequest? Left, ConfigurationDiffSideRequest? Right);
@@ -307,8 +369,11 @@ public sealed record ConfigurationDiffResponse(
     string Harness, ConfigurationDiffSideResponse Left, ConfigurationDiffSideResponse Right, int Equal, IReadOnlyList<EntryDifferenceResponse> Entries);
 
 /// <summary>A side of a diff; <c>version</c> is <c>null</c> for a document sent as it is now.</summary>
-/// <remarks><c>MachineId</c> and <c>MachineName</c> are null for a named configuration, which <c>Configuration</c> names.</remarks>
-public sealed record ConfigurationDiffSideResponse(Guid? MachineId, string? MachineName, string OperatingSystem, int? Version, string? Configuration);
+/// <remarks>
+/// <c>MachineId</c> and <c>MachineName</c> are null for a named configuration, which <c>Configuration</c> names. <c>SnapshotId</c> is the
+/// stored snapshot a machine's side was read from (ADR 0009); null for a document sent as it is now, and for a configuration.
+/// </remarks>
+public sealed record ConfigurationDiffSideResponse(Guid? MachineId, string? MachineName, string OperatingSystem, int? Version, string? Configuration, Guid? SnapshotId = null);
 
 /// <summary>One entry that is on one side only, or differs.</summary>
 public sealed record EntryDifferenceResponse(

@@ -51,7 +51,8 @@ public sealed class SessionTools
         DeleteResult.Deleted(await _deletes.DeleteAsync(McpEndpoint.Caller(context), id, confirm, cancellationToken), Refusal, SessionProblemTypes.UnknownTranscript);
 
     [McpServerTool(Name = "list_sessions", Title = "List sessions", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("List the developer's backed-up sessions from every machine, newest activity first: id (for get_session), title, firstPrompt, " +
+    [Description("List the developer's backed-up sessions from every machine, newest activity first: id (the session's key, for get_session), " +
+        "registryId (the registry's own id for it, which get_session also takes), title, firstPrompt, " +
         "project, machineName, gitBranch, startedAt, lastActivityAt, message counts and subagentCount. When the list is too long for one answer, " +
         "omitted says how many were left out: narrow it with project, machine or since.")]
     public async Task<CallToolResult> ListSessionsAsync(
@@ -74,7 +75,7 @@ public sealed class SessionTools
         "when nextOffset is present, call again with offset set to it. A field longer than 4,000 characters is cut, and its message has truncated: true.")]
     public async Task<CallToolResult> GetSessionAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("The session's id, or enough of its start to name one session. A subagent's full id works too.")] string id,
+        [Description("The session's id, its registryId, or enough of its id's start to name one session. A subagent's full id works too.")] string id,
         [Description("Also tool inputs and results, and subagents' conversations. Defaults to false.")] bool full = false,
         [Description("The index of the first message to return, from a previous page's nextOffset. Defaults to 0.")] int offset = 0,
         CancellationToken cancellationToken = default)
@@ -98,7 +99,7 @@ public sealed class SessionTools
         "inferred from when versions were pushed (version, versionInferred). deleted: true for a skill since deleted from the registry.")]
     public async Task<CallToolResult> GetSessionSkillsAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("The session's id, or enough of its start to name one session.")] string id,
+        [Description("The session's id, its registryId, or enough of its id's start to name one session.")] string id,
         CancellationToken cancellationToken = default)
     {
         var used = await _history.GetSkillsAsync(McpEndpoint.Caller(context), id, cancellationToken);
@@ -119,7 +120,7 @@ public sealed class SessionTools
         "Built-in and plugin agent types are never listed.")]
     public async Task<CallToolResult> GetSessionAgentsAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("The session's id, or enough of its start to name one session.")] string id,
+        [Description("The session's id, its registryId, or enough of its id's start to name one session.")] string id,
         CancellationToken cancellationToken = default)
     {
         var used = await _history.GetAgentsAsync(McpEndpoint.Caller(context), id, cancellationToken);
@@ -139,13 +140,16 @@ public sealed class SessionTools
         return ToolResult.Node(new SessionRecord(
             t.Key, t.Harness, t.Key, t.Kind, t.ParentKey, t.Title, t.FirstPrompt, t.ProjectId, t.Project, t.ProjectSubpath, t.WorkingDirectory,
             t.GitBranch, t.MachineId, t.MachineName, t.SourcePath, t.StartedAt, t.LastActivityAt, t.UserMessages, t.AssistantMessages, t.Length,
-            t.SubagentCount));
+            t.SubagentCount, t.Id));
     }
 
+    // `Id` is the session's key, as the CLI's `sessions --json` record and every MCP client since have it; the registry's own id
+    // (ADR 0009) is `RegistryId`, so an `id` an agent already recorded keeps its meaning.
     private sealed record SessionRecord(
         string Id, string Harness, string Key, TranscriptKind Kind, string? ParentKey, string? Title, string? FirstPrompt, Guid? ProjectId,
         string? Project, string? ProjectSubpath, string? WorkingDirectory, string? GitBranch, Guid MachineId, string? MachineName, string SourcePath,
-        DateTimeOffset? StartedAt, DateTimeOffset? LastActivityAt, int UserMessages, int AssistantMessages, long Length, int SubagentCount);
+        DateTimeOffset? StartedAt, DateTimeOffset? LastActivityAt, int UserMessages, int AssistantMessages, long Length, int SubagentCount,
+        Guid RegistryId);
 
     private static CallToolResult Refusal(SessionLookup lookup) => lookup.Outcome switch
     {

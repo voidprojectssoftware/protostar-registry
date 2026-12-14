@@ -75,14 +75,14 @@ public sealed class SnapshotService
 
             var outcome = snapshot.Push(ownerId, parsedDocument, parsed.Files, now);
             if (!outcome.Created)
-                return SnapshotPushResult.Stored(false, machineId, outcome.Version, parsedDocument);
+                return SnapshotPushResult.Stored(false, machineId, outcome.Version, parsedDocument, snapshot.Id);
 
             _db.Add(snapshot.Versions.Single());
             machine.Seen(now);
             try
             {
                 await _db.SaveChangesRacingAsync(cancellationToken);
-                return SnapshotPushResult.Stored(true, machineId, outcome.Version, parsedDocument);
+                return SnapshotPushResult.Stored(true, machineId, outcome.Version, parsedDocument, snapshot.Id);
             }
             catch (DbUpdateException ex) when (attempt == 1 && ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
@@ -99,37 +99,45 @@ public sealed class SnapshotService
         activity.Resource(ProtostarAttributes.ResourceKinds.Snapshot).Caller(caller);
         try
         {
-            var ownerId = caller.UserId;
-            var rows = await _db.MachineSnapshots.AsNoTracking()
-                .Where(s => s.OwnerId == ownerId && s.CurrentVersionNumber > 0)
-                .Join(_db.Machines, s => new { s.OwnerId, Id = s.MachineId }, m => new { m.OwnerId, m.Id }, (s, m) => new { Snapshot = s, Machine = m })
-                .Select(r => new
-                {
-                    r.Snapshot.MachineId,
-                    MachineName = r.Machine.Name,
-                    r.Machine.OperatingSystem,
-                    r.Snapshot.Harness,
-                    Version = _db.MachineSnapshotVersions
-                        .Where(v => v.SnapshotId == r.Snapshot.Id && v.VersionNumber == r.Snapshot.CurrentVersionNumber)
-                        .Select(v => new { v.VersionNumber, v.DocumentHash, v.EntryCount, v.Size, v.PushedAt })
-                        .First(),
-                })
-                .ToListAsync(cancellationToken);
-
-            activity.Items(rows.Count).Outcome(ProtostarOutcome.Ok);
-            return rows
-                .Select(r => new SnapshotSummary(
-                    r.MachineId, r.MachineName, r.OperatingSystem, r.Harness, r.Version.VersionNumber, r.Version.DocumentHash.Value, r.Version.EntryCount,
-                    r.Version.Size, r.Version.PushedAt))
-                .OrderBy(s => s.MachineName, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(s => s.Harness, StringComparer.Ordinal)
-                .ToList();
+            var snapshots = await ListSnapshotsAsync(caller, null, cancellationToken);
+            activity.Items(snapshots.Count).Outcome(ProtostarOutcome.Ok);
+            return snapshots;
         }
         catch (Exception exception)
         {
             ProtostarTelemetry.RecordFailure(activity, exception);
             throw;
         }
+    }
+
+    // The caller's snapshots, or only the one with this id.
+    private async Task<IReadOnlyList<SnapshotSummary>> ListSnapshotsAsync(RegistryCaller caller, Guid? id, CancellationToken cancellationToken)
+    {
+        var ownerId = caller.UserId;
+        var rows = await _db.MachineSnapshots.AsNoTracking()
+            .Where(s => s.OwnerId == ownerId && s.CurrentVersionNumber > 0 && (id == null || s.Id == id))
+            .Join(_db.Machines, s => new { s.OwnerId, Id = s.MachineId }, m => new { m.OwnerId, m.Id }, (s, m) => new { Snapshot = s, Machine = m })
+            .Select(r => new
+            {
+                r.Snapshot.Id,
+                r.Snapshot.MachineId,
+                MachineName = r.Machine.Name,
+                r.Machine.OperatingSystem,
+                r.Snapshot.Harness,
+                Version = _db.MachineSnapshotVersions
+                    .Where(v => v.SnapshotId == r.Snapshot.Id && v.VersionNumber == r.Snapshot.CurrentVersionNumber)
+                    .Select(v => new { v.VersionNumber, v.DocumentHash, v.EntryCount, v.Size, v.PushedAt })
+                    .First(),
+            })
+            .ToListAsync(cancellationToken);
+
+        return rows
+            .Select(r => new SnapshotSummary(
+                r.MachineId, r.MachineName, r.OperatingSystem, r.Harness, r.Version.VersionNumber, r.Version.DocumentHash.Value, r.Version.EntryCount,
+                r.Version.Size, r.Version.PushedAt, r.Id))
+            .OrderBy(s => s.MachineName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(s => s.Harness, StringComparer.Ordinal)
+            .ToList();
     }
 
     /// <summary>One version of the caller's snapshot of <paramref name="machineId"/>, with its files, or why there is none.</summary>
@@ -153,7 +161,7 @@ public sealed class SnapshotService
             activity.ResourceVersion(stored.Version);
             return Record(activity, SnapshotLookup<SnapshotContent>.Found(new SnapshotContent(
                 machineId, stored.MachineName, stored.OperatingSystem, stored.Document.Harness, stored.Version, stored.Document.Hash.Value, stored.PushedAt,
-                redacted, stored.Document.ToJson(stored.Files, redacted))));
+                redacted, stored.Document.ToJson(stored.Files, redacted), stored.SnapshotId)));
         }
         catch (Exception exception)
         {
@@ -192,7 +200,74 @@ public sealed class SnapshotService
 
         var files = found.Files.ToDictionary(f => f.Key, f => f.Content, StringComparer.Ordinal);
         return SnapshotLookup<StoredSnapshotVersion>.Found(
-            new StoredSnapshotVersion(machineId, snapshot.Name, snapshot.OperatingSystem, found.VersionNumber, found.PushedAt, found.ToDocument(), files));
+            new StoredSnapshotVersion(machineId, snapshot.Name, snapshot.OperatingSystem, found.VersionNumber, found.PushedAt, found.ToDocument(), files, snapshot.Id));
+    }
+
+    /// <summary>The caller's snapshot with id <paramref name="id"/> (ADR 0009), described by its current version, and one version's document when asked.</summary>
+    /// <param name="caller">The caller; only their snapshots are found.</param>
+    /// <param name="id">The snapshot's id.</param>
+    /// <param name="content">Also return the current version's document, or <paramref name="version"/>'s.</param>
+    /// <param name="version">The version whose document to return; implies <paramref name="content"/>.</param>
+    /// <param name="redacted">Read the document redacted, as <see cref="GetContentAsync"/> does.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    public async Task<SnapshotLookup<(SnapshotSummary Snapshot, SnapshotContent? Content)>> GetByIdAsync(
+        RegistryCaller caller, Guid id, bool content, int? version, bool redacted, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SnapshotService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Snapshot, id, version: version).Caller(caller);
+        try
+        {
+            if ((await ListSnapshotsAsync(caller, id, cancellationToken)).FirstOrDefault() is not { } snapshot)
+                return Record(activity, SnapshotLookup<(SnapshotSummary, SnapshotContent?)>.NotFound($"You have no snapshot {id}."));
+            activity.Machine(snapshot.MachineId);
+            if (!content && version is null)
+                return Record(activity, SnapshotLookup<(SnapshotSummary, SnapshotContent?)>.Found((snapshot, null)));
+
+            var read = await GetContentAsync(caller, snapshot.MachineId, snapshot.Harness, version, redacted, cancellationToken);
+            if (read.Value is not { } document)
+                return Record(activity, SnapshotLookup<(SnapshotSummary, SnapshotContent?)>.NotFound($"Your snapshot {id} has no version {version}."));
+            activity.ResourceVersion(document.Version);
+            return Record(activity, SnapshotLookup<(SnapshotSummary, SnapshotContent?)>.Found((snapshot, document)));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    /// <summary>Deletes the caller's snapshot with id <paramref name="id"/>, or, for the route from before ids, the machine's snapshot.</summary>
+    /// <param name="caller">The caller.</param>
+    /// <param name="id">The snapshot's id (ADR 0009); or, as before ids, the id of the machine whose snapshot to delete.</param>
+    /// <param name="harness">Only with a machine id: the harness, <see cref="DefaultHarness"/> when <c>null</c>.</param>
+    /// <param name="cancellationToken">Cancels the delete.</param>
+    /// <remarks>
+    /// <c>DELETE /v1/snapshots/{id}</c> took a machine id before snapshots had their own, and the two are one path to the router. A
+    /// <paramref name="harness"/> says the value is a machine id; without one, a value that is one of the caller's snapshot ids deletes that
+    /// snapshot, and any other is taken as a machine id. Snapshot ids are the registry's and machine ids the client's, both random, so a
+    /// value is never both.
+    /// </remarks>
+    public async Task<SnapshotLookup<bool>> DeleteByIdAsync(RegistryCaller caller, Guid id, string? harness, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SnapshotService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Snapshot, harness is null ? id : null).Caller(caller);
+        try
+        {
+            if (harness is null)
+            {
+                var deleted = await _db.MachineSnapshots.Where(s => s.OwnerId == caller.UserId && s.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
+                if (deleted)
+                    return Record(activity, SnapshotLookup<bool>.Found(true));
+            }
+
+            activity.Machine(id);
+            return Record(activity, await DeleteAsync(caller, id, harness, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>Deletes the caller's snapshot of <paramref name="machineId"/> for <paramref name="harness"/> with every version, or says there is none.</summary>
@@ -261,8 +336,8 @@ public sealed record SnapshotPushResult(
     bool Created, SnapshotPushed? Pushed, SnapshotPushError? Error, ConfigurationDocumentRefusal? Refusal, string? Message,
     IReadOnlyList<ConfigurationSecret> Secrets)
 {
-    public static SnapshotPushResult Stored(bool created, Guid machineId, int version, ConfigurationDocument document) =>
-        new(created, new SnapshotPushed(machineId, document.Harness, version, document.Hash.Value, document.EntryCount), null, null, null, []);
+    public static SnapshotPushResult Stored(bool created, Guid machineId, int version, ConfigurationDocument document, Guid id) =>
+        new(created, new SnapshotPushed(machineId, document.Harness, version, document.Hash.Value, document.EntryCount, id), null, null, null, []);
 
     public static SnapshotPushResult MissingMachine(string message) => new(false, null, SnapshotPushError.MissingMachine, null, message, []);
 
@@ -273,7 +348,7 @@ public sealed record SnapshotPushResult(
 }
 
 /// <summary>The version a push left current: new when <see cref="SnapshotPushResult.Created"/>, otherwise the one it matched.</summary>
-public sealed record SnapshotPushed(Guid MachineId, string Harness, int Version, string DocumentHash, int Entries);
+public sealed record SnapshotPushed(Guid MachineId, string Harness, int Version, string DocumentHash, int Entries, Guid Id);
 
 /// <summary>A snapshot read or delete: the value, or the message saying the caller has no such snapshot or version.</summary>
 public sealed record SnapshotLookup<T>(T? Value, string? Missing)
@@ -285,14 +360,15 @@ public sealed record SnapshotLookup<T>(T? Value, string? Missing)
 
 /// <summary>One snapshot in the caller's list, described by its current version.</summary>
 public sealed record SnapshotSummary(
-    Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, int Entries, long Size, DateTimeOffset PushedAt);
+    Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, int Entries, long Size, DateTimeOffset PushedAt,
+    Guid Id);
 
 /// <summary>One stored version of a snapshot: its machine, its document and its files' bytes by entry key.</summary>
 public sealed record StoredSnapshotVersion(
     Guid MachineId, string MachineName, string OperatingSystem, int Version, DateTimeOffset PushedAt, ConfigurationDocument Document,
-    IReadOnlyDictionary<string, byte[]> Files);
+    IReadOnlyDictionary<string, byte[]> Files, Guid SnapshotId);
 
 /// <summary>One version of a snapshot with its document; file entries carry their bytes as base64 <c>content</c>.</summary>
 public sealed record SnapshotContent(
     Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, DateTimeOffset PushedAt, bool Redacted,
-    JsonObject Document);
+    JsonObject Document, Guid Id);

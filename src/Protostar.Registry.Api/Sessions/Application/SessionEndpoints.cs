@@ -114,6 +114,14 @@ public static class SessionEndpoints
     private const string DeletedTranscriptResponse =
         $"The session was deleted by its owner. The problem `type` is `{SessionProblemTypes.DeletedTranscript}`; do not send it again.";
 
+    private const string ByKeyDeprecation =
+        "One transcript is addressed by its id (ADR 0009): `GET /v1/transcripts/{id}`, `.../content`, `.../skills`, `.../agents`, " +
+        "`.../delete-preview` and `DELETE /v1/transcripts/{id}`; the list, a lookup and every answer here give its `id`. This route keeps " +
+        "working until a new API major.";
+
+    private const string UnknownTranscriptByIdResponse =
+        $"No transcript of yours has that id. The problem `type` is `{SessionProblemTypes.UnknownTranscript}`.";
+
     private const string UnknownTranscriptResponse =
         $"No transcript with that harness and key. The problem `type` is `{SessionProblemTypes.UnknownTranscript}`.";
 
@@ -138,7 +146,66 @@ public static class SessionEndpoints
             .WithSummary("List my machines")
             .Produces<MachineResponse[]>();
 
+        // The harness-and-key routes predate ADR 0009, under which one resource is /v1/<resources>/{id}. The reads and the delete have id
+        // routes and are deprecated; they keep working. Registering and appending are not: the harness's key is what a machine knows of a
+        // transcript before the registry has given it an id, so the capture path stays on it.
         var transcripts = v1.MapGroup("/transcripts/{harness}/{key}").WithTags(ApiTags.Transcripts);
+        var byId = v1.MapGroup("/transcripts/{id:guid}").WithTags(ApiTags.Transcripts);
+        byId.MapGet("", GetByIdAsync)
+            .AllowReadOnlyTokens()
+            .WithName("GetTranscriptById")
+            .WithSummary("Get a transcript's summary by its id")
+            .WithDescription(
+                "As `GET /v1/transcripts/{harness}/{key}`, for the transcript the id names. Every transcript has an id the registry gives it, " +
+                "apart from the harness's own key (ADR 0009): a registration from another machine and a move of its folder to another project " +
+                "keep it. A deleted session's id finds nothing.")
+            .Produces<TranscriptDetailResponse>()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptByIdResponse);
+        byId.MapGet("/content", DownloadByIdAsync)
+            .AllowReadOnlyTokens()
+            .WithName("DownloadTranscriptContentById")
+            .WithSummary("Download a transcript by its id")
+            .WithDescription("As `GET /v1/transcripts/{harness}/{key}/content`, for the transcript the id names.")
+            .Produces<string>(StatusCodes.Status200OK, "application/x-ndjson")
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptByIdResponse);
+        byId.MapGet("/skills", GetSkillsByIdAsync)
+            .AllowReadOnlyTokens()
+            .WithName("GetTranscriptSkillsById")
+            .WithSummary("List the skills a session used, by its id")
+            .WithDescription("As `GET /v1/transcripts/{harness}/{key}/skills`, for the transcript the id names.")
+            .Produces<TranscriptSkillsResponse>()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptByIdResponse);
+        byId.MapGet("/agents", GetAgentsByIdAsync)
+            .AllowReadOnlyTokens()
+            .WithName("GetTranscriptAgentsById")
+            .WithSummary("List the custom agents a session used, by its id")
+            .WithDescription("As `GET /v1/transcripts/{harness}/{key}/agents`, for the transcript the id names.")
+            .Produces<TranscriptAgentsResponse>()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptByIdResponse);
+        byId.MapGet("/delete-preview", PreviewDeleteByIdAsync)
+            .AllowReadOnlyTokens()
+            .WithName("PreviewDeleteSessionById")
+            .WithSummary("Say what deleting a session removes, by its id")
+            .WithDescription(
+                "As `GET /v1/transcripts/{harness}/{key}/delete-preview`, for the session the id names: what `DELETE /v1/transcripts/{id}` " +
+                "would remove, changing nothing. `registryId` is the id; `id` and `confirm` are the session's key, as the MCP tools name it.")
+            .Produces<SessionDeletePreview>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptByIdResponse);
+        byId.MapDelete("", DeleteByIdAsync)
+            .WithName("DeleteSessionById")
+            .WithSummary("Delete a session for good, by its id")
+            .WithDescription("As `DELETE /v1/transcripts/{harness}/{key}`, for the session the id names. A subagent's id is refused with `400`.")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptByIdResponse);
+
         transcripts.MapPut("", RegisterTranscriptAsync)
             .WithName("RegisterTranscript")
             .WithSummary("Register a transcript")
@@ -168,6 +235,7 @@ public static class SessionEndpoints
             .WithResponseDescription(StatusCodes.Status410Gone, DeletedTranscriptResponse)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
         transcripts.MapDelete("", DeleteAsync)
+            .Deprecated(ByKeyDeprecation)
             .WithName("DeleteSession")
             .WithSummary("Delete a session for good")
             .WithDescription(DeleteDescription)
@@ -178,6 +246,7 @@ public static class SessionEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptResponse);
         transcripts.MapGet("/delete-preview", PreviewDeleteAsync)
+            .Deprecated(ByKeyDeprecation)
             .AllowReadOnlyTokens()
             .WithName("PreviewDeleteSession")
             .WithSummary("Say what deleting a session removes")
@@ -191,6 +260,7 @@ public static class SessionEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptResponse);
         transcripts.MapGet("/content", DownloadAsync)
+            .Deprecated(ByKeyDeprecation)
             .AllowReadOnlyTokens()
             .WithName("DownloadTranscriptContent")
             .WithSummary("Download a transcript")
@@ -200,6 +270,7 @@ public static class SessionEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptResponse);
         transcripts.MapGet("", GetAsync)
+            .Deprecated(ByKeyDeprecation)
             .AllowReadOnlyTokens()
             .WithName("GetTranscript")
             .WithSummary("Get a transcript's summary")
@@ -209,6 +280,7 @@ public static class SessionEndpoints
             .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptResponse);
 
         transcripts.MapGet("/skills", GetSkillsAsync)
+            .Deprecated(ByKeyDeprecation)
             .AllowReadOnlyTokens()
             .WithName("GetTranscriptSkills")
             .WithSummary("List the skills a session used")
@@ -218,6 +290,7 @@ public static class SessionEndpoints
             .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptResponse);
 
         transcripts.MapGet("/agents", GetAgentsAsync)
+            .Deprecated(ByKeyDeprecation)
             .AllowReadOnlyTokens()
             .WithName("GetTranscriptAgents")
             .WithSummary("List the custom agents a session used")
@@ -327,6 +400,17 @@ public static class SessionEndpoints
         return DeletePreviewResults.From(step, _ => Failure(TranscriptResult<Transcript>.NotFound()), SessionProblemTypes.UnknownTranscript);
     }
 
+    private static async Task<IResult> PreviewDeleteByIdAsync(
+        [Description("The session's id, as the list gives it.")] Guid id,
+        ClaimsPrincipal user, SessionDeleteService deletes, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var step = await deletes.PreviewAsync(caller, id, cancellationToken);
+        return DeletePreviewResults.From(step, _ => Failure(TranscriptResult<Transcript>.NotFound(id)), SessionProblemTypes.UnknownTranscript);
+    }
+
     private static async Task<IResult> DownloadAsync(
         [Description("The harness that wrote the transcript.")] string harness,
         [Description("The transcript's key.")] string key,
@@ -392,6 +476,76 @@ public static class SessionEndpoints
 
         var (transcript, agents) = result.Value;
         return Results.Ok(TranscriptAgentsResponse.From(transcript, agents));
+    }
+
+    private static async Task<IResult> GetByIdAsync(
+        [Description("The transcript's id, as the list, a lookup or a registration gives it.")] Guid id,
+        ClaimsPrincipal user, TranscriptService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await service.GetByIdAsync(caller, id, cancellationToken);
+        if (result.Failure != TranscriptFailure.None)
+            return Failure(result);
+
+        var (view, subagents) = result.Value;
+        return Results.Ok(TranscriptDetailResponse.From(view, subagents));
+    }
+
+    private static async Task<IResult> DownloadByIdAsync(
+        [Description("The transcript's id.")] Guid id,
+        [Description("`true` to redact secrets from the content before it is sent; `false` (the default) for the stored bytes.")] bool? redacted,
+        ClaimsPrincipal user, TranscriptService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        if (await service.OpenByIdAsync(caller, id, cancellationToken) is not { } found)
+            return Failure(TranscriptResult<Transcript>.NotFound(id));
+
+        return Results.Stream(
+            stream => service.CopyContentAsync(found.Chunks, redacted ?? false, stream, cancellationToken),
+            "application/x-ndjson",
+            fileDownloadName: $"{found.Transcript.Key.Value}.jsonl");
+    }
+
+    private static async Task<IResult> GetSkillsByIdAsync(
+        [Description("The transcript's id.")] Guid id, ClaimsPrincipal user, TranscriptService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await service.GetSkillsByIdAsync(caller, id, cancellationToken);
+        if (result.Failure != TranscriptFailure.None)
+            return Failure(result);
+
+        var (transcript, skills) = result.Value;
+        return Results.Ok(TranscriptSkillsResponse.From(transcript, skills));
+    }
+
+    private static async Task<IResult> GetAgentsByIdAsync(
+        [Description("The transcript's id.")] Guid id, ClaimsPrincipal user, TranscriptService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await service.GetAgentsByIdAsync(caller, id, cancellationToken);
+        if (result.Failure != TranscriptFailure.None)
+            return Failure(result);
+
+        var (transcript, agents) = result.Value;
+        return Results.Ok(TranscriptAgentsResponse.From(transcript, agents));
+    }
+
+    private static async Task<IResult> DeleteByIdAsync(
+        [Description("The session's id. A subagent's id is refused.")] Guid id, ClaimsPrincipal user, TranscriptService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await service.DeleteByIdAsync(caller, id, cancellationToken);
+        return result.Failure == TranscriptFailure.None ? Results.NoContent() : Failure(result);
     }
 
     private static async Task<IResult> LookupAsync(
@@ -484,9 +638,10 @@ public sealed record MachineResponse(Guid Id, string Name, string OperatingSyste
 /// <param name="Revision">The current revision.</param>
 /// <param name="Length">Bytes stored for the current revision; the next chunk's offset.</param>
 /// <param name="ChunkCount">Chunks stored, across all revisions.</param>
-public sealed record TranscriptPositionResponse(string Harness, string Key, int Revision, long Length, int ChunkCount)
+/// <param name="Id">The transcript's id (ADR 0009).</param>
+public sealed record TranscriptPositionResponse(string Harness, string Key, int Revision, long Length, int ChunkCount, Guid Id)
 {
-    internal static TranscriptPositionResponse From(Transcript t) => new(t.Harness.Value, t.Key.Value, t.Revision, t.Length, t.ChunkCount);
+    internal static TranscriptPositionResponse From(Transcript t) => new(t.Harness.Value, t.Key.Value, t.Revision, t.Length, t.ChunkCount, t.Id);
 }
 
 /// <summary>The transcripts to look up.</summary>
@@ -506,7 +661,8 @@ public sealed record TranscriptReference(string Harness, string Key, string? Par
 /// <param name="Revision">The current revision.</param>
 /// <param name="Length">Bytes stored for the current revision; the next chunk's offset.</param>
 /// <param name="Deleted">Whether its session was deleted by its owner, so it must not be sent again; always false when <paramref name="Known"/>.</param>
-public sealed record TranscriptLookupResponse(string Harness, string Key, bool Known, int? Revision, long? Length, bool Deleted = false);
+/// <param name="Id">The transcript's id (ADR 0009) when <paramref name="Known"/>; <c>null</c> otherwise.</param>
+public sealed record TranscriptLookupResponse(string Harness, string Key, bool Known, int? Revision, long? Length, bool Deleted = false, Guid? Id = null);
 
 /// <summary>A <c>409</c> problem for a chunk that was not at the current position.</summary>
 /// <param name="Title">What went wrong.</param>
@@ -539,11 +695,15 @@ public sealed record TranscriptPositionProblem(string Title, int Status, int Rev
 /// <param name="Length">Bytes stored for the current revision.</param>
 /// <param name="Revision">The current revision.</param>
 /// <param name="SubagentCount">Subagent transcripts backed up for this session.</param>
+/// <param name="Id">
+/// The transcript's id (ADR 0009): the registry's, never the harness's. A registration from another machine and a move of its folder to
+/// another project keep it.
+/// </param>
 public sealed record TranscriptResponse(
     string Harness, string Key, TranscriptKind Kind, string? ParentKey, string? Title, string? FirstPrompt, Guid? ProjectId,
     string? Project, string? ProjectSubpath, string? WorkingDirectory, string? GitBranch, string? HarnessVersion, Guid MachineId, string? MachineName, string SourcePath,
     DateTimeOffset? StartedAt, DateTimeOffset? LastActivityAt, int UserMessages, int AssistantMessages, int Lines, long Length,
-    int Revision, int SubagentCount)
+    int Revision, int SubagentCount, Guid Id)
 {
     internal static TranscriptResponse From(TranscriptView view)
     {
@@ -552,7 +712,7 @@ public sealed record TranscriptResponse(
         return new TranscriptResponse(
             t.Harness.Value, t.Key.Value, t.Kind, t.ParentKey?.Value, view.Title, view.FirstPrompt, t.ProjectId,
             view.ProjectName, t.ProjectSubpath, s.WorkingDirectory, s.GitBranch, s.HarnessVersion, t.MachineId, view.Machine?.Name, t.SourcePath, s.StartedAt, s.LastActivityAt,
-            s.UserMessages, s.AssistantMessages, s.Lines, t.Length, t.Revision, view.SubagentCount);
+            s.UserMessages, s.AssistantMessages, s.Lines, t.Length, t.Revision, view.SubagentCount, t.Id);
     }
 }
 
@@ -572,10 +732,11 @@ public sealed record TranscriptDetailResponse(TranscriptResponse Transcript, Jso
 /// <param name="Harness">The harness that wrote it.</param>
 /// <param name="Key">Its key.</param>
 /// <param name="Skills">Each skill it (and, for a session, its subagents) invoked, earliest first used first.</param>
-public sealed record TranscriptSkillsResponse(string Harness, string Key, IReadOnlyList<TranscriptSkillResponse> Skills)
+/// <param name="Id">The transcript's id (ADR 0009).</param>
+public sealed record TranscriptSkillsResponse(string Harness, string Key, IReadOnlyList<TranscriptSkillResponse> Skills, Guid Id)
 {
     internal static TranscriptSkillsResponse From(Transcript transcript, IReadOnlyList<SessionSkill> skills) =>
-        new(transcript.Harness.Value, transcript.Key.Value, skills.Select(TranscriptSkillResponse.From).ToList());
+        new(transcript.Harness.Value, transcript.Key.Value, skills.Select(TranscriptSkillResponse.From).ToList(), transcript.Id);
 }
 
 /// <summary>One skill a transcript used, and the registry skill and version it was.</summary>
@@ -600,10 +761,11 @@ public sealed record TranscriptSkillResponse(
 /// <param name="Harness">The harness that wrote it.</param>
 /// <param name="Key">Its key.</param>
 /// <param name="Agents">Each of the caller's agents it (and, for a session, its subagents) delegated to, earliest first used first.</param>
-public sealed record TranscriptAgentsResponse(string Harness, string Key, IReadOnlyList<TranscriptAgentResponse> Agents)
+/// <param name="Id">The transcript's id (ADR 0009).</param>
+public sealed record TranscriptAgentsResponse(string Harness, string Key, IReadOnlyList<TranscriptAgentResponse> Agents, Guid Id)
 {
     internal static TranscriptAgentsResponse From(Transcript transcript, IReadOnlyList<SessionAgent> agents) =>
-        new(transcript.Harness.Value, transcript.Key.Value, agents.Select(TranscriptAgentResponse.From).ToList());
+        new(transcript.Harness.Value, transcript.Key.Value, agents.Select(TranscriptAgentResponse.From).ToList(), transcript.Id);
 }
 
 /// <summary>One custom agent a transcript delegated to, and the registry agent and version it was.</summary>

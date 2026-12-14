@@ -25,7 +25,7 @@ public sealed class McpSteps : IAsyncDisposable
     [
         "id", "harness", "key", "kind", "parentKey", "title", "firstPrompt", "projectId", "project", "projectSubpath", "workingDirectory",
         "gitBranch", "machineId", "machineName", "sourcePath", "startedAt", "lastActivityAt", "userMessages", "assistantMessages", "length",
-        "subagentCount",
+        "subagentCount", "registryId",
     ];
 
     private static readonly string[] HitFields =
@@ -50,6 +50,7 @@ public sealed class McpSteps : IAsyncDisposable
     private List<(string Tool, string Class)> _classified = [];
     private CallToolResult? _last;
     private string? _session;
+    private Guid _registryId;
     internal Guid ProjectId;
     private readonly List<string> _pages = [];
 
@@ -231,8 +232,9 @@ public sealed class McpSteps : IAsyncDisposable
     public async Task ThenListSessionsLists()
     {
         var session = Assert.Single((await OkAsync("list_sessions", []))["sessions"]!.AsArray())!.AsObject();
-        AssertFields(session, SessionFields, "id", "harness", "key", "kind", "title", "firstPrompt", "machineId", "sourcePath", "lastActivityAt", "subagentCount");
+        AssertFields(session, SessionFields, "id", "harness", "key", "kind", "title", "firstPrompt", "machineId", "sourcePath", "lastActivityAt", "subagentCount", "registryId");
         Assert.Equal(_session, session["id"]!.GetValue<string>());
+        _registryId = session["registryId"]!.GetValue<Guid>();
         Assert.Equal("session", session["kind"]!.GetValue<string>());
         Assert.Equal(1, session["subagentCount"]!.GetValue<int>());
     }
@@ -251,6 +253,13 @@ public sealed class McpSteps : IAsyncDisposable
         var call = read["messages"]![2]!.AsObject();
         Assert.Equal(("reviewer", "Review deploy", "toolu_review"), (call["agentType"]!.GetValue<string>(), call["description"]!.GetValue<string>(), call["toolUseId"]!.GetValue<string>()));
         Assert.Null(call["input"]);
+    }
+
+    [Then("get_session by the registryId list_sessions gave reads the same session")]
+    public async Task ThenGetSessionByRegistryIdReads()
+    {
+        var read = await OkAsync("get_session", new() { ["id"] = _registryId.ToString() });
+        Assert.Equal((_session, _registryId), (read["session"]!["id"]!.GetValue<string>(), read["session"]!["registryId"]!.GetValue<Guid>()));
     }
 
     [Then("get_session with full nests the subagent's conversation after the call that ran it")]

@@ -80,7 +80,10 @@ public sealed class SessionHistoryService
             caller, new TranscriptListRequest(TranscriptKind.Session, null, machineId, project, since, null, limit, null), cancellationToken);
     }
 
-    /// <summary>The transcript <paramref name="id"/> names: a whole key (a subagent's included), or the start of one session's key.</summary>
+    /// <summary>
+    /// The transcript <paramref name="id"/> names: a whole key (a subagent's included), the registry's id for it (ADR 0009), or the start of
+    /// one session's key.
+    /// </summary>
     /// <remarks>
     /// A whole key is found directly. Anything else is matched, ignoring case, against the start of the caller's session keys,
     /// newest first: one match is found, several are <see cref="SessionLookupOutcome.Ambiguous"/> with up to
@@ -113,6 +116,10 @@ public sealed class SessionHistoryService
                     return SessionLookup.Ambiguous(id, [.. opened.Select(o => o.View)]);
             }
         }
+
+        // The registry's own id for the transcript (ADR 0009), tried after the harness's key so a key that looks like an id keeps its meaning.
+        if (Guid.TryParse(id, out var registryId) && await _transcripts.GetByIdAsync(caller, registryId, cancellationToken) is { Failure: TranscriptFailure.None, Value: var byId })
+            return SessionLookup.Found(byId.View, byId.Subagents);
 
         if (!TranscriptKeyPrefix.TryCreate(id, out _))
         {
