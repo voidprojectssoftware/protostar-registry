@@ -163,7 +163,7 @@ public sealed class SnapshotService
             activity.ResourceVersion(stored.Version);
             return Record(activity, SnapshotLookup<SnapshotContent>.Found(new SnapshotContent(
                 machineId, stored.MachineName, stored.OperatingSystem, stored.Document.Harness, stored.Version, stored.Document.Hash.Value, stored.PushedAt,
-                redacted, stored.Document.ToJson(stored.Files, redacted), stored.SnapshotId)));
+                redacted, stored.Document.ToJson(stored.Files, redacted), stored.SnapshotId, stored.Provenance)));
         }
         catch (Exception exception)
         {
@@ -202,7 +202,9 @@ public sealed class SnapshotService
 
         var files = found.Files.ToDictionary(f => f.Key, f => f.Content, StringComparer.Ordinal);
         return SnapshotLookup<StoredSnapshotVersion>.Found(
-            new StoredSnapshotVersion(machineId, snapshot.Name, snapshot.OperatingSystem, found.VersionNumber, found.PushedAt, found.ToDocument(), files, snapshot.Id));
+            new StoredSnapshotVersion(
+                machineId, snapshot.Name, snapshot.OperatingSystem, found.VersionNumber, found.PushedAt, found.ToDocument(), files, snapshot.Id,
+                Provenance.OrMachine(found.Provenance, machineId)));
     }
 
     /// <summary>The caller's snapshot with id <paramref name="id"/> (ADR 0009), described by its current version, and one version's document when asked.</summary>
@@ -370,11 +372,13 @@ public sealed record SnapshotSummary(
     Guid Id, Provenance? Provenance = null);
 
 /// <summary>One stored version of a snapshot: its machine, its document and its files' bytes by entry key.</summary>
+/// <remarks><c>Provenance</c> is where this version came from when it was pushed (ADR 0012); the machine's name and system are its now.</remarks>
 public sealed record StoredSnapshotVersion(
     Guid MachineId, string MachineName, string OperatingSystem, int Version, DateTimeOffset PushedAt, ConfigurationDocument Document,
-    IReadOnlyDictionary<string, byte[]> Files, Guid SnapshotId);
+    IReadOnlyDictionary<string, byte[]> Files, Guid SnapshotId, Provenance? Provenance = null);
 
 /// <summary>One version of a snapshot with its document; file entries carry their bytes as base64 <c>content</c>.</summary>
+/// <remarks><c>Provenance</c> is where this version came from when it was pushed (ADR 0012); <c>MachineName</c> and <c>OperatingSystem</c> are the machine's now.</remarks>
 public sealed record SnapshotContent(
     Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, DateTimeOffset PushedAt, bool Redacted,
-    JsonObject Document, Guid Id);
+    JsonObject Document, Guid Id, Provenance? Provenance = null);

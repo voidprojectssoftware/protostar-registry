@@ -86,7 +86,8 @@ public sealed record Provenance(
 /// It is provenance, never trusted for anything: a malformed pair is skipped, an unknown key ignored, and a header that is
 /// too long or holds nothing usable reads as none, so a push is never refused for what it says here. Values are trimmed and
 /// cut to a length, control characters dropped, and a source under a home folder (<c>/home/&lt;name&gt;</c>,
-/// <c>/Users/&lt;name&gt;</c>, <c>C:\Users\&lt;name&gt;</c>) has it replaced by <c>~</c>, in case a client did not.
+/// <c>/Users/&lt;name&gt;</c>, <c>/root</c>, <c>C:\Users\&lt;name&gt;</c> on any drive, and WSL's <c>/mnt/c/Users/&lt;name&gt;</c>) has it
+/// replaced by <c>~</c>, in case a client did not.
 /// </para>
 /// </remarks>
 public sealed record ReportedProvenance(
@@ -162,9 +163,10 @@ public sealed record ReportedProvenance(
 
     private static readonly ReportedProvenance None = new(null, null, null, null, null, null, null);
 
-    // /home/<name>, /Users/<name>, /root and <drive>:\Users\<name> (either slash) at the start of a path.
+    // /home/<name>, /Users/<name> and /root, then any drive's Users folder: <drive>:\Users\<name> (either slash), and WSL's view of
+    // it, /mnt/<drive>/Users/<name>. Windows folder names are not case-sensitive, so the drive forms match in any case.
     private static readonly Regex HomePrefix = new(
-        @"^(?:/home/[^/]+|/Users/[^/]+|/root|[A-Za-z]:[\\/]Users[\\/][^\\/]+)(?=$|[\\/])",
+        @"^(?:/home/[^/]+|/Users/[^/]+|/root|(?i:[a-z]:[\\/]users[\\/][^\\/]+|/mnt/[a-z]/users/[^/]+))(?=$|[\\/])",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     /// <summary><paramref name="path"/> with a leading home folder replaced by <c>~</c>; unchanged when it has none.</summary>
