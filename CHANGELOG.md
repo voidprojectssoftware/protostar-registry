@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.13.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.12.0...v0.13.0) (2026-12-14)
+
+
+### Features
+
+* **api:** registry owns rename name lines, the name rule and create templates ([#181](https://github.com/voidprojectssoftware/protostar-registry/issues/181)) ([#197](https://github.com/voidprojectssoftware/protostar-registry/issues/197)) ([4e0a1e5](https://github.com/voidprojectssoftware/protostar-registry/commit/4e0a1e54ac5af73967d872aa8504bd574197b401))
+* **api:** the last returned schemas carry the id of what they describe ([#187](https://github.com/voidprojectssoftware/protostar-registry/issues/187)) ([#194](https://github.com/voidprojectssoftware/protostar-registry/issues/194)) ([29d50a1](https://github.com/voidprojectssoftware/protostar-registry/commit/29d50a172dee670a78b5e7544390fcb5893e84c0))
+* **api:** WSL and any drive's home folder read as ~, and a snapshot read says where its version came from ([#191](https://github.com/voidprojectssoftware/protostar-registry/issues/191)) ([#195](https://github.com/voidprojectssoftware/protostar-registry/issues/195)) ([af9b6c3](https://github.com/voidprojectssoftware/protostar-registry/commit/af9b6c32413f3f73b4baf5345afb2fd3d8f32215))
+
+
+### Bug Fixes
+
+* **telemetry:** library messages leave neither other libraries' log text nor their span exception events, and exporter noise drops to Warning ([#193](https://github.com/voidprojectssoftware/protostar-registry/issues/193)) ([#198](https://github.com/voidprojectssoftware/protostar-registry/issues/198)) ([5fec247](https://github.com/voidprojectssoftware/protostar-registry/commit/5fec24712af7270c4609fc96bb2d9e6ef4bc2d48))
+
 ## [0.12.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.11.0...v0.12.0) (2026-12-14)
 
 
