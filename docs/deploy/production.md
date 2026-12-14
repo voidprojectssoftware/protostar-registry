@@ -52,15 +52,20 @@ ASP.NET Core maps `__` in a variable name to a configuration section (`ObjectSto
 | `ConnectionStrings__registrydb` | yes | Npgsql connection string for Postgres. The database must exist; the registry creates and migrates its tables. Add `GSS Encryption Mode=Disable`: the image has no Kerberos library, and Npgsql logs a load error when it tries GSS without one. | `Host=postgres;Port=5432;Database=registry;Username=registry;Password=...;GSS Encryption Mode=Disable` |
 | `Database__Migrate` | no (default `apply`) | What the registry does about its schema when it starts: `apply` pending migrations, `validate` (start only when none is pending), or `off` (do not look). See [Migrations](#migrations). | `apply` |
 
-### Object store (S3-compatible, see ADR 0001)
+### Object store (see ADR 0001 and ADR 0013)
+
+Transcript content lives in an S3-compatible object store (`s3`, the default) or in a folder (`filesystem`).
+[Choose where session content is stored](../self-hosting/object-store.md) says which to pick and how to move between them.
 
 | Variable | Required | Meaning | Example |
 |---|---|---|---|
-| `ObjectStore__ServiceUrl` | yes, unless AWS S3 | The store's base URL. Empty means AWS S3 itself, chosen by `ObjectStore__Region`. | `http://objectstore:9000` |
-| `ObjectStore__AccessKey` | yes | Access key. For RustFS, the `RUSTFS_ACCESS_KEY` it was started with. | 24 random characters |
-| `ObjectStore__SecretKey` | yes | Secret key. For RustFS, `RUSTFS_SECRET_KEY`. | 48 random characters |
-| `ObjectStore__Bucket` | no (default `protostar-registry`) | Bucket for transcript content. Created on first use if missing. It must belong to this database alone (the orphan sweep deletes blobs this database does not reference). | `protostar-registry` |
-| `ObjectStore__Region` | no (default `us-east-1`) | Signing region. Irrelevant to RustFS. | `us-east-1` |
+| `ObjectStore__Provider` | no (default `s3`) | `s3` for any S3-compatible store, or `filesystem` for a folder. Any other value refuses to start. | `filesystem` |
+| `ObjectStore__Root` | for `filesystem` | The folder blobs are stored in. The image makes `/var/lib/protostar-registry/blobs` writable by its user; mount a volume there. It must belong to this database alone, as a bucket must, and every registry host must see the same folder. | `/var/lib/protostar-registry/blobs` |
+| `ObjectStore__ServiceUrl` | for `s3`, unless AWS S3 | The store's base URL. Empty means AWS S3 itself, chosen by `ObjectStore__Region`. | `http://objectstore:9000` |
+| `ObjectStore__AccessKey` | for `s3` | Access key. For RustFS, the `RUSTFS_ACCESS_KEY` it was started with. | 24 random characters |
+| `ObjectStore__SecretKey` | for `s3` | Secret key. For RustFS, `RUSTFS_SECRET_KEY`. | 48 random characters |
+| `ObjectStore__Bucket` | no (default `protostar-registry`) | `s3` only. Bucket for transcript content. Created on first use if missing. It must belong to this database alone (the orphan sweep deletes blobs this database does not reference). | `protostar-registry` |
+| `ObjectStore__Region` | no (default `us-east-1`) | `s3` only. Signing region. Irrelevant to RustFS. | `us-east-1` |
 | `ObjectStore__OrphanSweepEnabled` | no (default `true`) | Whether this instance sweeps orphaned transcript chunks. Leave on. | `true` |
 | `ObjectStore__OrphanSweepInterval` | no (default `06:00:00`) | How often the sweep runs. | `06:00:00` |
 | `ObjectStore__OrphanSweepGrace` | no (default `1.00:00:00`) | How old an unreferenced blob must be before it is deleted. | `1.00:00:00` |
@@ -366,7 +371,7 @@ To add them to a running registry, see
 | What | Where | If lost |
 |---|---|---|
 | Postgres data | volume at `/var/lib/postgresql` (Postgres 18 keeps it in `18/docker` below that) | everything |
-| Object store data | RustFS volume at `/data` | all transcript content |
+| Object store data | RustFS volume at `/data`, or the `ObjectStore__Root` volume with the filesystem provider | all transcript content |
 | Token keys | `token-certs/` on the host, mounted read-only | every user signed out |
 | Data Protection keys | volume at `/home/app/.aspnet/DataProtection-Keys` | browser sign-in sessions and in-flight GitHub sign-ins (not CLI tokens) |
 

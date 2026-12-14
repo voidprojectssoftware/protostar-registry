@@ -16,7 +16,7 @@ ideas are the same; Compose prefixes the volume names with the project name (`do
 | What | Where | If you lose it |
 |---|---|---|
 | The database | volume `protostar-postgres` | everything |
-| Session transcript content | volume `protostar-objectstore` | every backed-up transcript |
+| Session transcript content | volume `protostar-objectstore`, or `protostar-blobs` with the [filesystem provider](./object-store.md) | every backed-up transcript |
 | Token keys (home server) | `token-certs/` in your registry folder | everyone has to sign in again |
 | TLS certificate and settings (home server) | `tls/` and `registry.env` in your registry folder | you make new ones, and every client has to trust the new certificate |
 

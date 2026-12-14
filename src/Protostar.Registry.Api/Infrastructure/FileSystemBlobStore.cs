@@ -45,16 +45,16 @@ public sealed class FileSystemBlobStore : IBlobStore
         var folder = Path.GetDirectoryName(path)!;
         var temp = Path.Combine(folder, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}{TempSuffix}");
 
-        // A delete of the folder's last blob removes the folder (DeleteAsync), and can do so between creating the folder
-        // and opening the temporary file here; the file then cannot be opened, so create the folder again. Once the
+        // A delete of the folder's last blob removes the folder (DeleteAsync), and can do so while this creates the folders
+        // or before it opens the temporary file; either then fails to find a folder, so create them again. Once the
         // temporary file exists the folder is not empty and no delete removes it.
         try
         {
             for (var attempt = 1; ; attempt++)
             {
-                Directory.CreateDirectory(folder);
                 try
                 {
+                    Directory.CreateDirectory(folder);
                     await using var file = new FileStream(temp, new FileStreamOptions
                     {
                         Mode = FileMode.CreateNew,
@@ -130,8 +130,9 @@ public sealed class FileSystemBlobStore : IBlobStore
             {
                 Directory.Delete(folder);
             }
-            catch (IOException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
+                // Not empty (IOException), or held open by another process on Windows: leave it.
                 break;
             }
         }

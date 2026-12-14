@@ -188,10 +188,12 @@ Every action is one trace, from the CLI through the registry (ADR 0011, epic pro
   (HttpClient's, Npgsql's) loses the message as it is recorded (`ForeignExceptionSpanEvents`). Outside Development the
   console writes JSON lines with `TraceId` and `SpanId`. `System.Net.Http.HttpClient` and `Polly` ship at Warning in
   `appsettings.json`, so the OTLP exporter's own requests do not log each export.
-- **The object store is reached through `IBlobStore` only,** which resolves to `TracedBlobStore` over `S3BlobStore`
-  (`AddObjectStore`): one Client span per call, `S3.{Operation}`, with `aws.s3.bucket`, `aws.s3.key` and
-  `protostar.bytes` or `protostar.item.count`. Keys are recorded because they are made of ids; a key that ever
-  includes a name a user typed must stop being recorded.
+- **The object store is reached through `IBlobStore` only,** which resolves to `TracedBlobStore` over the adapter
+  `ObjectStore:Provider` names, `S3BlobStore` or `FileSystemBlobStore` (`AddObjectStore`, ADR 0013): one span per call,
+  for S3 a Client span `S3.{Operation}` with `aws.s3.bucket` and `aws.s3.key`, for the filesystem an Internal span
+  `FileSystem.{Operation}` with `protostar.blob.key`, each with `protostar.bytes` or `protostar.item.count`. Keys are
+  recorded because they are made of ids; a key that ever includes a name a user typed must stop being recorded. A new
+  adapter runs the contract suite (`test/Protostar.Registry.Acceptance/ObjectStore/BlobStoreContract.cs`).
 - **Leave the redaction alone:** ServiceDefaults replaces every query value on server and client spans with `Redacted`
   (`Extensions.RedactQuery`; the instrumentations redact only signature keys). No
   `OTEL_DOTNET_EXPERIMENTAL_*_DISABLE_URL_QUERY_REDACTION`, no `EnableSensitiveDataLogging`, no Npgsql
@@ -200,7 +202,7 @@ Every action is one trace, from the CLI through the registry (ADR 0011, epic pro
   or tool calls without a span (a method that delegates to another starts its own), a domain event handler or
   background pass without one, an attribute key that is not a `ProtostarAttributes` constant, a
   `LoggerExtensions.Log*` call (11.3), or object store code outside `TracedBlobStore` (an AWS SDK call outside
-  `S3BlobStore`, any other code reaching `S3BlobStore`, a `TracedBlobStore` method without a span) (11.2).
+  `S3BlobStore`, any other code reaching an adapter, a `TracedBlobStore` method without a span) (11.2).
   `Telemetry.feature` (11.4) runs the API on Kestrel exporting to a real OpenTelemetry Collector container (pinned by
   digest, `Support/TelemetryCollector`) and reads its OTLP JSON back (`Support/CollectedTelemetry`): it fails when a
   request's span tree loses a level, a failure is not Error with an `exception` event and an Error log in the same

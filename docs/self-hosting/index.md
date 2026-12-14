@@ -30,6 +30,9 @@ A running registry is three containers on one Docker network:
 | `protostar-postgres` | `postgres:18` | Users, skills, sessions, projects, search |
 | `protostar-objectstore` | `rustfs/rustfs:1.0.5` | Session transcript content (any S3-compatible store works) |
 
+The object store is optional: a registry on one machine can keep session content in a folder instead, and run as
+two containers. [Choose where session content is stored](./object-store.md) shows how, and how to move between the two.
+
 The registry speaks HTTPS to the CLI: either it serves HTTPS itself, with a certificate you give it (a home
 server), or a reverse proxy in front of it does (the public path). The one exception is the trial on your own
 computer, where the registry runs in Development mode and accepts plain HTTP addressed to `127.0.0.1` or
