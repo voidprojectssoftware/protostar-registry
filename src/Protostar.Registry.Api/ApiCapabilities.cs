@@ -211,6 +211,13 @@ internal static class ApiCapabilities
     /// </summary>
     public const string MemoryStandIn = "memory-stand-in";
 
+    /// <summary>
+    /// The registry serves MCP at <c>/mcp</c> (ADR 0007): Streamable HTTP, protocol revision 2026-07-28, stateless. An access token is
+    /// sent as <c>Authorization: Bearer</c>; <c>tools/list</c> names the tools, a read-only token may call only those marked
+    /// <c>readOnlyHint</c>, and a failure is a tool result with <c>isError</c> carrying the registry's problem <c>type</c>.
+    /// </summary>
+    public const string McpEndpoint = "mcp-endpoint";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -231,5 +238,6 @@ internal static class ApiCapabilities
         MemoryDelete,
         ConfigSnapshots,
         MemoryStandIn,
+        McpEndpoint,
     ];
 }

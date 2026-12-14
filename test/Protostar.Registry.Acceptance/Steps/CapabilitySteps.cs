@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using ModelContextProtocol.Client;
 using Protostar.Registry.Acceptance.Support;
 using Reqnroll;
 using Xunit;
@@ -63,6 +64,7 @@ public sealed class CapabilitySteps
             ["memory-delete"] = UseMemoryDeleteAsync,
             ["config-snapshots"] = UseConfigSnapshotsAsync,
             ["memory-stand-in"] = UseMemoryStandInAsync,
+            ["mcp-endpoint"] = UseMcpEndpointAsync,
         };
     }
 
@@ -495,6 +497,16 @@ public sealed class CapabilitySteps
         }), HttpStatusCode.OK);
         Assert.Equal(("unchanged", 1), (placed["files"]![0]!["change"]!.GetValue<string>(), placed["files"]![0]!["version"]!.GetValue<int>()));
         Assert.DoesNotContain((await user.GetJsonAsync("/v1/memory")).AsArray(), p => p!["projectId"]!.GetValue<Guid>() == standIn["projectId"]!.GetValue<Guid>());
+    }
+
+    // An agent with a read-only access token reads a session through /mcp with the MCP client.
+    private async Task UseMcpEndpointAsync(RegistryUser user)
+    {
+        var key = await user.BackUpSessionAsync("read me through mcp");
+        var created = await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/access-tokens", new { name = "mcp-probe", readOnly = true }), HttpStatusCode.Created);
+        await using var client = await RegistryMcp.ConnectAsync(_scenario, created["value"]!.GetValue<string>());
+        var read = RegistryMcp.Json(await client.CallToolAsync("get_session", new Dictionary<string, object?> { ["id"] = key }));
+        Assert.Equal("read me through mcp", read["messages"]![0]!["text"]!.GetValue<string>());
     }
 
     private async Task UseAccessTokensAsync(RegistryUser user)

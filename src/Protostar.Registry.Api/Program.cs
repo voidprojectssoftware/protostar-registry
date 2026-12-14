@@ -7,6 +7,7 @@ using Protostar.Registry.Api.Clusters;
 using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
+using Protostar.Registry.Api.Mcp;
 using Protostar.Registry.Api.Memory;
 using Protostar.Registry.Api.Projects;
 using Protostar.Registry.Api.Search;
@@ -119,6 +120,7 @@ builder.Services.AddOptions<ObjectStoreOptions>()
     .ValidateOnStart();
 builder.Services.AddSingleton<IBlobStore, S3BlobStore>();
 builder.Services.AddScoped<TranscriptService>();
+builder.Services.AddScoped<SessionHistoryService>();
 
 // Chunk blobs orphaned by a lost append race are swept on an interval by every instance (safe to overlap,
 // see OrphanChunkBlobSweep), unless ObjectStore:OrphanSweepEnabled is false. Not in the test host, which has
@@ -167,6 +169,9 @@ if (!builder.Environment.IsEnvironment("Testing") &&
 // Enums travel as camelCase strings ("session", not 0) in bodies, and bind from either form in queries.
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase)));
+
+// The MCP face (ADR 0007): tools that call the services above in process, at /mcp.
+builder.Services.AddRegistryMcp(builder.Configuration);
 
 // Domain events: a dispatcher plus an open-generic logging handler as the placeholder consumer. Real
 // handlers (evaluators, the refinement loop) register their own IDomainEventHandler<T> later.
@@ -223,6 +228,9 @@ app.UseForwardedHeaders();
 
 app.MapDefaultEndpoints();
 
+// Before authentication, so a request from a foreign origin is refused whatever it carries.
+app.UseMcpOriginCheck();
+
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -269,6 +277,7 @@ app.MapProjectEndpoints();
 app.MapMemoryEndpoints();
 app.MapSearchEndpoints();
 app.MapSnapshotEndpoints();
+app.MapRegistryMcp();
 
 // API-contract version surface. The CLI checks `apiMajors` on connect to decide compatibility, and `capabilities` before
 // using a feature added within the major.

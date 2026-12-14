@@ -431,6 +431,9 @@ public static class SessionProblemTypes
 
     /// <summary>The transcript's session was deleted by its owner, so it is not taken again (status <c>410</c>).</summary>
     public const string DeletedTranscript = "https://protostar.dev/problems/deleted-transcript";
+
+    /// <summary>The start of an id given for a session matches more than one session (status <c>409</c>); carries <c>candidates</c>.</summary>
+    public const string AmbiguousSession = "https://protostar.dev/problems/ambiguous-session";
 }
 
 /// <summary>A machine's details as sent when registering it.</summary>

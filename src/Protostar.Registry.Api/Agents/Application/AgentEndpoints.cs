@@ -265,6 +265,9 @@ public static class AgentProblemTypes
     /// <summary>A download named an agent, or a version of one, the caller does not have (404).</summary>
     /// <remarks>Tells a missing agent apart from a registry without the route, which answers a bare 404.</remarks>
     public const string UnknownAgent = "https://protostar.dev/problems/unknown-agent";
+
+    /// <summary>A name is both a personal and a project agent, or in several projects, and nothing said which (status <c>409</c>); carries <c>agents</c>.</summary>
+    public const string AmbiguousAgent = "https://protostar.dev/problems/ambiguous-agent";
 }
 
 /// <summary>The JSON shape returned for a pushed agent.</summary>

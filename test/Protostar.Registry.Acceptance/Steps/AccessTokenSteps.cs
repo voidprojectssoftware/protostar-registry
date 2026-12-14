@@ -34,6 +34,9 @@ public sealed partial class AccessTokenSteps
 
     public AccessTokenSteps(RegistryScenario scenario) => _scenario = scenario;
 
+    /// <summary>The value of the token <paramref name="name"/> created in this scenario, for steps that send it another way (McpSteps).</summary>
+    public string Value(string name) => _tokens[name].Value;
+
     private sealed record Token(Guid Id, string Value, Guid MachineId, DateTimeOffset ExpiresAt, RegistryUser Client);
 
     private sealed record MappedEndpoint(string Method, string Route, string Class, RouteEndpoint Endpoint);
