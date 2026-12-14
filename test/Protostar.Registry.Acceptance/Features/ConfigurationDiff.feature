@@ -29,6 +29,12 @@ Feature: Comparing two machines' setups
     Then the diff is refused as a configuration secret
     And alice's laptop still has 1 snapshot version
 
+  Scenario: A machine that never registered, such as a read-only token's, can be the side as it is now
+    Given alice's linux laptop has pushed a snapshot with model "opus"
+    When alice diffs her laptop with a document for an unregistered machine that says it runs "windows"
+    Then the diff's right side is "this machine" running "windows", with no version
+    And the diff marks the laptop's hook script on the left, since the other machine runs Windows
+
   Scenario: Only my own snapshots can be compared
     Given alice's linux laptop has pushed a snapshot with model "opus"
     When bob diffs alice's laptop with alice's laptop

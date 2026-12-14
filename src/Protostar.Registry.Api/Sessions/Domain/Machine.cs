@@ -48,9 +48,13 @@ public sealed class Machine
     public void Update(string name, string operatingSystem, DateTimeOffset now)
     {
         Name = string.IsNullOrWhiteSpace(name) ? "unnamed" : name.Trim()[..Math.Min(name.Trim().Length, 200)];
-        OperatingSystem = string.IsNullOrWhiteSpace(operatingSystem) ? "unknown" : operatingSystem.Trim().ToLowerInvariant();
+        OperatingSystem = NormaliseOperatingSystem(operatingSystem) ?? "unknown";
         Seen(now);
     }
+
+    /// <summary>An operating system name as a machine records it: trimmed and lowercase; <c>null</c> when none is given.</summary>
+    public static string? NormaliseOperatingSystem(string? operatingSystem) =>
+        string.IsNullOrWhiteSpace(operatingSystem) ? null : operatingSystem.Trim().ToLowerInvariant();
 
     /// <summary>Records that the machine sent content.</summary>
     public void Seen(DateTimeOffset now)

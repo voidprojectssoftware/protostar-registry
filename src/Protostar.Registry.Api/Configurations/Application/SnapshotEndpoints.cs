@@ -39,7 +39,8 @@ public static class SnapshotEndpoints
         $$"""
         Compares two configuration documents entry by entry and stores nothing. Each of `left` and `right` is a `machineId` of the
         caller's, with either an optional `version` (that machine's stored snapshot, the current version when left out) or a
-        `document` sent as a push sends it (that machine's setup as it is now). A sent document is checked as a push is,
+        `document` sent as a push sends it (that machine's setup as it is now), with `operatingSystem` for a machine that is not
+        registered, such as a read-only token's. A sent document is checked as a push is,
         refused the same way (400 `{{ConfigurationProblemTypes.Secret}}`, 413), and never stored. `harness` defaults to
         `{{DefaultHarness}}`.
 
@@ -52,7 +53,7 @@ public static class SnapshotEndpoints
         Windows drive path, a shell script against a Windows machine, a PowerShell script against any other.
 
         404 `{{ConfigurationProblemTypes.UnknownSnapshot}}` when a side names a snapshot or version the caller does not have; 400
-        `{{SessionProblemTypes.UnknownMachine}}` when a sent document's machine is not registered.
+        `{{SessionProblemTypes.UnknownMachine}}` when a sent document's machine is not registered and no `operatingSystem` is sent.
         """;
 
     public static void MapSnapshotEndpoints(this WebApplication app)
@@ -216,7 +217,7 @@ public static class SnapshotEndpoints
         };
 
         static ConfigurationDiffRequestSide? Side(ConfigurationDiffSideRequest? side) =>
-            side is null ? null : new ConfigurationDiffRequestSide(side.MachineId, side.Version, side.Document);
+            side is null ? null : new ConfigurationDiffRequestSide(side.MachineId, side.Version, side.Document, side.OperatingSystem);
 
         static ConfigurationDiffSideResponse SideResponse(ConfigurationDiffSideDescription side) =>
             new(side.MachineId, side.MachineName, side.OperatingSystem, side.Version);
@@ -276,7 +277,7 @@ public sealed record SnapshotContentResponse(
 public sealed record ConfigurationDiffRequest(string? Harness, ConfigurationDiffSideRequest? Left, ConfigurationDiffSideRequest? Right);
 
 /// <summary>One side of a diff: a machine, with a stored <c>version</c> or a <c>document</c> as it is now.</summary>
-public sealed record ConfigurationDiffSideRequest(Guid? MachineId, int? Version, JsonNode? Document);
+public sealed record ConfigurationDiffSideRequest(Guid? MachineId, int? Version, JsonNode? Document, string? OperatingSystem);
 
 /// <summary>The JSON shape returned by a diff.</summary>
 public sealed record ConfigurationDiffResponse(

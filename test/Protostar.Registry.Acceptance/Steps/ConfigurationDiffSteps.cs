@@ -75,6 +75,35 @@ public sealed class ConfigurationDiffSteps
         await ReadAsync(DiffAsync(user, Stored(laptop), Sent(laptop, document)));
     }
 
+    [When("{word} diffs her laptop with a document for an unregistered machine that says it runs {string}")]
+    public async Task WhenDiffsWithUnregistered(string login, string system)
+    {
+        var user = _scenario.User(login);
+        var document = MachineSnapshotSteps.Document("haiku");
+        foreach (var entry in document["entries"]!.AsArray().OfType<JsonObject>().Where(e => e["key"]!.GetValue<string>() == "file/hooks/format.sh"))
+            entry["content"] = Convert.ToBase64String(Encoding.UTF8.GetBytes("#!/bin/sh\nprettier --check \"$1\"\n"));
+        var side = Sent(Guid.NewGuid(), document);
+        side["operatingSystem"] = system;
+        await ReadAsync(DiffAsync(user, Stored(await user.EnsureMachineAsync()), side));
+    }
+
+    [Then("the diff's right side is {string} running {string}, with no version")]
+    public void ThenRightSide(string name, string system)
+    {
+        Assert.Equal(HttpStatusCode.OK, _status);
+        Assert.Equal(name, _answer["right"]!["machineName"]!.GetValue<string>());
+        Assert.Equal(system, _answer["right"]!["operatingSystem"]!.GetValue<string>());
+        Assert.Null(_answer["right"]!["version"]);
+    }
+
+    [Then("the diff marks the laptop's hook script on the left, since the other machine runs Windows")]
+    public void ThenScriptMarked()
+    {
+        var mark = Assert.Single(Entry("file/hooks/format.sh")["machineSpecific"]!.AsArray());
+        Assert.Equal("left", mark!["side"]!.GetValue<string>());
+        Assert.StartsWith("a shell script, and the other machine runs Windows", mark["reason"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
     [When("bob diffs alice's laptop with alice's laptop")]
     public async Task WhenBobDiffsAlices()
     {
