@@ -95,7 +95,7 @@ public sealed record SkillDeletePreview(
             skill.Name, skill.ProjectId, skill.ProjectName, DeleteConfirmation.FullName(skill.Name, project), versions, skill.Version, skill.FileCount,
             skill.TotalBytes, clusters, true,
             $"{what} goes from the registry with {Count(versions, "version")} and every file in them; it cannot be undone.{leaves}",
-            "Copies on machines are not deleted. The name stays reserved: a push of it is refused, so no machine uploads it again " +
+            "Copies on machines are not deleted. The name stays reserved: a push from a copy of it is refused, so no machine uploads it again " +
             "unless it is pushed with --force on purpose.");
     }
 

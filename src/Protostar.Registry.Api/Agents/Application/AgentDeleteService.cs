@@ -93,7 +93,7 @@ public sealed record AgentDeletePreview(
             agent.Name, agent.ProjectId, agent.ProjectName, DeleteConfirmation.FullName(agent.Name, project), versions, agent.Version, agent.Size,
             clusters, true,
             $"{what} goes from the registry with {(versions == 1 ? "its 1 version" : $"all {versions} of its versions")}; it cannot be undone.{leaves}",
-            "Files on machines are not deleted. The name stays reserved: a push of it is refused, so no machine uploads it again " +
+            "Files on machines are not deleted. The name stays reserved: a push from a copy of it is refused, so no machine uploads it again " +
             "unless it is pushed with --force on purpose.");
     }
 }

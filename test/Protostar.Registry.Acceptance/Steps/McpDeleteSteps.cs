@@ -99,13 +99,13 @@ public sealed class McpDeleteSteps
 
     [Then("the preview is what the HTTP API's preview of the skill {string} answers")]
     public async Task ThenSameAsHttpSkill(string name) =>
-        Assert.Equal((await Alice.GetJsonAsync($"/v1/skills/{name}/delete-preview")).ToJsonString(), Answer.ToJsonString());
+        Assert.Equal(Facts(await Alice.GetJsonAsync($"/v1/skills/{name}/delete-preview")), Facts(Answer));
 
     [Then("the preview is what the HTTP API's preview of the {string} session answers")]
     public async Task ThenSameAsHttpSession(string topic) =>
         Assert.Equal(
-            (await Alice.GetJsonAsync($"/v1/transcripts/{RegistryUser.Harness}/{_sessions.Key(topic)}/delete-preview")).ToJsonString(),
-            Answer.ToJsonString());
+            Facts(await Alice.GetJsonAsync($"/v1/transcripts/{RegistryUser.Harness}/{_sessions.Key(topic)}/delete-preview")),
+            Facts(Answer));
 
     [Then("the memory preview's outcome is {string} with {int} versions, and confirm is {string}")]
     public async Task ThenMemoryPreview(string outcome, int versions, string confirm)
@@ -117,7 +117,7 @@ public sealed class McpDeleteSteps
         Assert.NotEmpty(preview["copies"]!.AsArray());
         var allVersions = outcome == "erased" ? "true" : "false";
         var http = await Alice.GetJsonAsync($"/v1/memory/{_memory.ProjectId}/files/delete-preview?path={Uri.EscapeDataString(confirm)}&allVersions={allVersions}");
-        Assert.Equal(http.ToJsonString(), preview.ToJsonString());
+        Assert.Equal(Facts(http), Facts(preview));
     }
 
     [Then("the cluster preview lists {string} staying, and confirm is {string}")]
@@ -126,7 +126,7 @@ public sealed class McpDeleteSteps
         var preview = Answer;
         Assert.Equal(members, string.Join(", ", preview["members"]!.AsArray().Select(m => $"{m!["kind"]!.GetValue<string>()}:{m["name"]!.GetValue<string>()}")));
         Assert.Equal(confirm, preview["confirm"]!.GetValue<string>());
-        Assert.Equal((await Alice.GetJsonAsync($"/v1/clusters/{confirm}/delete-preview")).ToJsonString(), preview.ToJsonString());
+        Assert.Equal(Facts(await Alice.GetJsonAsync($"/v1/clusters/{confirm}/delete-preview")), Facts(preview));
     }
 
     // ── deletes ───────────────────────────────────────────────────────────────────
@@ -207,17 +207,38 @@ public sealed class McpDeleteSteps
         Assert.Contains(removed, r => r!["name"]!.GetValue<string>() == name && r["renamedTo"] is null);
     }
 
-    [Then("pushing the skill {string} again over HTTP is refused with problem {string}")]
-    public async Task ThenSkillPushRefused(string name, string problem) => await AssertRefusedAsync(Alice.PushSkillAsync(name), problem);
+    [Then("pushing a copy of the skill {string} over HTTP is refused with problem {string}")]
+    public async Task ThenSkillPushRefused(string name, string problem) => await AssertRefusedAsync(Alice.PushSkillAsync(name, baseVersion: 1), problem);
 
-    [Then("pushing the agent {string} again over HTTP is refused with problem {string}")]
-    public async Task ThenAgentPushRefused(string name, string problem) => await AssertRefusedAsync(Alice.PushAgentAsync(name), problem);
+    [Then("pushing a copy of the agent {string} over HTTP is refused with problem {string}")]
+    public async Task ThenAgentPushRefused(string name, string problem) => await AssertRefusedAsync(Alice.PushAgentAsync(name, baseVersion: 1), problem);
 
     private static async Task AssertRefusedAsync(Task<HttpResponseMessage> pushing, string problem)
     {
         var response = await pushing;
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal(Problems + problem, (await response.Content.ReadFromJsonAsync<JsonObject>())!["type"]!.GetValue<string>());
+    }
+
+    // A preview's facts as JSON with every absent value left out: tool results omit nulls, and the HTTP API writes them.
+    private static string Facts(JsonNode node) => Without(node.DeepClone())!.ToJsonString();
+
+    private static JsonNode? Without(JsonNode? node)
+    {
+        if (node is JsonObject record)
+        {
+            foreach (var name in record.Where(p => p.Value is null).Select(p => p.Key).ToList())
+                record.Remove(name);
+            foreach (var (_, value) in record)
+                Without(value);
+        }
+        else if (node is JsonArray items)
+        {
+            foreach (var item in items)
+                Without(item);
+        }
+
+        return node;
     }
 
     private async Task CallAsync(string tool, Dictionary<string, object?> arguments) => _last = await Client.CallToolAsync(tool, arguments);
