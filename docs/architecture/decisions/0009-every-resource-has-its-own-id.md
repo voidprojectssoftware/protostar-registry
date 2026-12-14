@@ -8,7 +8,8 @@
 ## Context
 
 The owner, 2026-12-14: "each memory needs to have a unique ID. Most resources need to have a unique ID completely on their own
-anyway even if they have a compound key."
+anyway even if they have a compound key." And, the same day: "all resources should have a stable id even if they move projects
+or machines."
 
 Most registry rows already have a `Guid` key, but the API rarely shows it. A memory file is addressed only as project and path
 (`/v1/memory/{projectId}/files?path=`), so nothing outside the registry can name one except by a compound key, and that key
@@ -22,8 +23,10 @@ path Y" then points at nothing, or at a different file.
 and is never given to another. Natural and compound keys (a name, project and path, harness and key) stay as unique lookups and
 keep working: they are how a client finds a thing, not what it is.**
 
-1. **An id survives a rename and a move.** It is the row's key, not derived from any field a user can change, so a renamed
-   skill, a file moved to another project, or a project whose display name changed keeps it.
+1. **An id survives a rename, a move to another project, and a move between machines.** It is the row's key, not derived from
+   any field that can change: not the name, not the project, not the machine or folder a copy came from. A renamed skill, a
+   memory file moved to another project, a resource whose copies now live on other machines, and a project whose display name
+   changed all keep their ids.
 2. **An id survives deletion while the row survives.** A deleted or erased memory file keeps its row (it is the marker that
    refuses old content), so it keeps its id, and a create at the same path brings the same file back with the same id. A new
    id is minted only for a new row.
@@ -70,6 +73,10 @@ keep working: they are how a client finds a thing, not what it is.**
   because merges before this release deleted the absorbed rows and those ids were never shown to anyone.
 - Search has no index on `AbsorbedIds`. The fallback lookup scans one owner's memory files, which are few; an index can be added
   if that changes.
+- Two follow-ups build on this one and are not part of it: voidprojectssoftware/protostar-registry#160 (linking a project
+  carries its memory, merging files at the same path) and voidprojectssoftware/protostar-registry#161 (moving one memory file to
+  another project by id). Both reuse what this record adds: a move keeps the file's id (`MoveTo`), and a merge goes through
+  `Absorb`, which records the absorbed id on the survivor, so `GET /v1/memory/files/{id}` keeps answering for either.
 - The other resources (skills, agents, sessions, clusters, projects, configurations) are the sibling issue. Most already have a
   `Guid` key; the work there is showing it, routing by it, and deciding what "merge" means for each. A project replaced by another
   (ADR 0008) is the next case for rule 3.
