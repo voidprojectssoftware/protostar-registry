@@ -24,4 +24,25 @@ internal static partial class SessionsLog
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Reprocessing failed; retrying in {Interval}")]
     public static partial void ReprocessingFailed(this ILogger logger, Exception exception, TimeSpan interval);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Compacted {Chunks} chunks of transcript {TranscriptId} from {StoredBefore} to {StoredAfter} stored bytes")]
+    public static partial void TranscriptCompacted(this ILogger logger, Guid transcriptId, int chunks, long storedBefore, long storedAfter);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Compaction could not finish transcript {TranscriptId}; it is tried again on its next event or the next start")]
+    public static partial void TranscriptNotCompacted(this ILogger logger, Exception exception, Guid transcriptId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Compaction rewrote {Chunks} chunks of {Transcripts} transcripts from {StoredBefore} to {StoredAfter} stored bytes; {Failed} transcripts failed")]
+    public static partial void CompactionFinished(this ILogger logger, int transcripts, int chunks, long storedBefore, long storedAfter, int failed);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Compaction recovery queued {Transcripts} transcripts with loose chunks")]
+    public static partial void CompactionRecovered(this ILogger logger, int transcripts);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Compaction recovery failed; transcripts are queued again by their next append or the next start")]
+    public static partial void CompactionRecoveryFailed(this ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not delete chunk blob {BlobKey} that compaction replaced; the orphan sweep will")]
+    public static partial void ReplacedBlobNotDeleted(this ILogger logger, Exception exception, string blobKey);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not check whether transcript {TranscriptId} is due for compaction; its next append or the next start will")]
+    public static partial void CompactionNotQueued(this ILogger logger, Exception exception, Guid transcriptId);
 }

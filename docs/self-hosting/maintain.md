@@ -108,6 +108,25 @@ To go back by hand, follow [Restore](#restore) with the backup from step 1, then
 To run the migration as its own step, or read its SQL before it runs, see
 [Choosing when it migrates](../deploy/production.md#choosing-when-it-migrates).
 
+## Reclaim space from sessions stored before compaction
+
+Since registry#201 the registry stores sessions as zstd and stores a session's small chunks together as soon as it
+ends (and every 32 turns before that). On one real 10 MB session pushed turn by turn, that took it from about 6.8 MB stored (gzip,
+a blob per chunk) to 2.3 MB. It does
+this by itself only for what it stored since the upgrade. Sessions an earlier release stored stay as they were (gzip,
+one blob per chunk) until you ask:
+
+```bash
+cd ~/protostar-registry && ./registry.sh compact
+```
+
+It runs inside the registry container while it keeps serving: every session is read back, checked against the hashes
+it was uploaded with, and written again as zstd, a blob of up to 16 MiB at a time, and the blobs it replaced are deleted as it goes. It needs
+room for one extra blob at a time, and can be run again at any time;
+a run that stops part way keeps what it did. Each transcript's `storedBytes` (beside `length`, its raw size) shows the
+result. Without the script: `docker exec protostar-registry dotnet Protostar.Registry.Api.dll compact-sessions`, then
+the same with `sweep-orphan-blobs`.
+
 ## Back up
 
 On a home server, `cd ~/protostar-registry && ./registry.sh backup` writes everything below into

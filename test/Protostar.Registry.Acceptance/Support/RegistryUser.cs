@@ -154,7 +154,8 @@ public sealed class RegistryUser
     /// <c>gzip</c> or <c>zstd</c> to compress the body with it and say so in <c>Content-Encoding</c>; any other value is sent as the header
     /// over the raw bytes; <c>null</c> sends them raw with no header.
     /// </param>
-    public async Task<HttpResponseMessage> AppendAsync(string key, byte[] content, int revision, long offset, string? encoding = null)
+    public async Task<HttpResponseMessage> AppendAsync(
+        string key, byte[] content, int revision, long offset, string? encoding = null, string? sessionEnded = null)
     {
         var machineId = await EnsureMachineAsync();
         var body = new ByteArrayContent(encoding switch
@@ -166,8 +167,11 @@ public sealed class RegistryUser
         body.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         if (encoding is not null)
             body.Headers.ContentEncoding.Add(encoding);
-        return await Http.PostAsync(
-            $"/v1/transcripts/{Harness}/{key}/content?revision={revision}&offset={offset}&machineId={machineId}", body);
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post, $"/v1/transcripts/{Harness}/{key}/content?revision={revision}&offset={offset}&machineId={machineId}") { Content = body };
+        if (sessionEnded is not null)
+            request.Headers.Add("Protostar-Session-Ended", sessionEnded);
+        return await Http.SendAsync(request);
     }
 
     private static byte[] Gzip(byte[] content)

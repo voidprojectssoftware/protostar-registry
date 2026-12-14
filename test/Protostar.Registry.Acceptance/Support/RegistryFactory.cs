@@ -30,9 +30,10 @@ namespace Protostar.Registry.Acceptance.Support;
 /// </para>
 /// <para>
 /// Two things differ from production, both only here: <see cref="AcceptanceSignIn"/> stands in for GitHub, and Data
-/// Protection keys are ephemeral, so the run never writes keys under the user's home. The orphan sweep and the
-/// background reprocessing pass are off because they run on timers: a pass that started on its own could interleave
-/// with a scenario's steps. The reprocessing scenarios run a pass themselves.
+/// Protection keys are ephemeral, so the run never writes keys under the user's home. The orphan sweep, the background
+/// reprocessing pass and the compaction worker are off, because work that started on its own could interleave with a
+/// scenario's steps. The reprocessing scenarios run a pass themselves; the compaction scenarios turn the worker on
+/// (<c>Compaction:Enabled</c>) or compact a session themselves.
 /// </para>
 /// </remarks>
 public sealed class RegistryFactory : WebApplicationFactory<Program>
@@ -82,6 +83,7 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
             builder.UseSetting(key, value);
         builder.UseSetting("ObjectStore:OrphanSweepEnabled", "false");
         builder.UseSetting("Reprocessing:Enabled", "false");
+        builder.UseSetting("Compaction:Enabled", "false");
         builder.UseSetting("OpenIddict:SigningCertificate:Path", certificates.SigningPath);
         builder.UseSetting("OpenIddict:SigningCertificate:Password", certificates.Password);
         builder.UseSetting("OpenIddict:EncryptionCertificate:Path", certificates.EncryptionPath);

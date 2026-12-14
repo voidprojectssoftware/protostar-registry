@@ -23,7 +23,8 @@ public static class SessionEndpoints
 
         The body is the raw bytes, at most 16 MiB uncompressed, and must end with a newline so every chunk
         holds whole lines. Send `Content-Encoding: gzip` or `Content-Encoding: zstd` to upload it compressed, and `X-Content-SHA256`
-        (hex SHA-256 of the uncompressed bytes) to have the registry verify it.
+        (hex SHA-256 of the uncompressed bytes) to have the registry verify it. Send
+        `Protostar-Session-Ended: true` on the last chunk of a session that ended, so the registry compacts its storage now.
 
         A `409` means the chunk was not at the current position, usually because an earlier upload partly
         succeeded or another process got there first. Its body carries the position to resume from.
@@ -368,12 +369,13 @@ public static class SessionEndpoints
         [Description("The registered machine sending the chunk.")] Guid machineId,
         [FromHeader(Name = "Content-Encoding"), Description("`gzip` or `zstd` when the body is compressed; any other encoding is refused.")] string? contentEncoding,
         [FromHeader(Name = "X-Content-SHA256"), Description("Hex SHA-256 of the uncompressed chunk, to verify it arrived intact.")] string? contentSha256,
+        [FromHeader(Name = "Protostar-Session-Ended"), Description("`true` when the session ended with this chunk, so the registry compacts it now.")] string? sessionEnded,
         HttpRequest request, ClaimsPrincipal user, TranscriptService service, CancellationToken cancellationToken)
     {
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await service.AppendAsync(caller, harness, key, revision, offset, machineId, request.Body, contentEncoding, contentSha256, cancellationToken);
+        var result = await service.AppendAsync(caller, harness, key, revision, offset, machineId, request.Body, contentEncoding, contentSha256, sessionEnded, cancellationToken);
         return result.Failure == TranscriptFailure.None ? Results.Ok(TranscriptPositionResponse.From(result.Value!)) : Failure(result);
     }
 

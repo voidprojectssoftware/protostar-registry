@@ -6,6 +6,8 @@
 #   ./registry.sh rollback [BACKUP] [--yes]  put back the database, object store and release of a backup
 #                                            taken before an update (default: the newest one)
 #   ./registry.sh backup                     write a backup now, with the registry running
+#   ./registry.sh compact                    recompress every stored session as zstd and store small chunks
+#                                            together, then delete the blobs that replaced (registry#201)
 #
 # It works only on the containers and volumes settings.sh names (the documented names unless settings.sh
 # says otherwise), and refuses to run when they are not what home-server.md starts. It never touches any
@@ -21,7 +23,7 @@
 #   HEALTH_TIMEOUT=180                            seconds to wait for a new registry to answer /health
 set -euo pipefail
 
-usage="usage: $0 update [TAG] | rollback [BACKUP] [--yes] | backup"
+usage="usage: $0 update [TAG] | rollback [BACKUP] [--yes] | backup | compact"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here"
 
@@ -233,6 +235,21 @@ cmd_update() {
   say "  $rollback"
 }
 
+# Runs compaction over every session, gzip chunks an earlier registry stored included, which the registry never rewrites by
+# itself (ADR 0014). It deletes each blob it replaced as it goes; the orphan sweep after it collects any a failed delete
+# left, once they are older than its grace period (a day by default). Both run inside the registry
+# container, with its own configuration, while it keeps serving. Take a backup first if you want one.
+cmd_compact() {
+  check_stack
+  require_container "$REGISTRY_CONTAINER" "$IMAGE:" ""
+  [[ "$(inspect "$REGISTRY_CONTAINER" '{{.State.Running}}')" == true ]] || fail "$REGISTRY_CONTAINER is not running; start it first."
+  say "Compacting every stored session (this reads and rewrites the whole object store; it can take a while)"
+  docker exec "$REGISTRY_CONTAINER" dotnet Protostar.Registry.Api.dll compact-sessions ||
+    fail "compaction did not finish; what it did is kept, and running it again carries on."
+  say "Sweeping blobs no chunk uses"
+  docker exec "$REGISTRY_CONTAINER" dotnet Protostar.Registry.Api.dll sweep-orphan-blobs
+}
+
 cmd_backup() {
   check_stack
   write_backup "$BACKUP_DIR/$(date +%Y-%m-%d-%H%M%S)"
@@ -336,6 +353,7 @@ case "${1:-}" in
   update) shift; [[ $# -le 1 ]] || fail "$usage"; cmd_update "$@" ;;
   rollback) shift; cmd_rollback "$@" ;;
   backup) shift; [[ $# -eq 0 ]] || fail "$usage"; cmd_backup ;;
+  compact) shift; [[ $# -eq 0 ]] || fail "$usage"; cmd_compact ;;
   -h|--help|help) say "$usage" ;;
   *) fail "$usage" ;;
 esac

@@ -93,6 +93,7 @@ public sealed class CapabilitySteps
             ["cluster-coverage"] = UseClusterCoverageAsync,
             ["zstd-chunk-upload"] = UseZstdChunkUploadAsync,
             ["transcript-stored-bytes"] = UseTranscriptStoredBytesAsync,
+            ["session-ended-signal"] = UseSessionEndedSignalAsync,
         };
     }
 
@@ -725,6 +726,15 @@ public sealed class CapabilitySteps
         var key = await user.BackUpSessionAsync("how much does this take");
         var transcript = (await user.GetJsonAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}"))["transcript"]!;
         Assert.InRange(transcript["storedBytes"]!.GetValue<long>(), 1, long.MaxValue);
+    }
+
+    private static async Task UseSessionEndedSignalAsync(RegistryUser user)
+    {
+        var key = await user.BackUpSessionAsync("the first turn");
+        var length = (await user.GetJsonAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}"))["transcript"]!["length"]!.GetValue<long>();
+        var last = Encoding.UTF8.GetBytes(user.PromptLine(key, "the last turn").ToJsonString() + "\n");
+        await AssertStatusAsync(user.AppendAsync(key, last, 1, length, sessionEnded: "maybe"), HttpStatusCode.BadRequest);
+        await AssertStatusAsync(user.AppendAsync(key, last, 1, length, sessionEnded: "true"), HttpStatusCode.OK);
     }
 
     private static async Task UseVersionProvenanceAsync(RegistryUser user)
