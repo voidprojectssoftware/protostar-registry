@@ -69,10 +69,14 @@ migrations it does not know and exits, without changing anything. So to go back,
 cd ~/protostar-registry && ./registry.sh rollback     # the newest pre-update backup; or name one
 ```
 
-It asks you to type `yes` (or pass `--yes`), then removes the registry container, replaces the database with the
-backup's dump (it drops and creates the database, so tables the newer release added go too), replaces the object
+It asks you to type `yes` (or pass `--yes`), then checks that the backup's dump and object store copy read through to
+the end (a damaged backup stops it with nothing changed), and backs up the current state to
+`~/protostar-backups/<date>-before-rollback-from-<tag>`, so the rollback can itself be undone by rolling back to that
+folder. (A plain `rollback` never picks one of these.) Then it removes the registry container, replaces the database
+with the backup's dump (it drops and creates the database, so tables the newer release added go too), replaces the object
 store's files with the backup's copy, starts the release the backup was taken on, checks it, and writes that `TAG`
-into `settings.sh`. **Anything stored after the backup is lost**; run `protostar sessions push --verify` on each
+into `settings.sh`. If anything fails part way, it names the folder with the state from before the rollback. **Anything
+stored after the backup is gone from the registry** (it stays in the before-rollback folder); run `protostar sessions push --verify` on each
 machine afterwards to send sessions again.
 
 The object store is restored as well as the database because it is not purely append-only: transcript chunks are

@@ -249,7 +249,9 @@ cmd_rollback() {
     esac
   done
   if [[ -z "$backup" ]]; then
-    backup="$(find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '*-before-*' 2>/dev/null | sort | tail -n 1)"
+    # A rollback's own safety copy (*-before-rollback-*) is never the default: rolling back twice would undo the first.
+    backup="$(find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '*-before-*' ! -name '*-before-rollback-*' 2>/dev/null |
+      sort | tail -n 1)"
     [[ -n "$backup" ]] || fail "there is no backup taken before an update in $BACKUP_DIR; name one: $0 rollback <folder>"
   fi
   backup="${backup%/}"
@@ -272,6 +274,32 @@ cmd_rollback() {
 
   docker image inspect "$IMAGE:$to" >/dev/null 2>&1 || docker pull -q "$IMAGE:$to" >/dev/null ||
     fail "could not pull $IMAGE:$to. Nothing changed."
+
+  # Read both files through before anything is removed. pg_restore --list reads only the table of contents at the
+  # start of the dump, so a dump cut off after it can still pass; converting the whole archive to SQL reads every
+  # data block.
+  say "Checking the backup can be read"
+  docker exec -i "$POSTGRES_CONTAINER" pg_restore -f - < "$backup/registry.dump" >/dev/null 2>&1 ||
+    fail "$backup/registry.dump cannot be read by pg_restore (damaged or not a pg_dump -Fc file). Nothing changed."
+  docker run --rm -v "$backup:/backup:ro" alpine tar -tzf /backup/objectstore.tgz >/dev/null 2>&1 ||
+    fail "$backup/objectstore.tgz cannot be read by tar (damaged or incomplete). Nothing changed."
+
+  # Keep what is here now, so this rollback can itself be undone. The registry is stopped first, as for an update.
+  local before_rollback
+  before_rollback="$BACKUP_DIR/$(date +%Y-%m-%d-%H%M%S)-before-rollback-from-$TAG"
+  if inspect "$REGISTRY_CONTAINER" '{{.Id}}' >/dev/null; then
+    require_container "$REGISTRY_CONTAINER" "$IMAGE:" ""
+    docker stop "$REGISTRY_CONTAINER" >/dev/null
+  fi
+  trap 'docker start "$REGISTRY_CONTAINER" >/dev/null 2>&1; say "The backup of the current state failed, so the rollback stopped. Nothing changed." >&2' EXIT
+  write_backup "$before_rollback"
+  trap - EXIT
+  say "The state before this rollback is saved in $before_rollback; to undo the rollback:"
+  say "  ./registry.sh rollback $before_rollback"
+
+  # From here on the current data is being replaced; any failure says where the copy of it is.
+  trap 'say "The rollback failed part way. The registry'"'"'s state before it is in $before_rollback; put it back with:" >&2
+        say "  ./registry.sh rollback $before_rollback --yes" >&2' EXIT
 
   say "Removing the registry container"
   remove_registry
@@ -298,8 +326,10 @@ cmd_rollback() {
   wait_healthy "$to" ||
     fail "the restored registry did not come up. The data is restored; see docker logs $REGISTRY_CONTAINER."
   set_tag "$to"
+  trap - EXIT
   say ""
   say "Rolled back to $to with the data of $backup."
+  say "To undo it: ./registry.sh rollback $before_rollback"
 }
 
 case "${1:-}" in
