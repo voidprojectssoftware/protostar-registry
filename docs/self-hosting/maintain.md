@@ -104,6 +104,9 @@ object store would point at chunks deleted after the backup. Chunks uploaded aft
 
 To go back by hand, follow [Restore](#restore) with the backup from step 1, then start the release you had.
 
+To run the migration as its own step, or read its SQL before it runs, see
+[Choosing when it migrates](../deploy/production.md#choosing-when-it-migrates).
+
 ## Back up
 
 On a home server, `cd ~/protostar-registry && ./registry.sh backup` writes everything below into

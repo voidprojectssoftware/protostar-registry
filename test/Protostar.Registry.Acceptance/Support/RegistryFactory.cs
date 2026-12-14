@@ -28,13 +28,19 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
     private readonly string _database;
     private readonly string _bucket;
     private readonly Action<IServiceCollection>? _services;
+    private readonly IReadOnlyDictionary<string, string> _settings;
 
+    /// <param name="database">The scenario's database.</param>
+    /// <param name="bucket">The scenario's bucket.</param>
     /// <param name="services">Test-only services a scenario adds to the host, such as a probe tool; <c>null</c> for none.</param>
-    public RegistryFactory(string database, string bucket, Action<IServiceCollection>? services = null)
+    /// <param name="settings">Settings a scenario adds or overrides, such as <c>Database:Migrate</c>; <c>null</c> for none.</param>
+    public RegistryFactory(
+        string database, string bucket, Action<IServiceCollection>? services = null, IReadOnlyDictionary<string, string>? settings = null)
     {
         _database = database;
         _bucket = bucket;
         _services = services;
+        _settings = settings ?? new Dictionary<string, string>();
     }
 
     /// <summary>What the registry has logged at Warning and above since it started.</summary>
@@ -58,6 +64,9 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
         builder.UseSetting("Logging:LogLevel:Default", "Warning");
         // TestServer has no request body size feature, so every upload would warn that its limit was not applied.
         builder.UseSetting("Logging:LogLevel:Microsoft.AspNetCore.Routing.EndpointRoutingMiddleware", "Error");
+
+        foreach (var (key, value) in _settings)
+            builder.UseSetting(key, value);
 
         builder.ConfigureLogging(logging => logging.AddProvider(Logs));
 
