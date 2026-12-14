@@ -184,7 +184,11 @@ console line can be found from a trace too.
   honours `OTEL_SDK_DISABLED`. The exporter stays off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 - **Where it goes:** production sets `OTEL_EXPORTER_OTLP_ENDPOINT` to the observability VM's collector
   (`docs/deploy/production.md` and the compose example gain the variables). In development the AppHost's dashboard
-  already receives it.
+  already receives it. As built (#174): ServiceDefaults adds the OTLP exporter per signal and honours the
+  specification's `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` and `OTEL_LOGS_EXPORTER` with the value `none`
+  (the .NET SDK does not read them), so a deployment whose logs already reach Loki from the console sends them once,
+  and one that sends to Tempo's own receiver sends traces only. The AppHost writes the dashboard's OTLP endpoint,
+  protocol and API key for a CLI to a file only the user can read and prints the file's path, never the key.
 - **Sampling** is the SDK default, parent-based always-on: a CLI that sends a sampled `traceparent` gets the
   registry's spans in its trace.
 
@@ -218,6 +222,19 @@ the Postgres and RustFS containers already there.
   the token. This is the mechanical "no content" check for everything the registry exports, including the libraries'.
 - **Scenario 4, an MCP tool call is one trace.** The SDK client in the suite calls `list_skills` with `traceparent`
   in `_meta`; the trace holds `tools/call list_skills` with `SkillQueryService.List` under it.
+
+As built (#173), four things differ from the plan above. **The registry runs on Kestrel** over HTTPS on a loopback
+port (a self-signed certificate for the host, trusted only by the scenario's clients), not TestServer: TestServer hands
+an unhandled exception to the client instead of answering 500, so the boundary's Error log record (Kestrel's) never
+exists there. **The caller's span is an activity the scenario makes current**, not a hand-written header: the in-process
+HttpClient instrumentation, which the host's tracer provider turns on for the whole process, replaced a hand-set
+`traceparent` with its own client span's. So the chain asserted is the CLI's: the caller's span, its HTTP client span,
+then the server span. The MCP scenario does the same, because the MCP SDK client also writes its own span's context into
+`_meta`. **The failure is a real one**: the chunk's blob is deleted from the object store and the download fails with
+`NoSuchKeyException`, so no test-only `IBlobStore` is needed and the library message that must not leave
+("The specified key does not exist") is real. **The collector image is pinned by digest**, and its file is read through
+Docker's archive API, because the image has no shell and no `/tmp`. A refused push and a canary in a remote URL's
+password and an MCP search were added to the scenarios.
 
 The cross-program end-to-end test (a real CLI binary against a real registry) is CLI ADR 0006's, because the trace
 starts there.

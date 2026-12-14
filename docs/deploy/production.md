@@ -124,7 +124,7 @@ An entry that is not an address or range stops startup. Loopback is always trust
 
 | Variable | Meaning | Example |
 |---|---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Send logs, traces and metrics over OTLP (Aspire service defaults). Unset means no export. | `http://otel-collector:4317` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` and the other `OTEL_*` variables | Send traces, logs and metrics to an OpenTelemetry collector. Unset means nothing is sent. See [Telemetry](#telemetry). | `http://otel-collector:4318` |
 | `Logging__LogLevel__Default` | Log level. EF Core logs every SQL command at `Information`; `Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command=Warning` quiets it. | `Information` |
 
 ## Signing and encryption keys
@@ -271,6 +271,95 @@ and on the registry's Deployment:
 
 The hook Job runs the image's entry point with `migrate`, so it applies the migrations and exits; Helm waits for it to
 succeed before upgrading the Deployment. Back up the database before the upgrade, as anywhere else.
+
+## Telemetry
+
+The registry speaks OpenTelemetry. Give it a collector's address and it sends **traces** (one per request:
+the HTTP server span, a span for each service method, the database and object store calls, and MCP tool
+calls), **logs** (every record carries the trace and span id it was written in) and **metrics** (ASP.NET Core,
+HttpClient and .NET runtime). A [CLI](https://github.com/voidprojectssoftware/protostar-cli) that sends
+telemetry too passes its trace along, so a command and the registry's work for it are one trace. The design is
+[ADR 0011](../architecture/decisions/0011-telemetry-one-trace-per-action.md).
+
+### What is sent, and what never is
+
+Names, ids, versions, counts, sizes, durations and outcomes: a skill's name, a memory file's relative path,
+project, machine and user ids, `protostar.outcome=refused` and why, the parameterized SQL of a query, an
+object store key (made of ids only), an exception's type and stack trace.
+
+Never: file contents, session transcripts, memory text, skill or agent bodies, search text (every query-string
+value on an HTTP span reads `Redacted`), configuration values, tokens or secrets of any kind, authorization
+headers, git remote URLs, absolute local paths, SQL parameter values, and the messages of exceptions thrown by
+libraries (they can quote the input they failed on). The acceptance suite checks this on every build: it puts a
+fresh canary into a skill, a memory file, a transcript, a search and a remote URL's password, and fails if the
+canary or the user's token appears anywhere in what the registry exported (`Telemetry.feature`).
+
+The backend still learns what the registry's database knows about who did what: user and project ids, skill
+names, memory paths. Treat it with the same care as the database.
+
+### The variables
+
+These are the standard OpenTelemetry variables; the registry reads them from its environment like any other
+setting.
+
+| Variable | Default | Meaning | Example |
+|---|---|---|---|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset: nothing is sent | The collector's OTLP base URL. With `http/protobuf` the registry appends `/v1/traces`, `/v1/logs` and `/v1/metrics`. | `http://otel-collector:4318` |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` (the .NET default) | `http/protobuf` for port 4318, `grpc` for port 4317. Set it: most guides and collectors assume 4318 and HTTP. | `http/protobuf` |
+| `OTEL_EXPORTER_OTLP_HEADERS` | none | Headers for a collector that wants credentials, `key=value` pairs separated by commas. | `Authorization=Bearer abc123` |
+| `OTEL_RESOURCE_ATTRIBUTES` | none | Attributes on everything sent, to tell deployments apart. Set `deployment.environment.name`. | `deployment.environment.name=production` |
+| `OTEL_SERVICE_NAME` | `protostar-registry` | The `service.name` everything is sent under. | `protostar-registry` |
+| `OTEL_TRACES_SAMPLER` | `parentbased_always_on` | Which traces to keep (below). | `parentbased_traceidratio` |
+| `OTEL_TRACES_SAMPLER_ARG` | none | The ratio for the `traceidratio` samplers, 0 to 1. | `0.25` |
+| `OTEL_TRACES_EXPORTER` | `otlp` | `none` sends no traces. | `otlp` |
+| `OTEL_LOGS_EXPORTER` | `otlp` | `none` sends no logs over OTLP (the console still writes them). | `none` |
+| `OTEL_METRICS_EXPORTER` | `otlp` | `none` sends no metrics. | `none` |
+| `OTEL_SDK_DISABLED` | `false` | `true` turns telemetry off completely: no spans are even made. | `true` |
+
+The `OTEL_*_EXPORTER` variables are read by the registry itself (the .NET SDK does not support them) and know
+the values `otlp` and `none`. The other standard `OTEL_BSP_*`, `OTEL_BLRP_*` and `OTEL_EXPORTER_OTLP_TIMEOUT`
+variables work as the specification says; the defaults are fine.
+
+**Sampling.** The default keeps every trace the registry starts, and follows the caller's decision when the
+request carries a `traceparent` (a CLI with telemetry on): if the CLI kept its trace, the registry's spans join
+it. A personal or family registry sends a few spans per request and should keep the default. A busy one can
+keep a share with `OTEL_TRACES_SAMPLER=parentbased_traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.25`; logs and
+metrics are not sampled.
+
+**A collector that is down or unreachable never fails a request.** Telemetry is sent in the background in
+batches every few seconds; a batch the collector does not take is dropped.
+
+### Logs: pick one path
+
+Logs can reach a backend two ways: the console (`docker logs`, one JSON line per record outside Development,
+with `TraceId` and `SpanId`), which an agent such as Grafana Alloy or Promtail ships to Loki, and OTLP. If an
+agent already ships the container's logs, set `OTEL_LOGS_EXPORTER=none`, so each line arrives once and the
+console line is the one to search (its `TraceId` finds the trace). Otherwise leave OTLP logs on and the
+backend gets them already linked to their traces.
+
+### Examples
+
+A collector that takes all three signals (the OpenTelemetry Collector, Grafana Alloy, an OTLP-capable vendor):
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=production
+```
+
+Traces straight to Grafana Tempo's OTLP receiver, which takes traces only, with logs already shipped from the
+console:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo.example.lan:4318
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=production
+OTEL_LOGS_EXPORTER=none
+OTEL_METRICS_EXPORTER=none
+```
+
+To add them to a running registry, see
+[Send telemetry to a collector](../self-hosting/maintain.md#send-telemetry-to-a-collector).
 
 ## Data that must persist
 

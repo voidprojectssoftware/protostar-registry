@@ -1,5 +1,10 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,6 +20,13 @@ namespace Protostar.Registry.Acceptance.Support;
 /// files, migrations at startup, the client seeder running, no Development sign-in and no
 /// Scalar UI. Settings go in with <c>UseSetting</c>, not <c>ConfigureAppConfiguration</c>, because Program reads some of
 /// them (the connection string, the certificate paths) before the host is built.
+/// </para>
+/// <para>
+/// By default the host runs on TestServer. With <c>kestrel</c> it runs on Kestrel over HTTPS on a loopback port, as a
+/// deployment does: the telemetry scenarios need that, because only Kestrel writes the boundary log of a request that
+/// failed (TestServer hands the exception to the client instead), and the requests then cross a real socket. The
+/// certificate is a self-signed one for <c>localhost</c>, made for the host, which only <see cref="RegistryScenario"/>'s
+/// clients trust.
 /// </para>
 /// <para>
 /// Two things differ from production, both only here: <see cref="AcceptanceSignIn"/> stands in for GitHub, and Data
@@ -34,14 +46,29 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
     /// <param name="bucket">The scenario's bucket.</param>
     /// <param name="services">Test-only services a scenario adds to the host, such as a probe tool; <c>null</c> for none.</param>
     /// <param name="settings">Settings a scenario adds or overrides, such as <c>Database:Migrate</c>; <c>null</c> for none.</param>
+    /// <param name="kestrel">Run on Kestrel over HTTPS on a loopback port instead of TestServer.</param>
     public RegistryFactory(
-        string database, string bucket, Action<IServiceCollection>? services = null, IReadOnlyDictionary<string, string>? settings = null)
+        string database, string bucket, Action<IServiceCollection>? services = null, IReadOnlyDictionary<string, string>? settings = null,
+        bool kestrel = false)
     {
+        if (kestrel)
+        {
+            Certificate = LocalhostCertificate();
+            UseKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(Certificate)));
+        }
+
         _database = database;
         _bucket = bucket;
         _services = services;
         _settings = settings ?? new Dictionary<string, string>();
     }
+
+    /// <summary>The certificate Kestrel serves, or <c>null</c> on TestServer.</summary>
+    public X509Certificate2? Certificate { get; }
+
+    /// <summary>Where Kestrel listens, such as <c>https://127.0.0.1:41234</c>; only once the server has started on Kestrel.</summary>
+    public Uri KestrelAddress =>
+        new(Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
 
     /// <summary>What the registry has logged at Warning and above since it started.</summary>
     public CapturedLogs Logs { get; } = new();
@@ -76,5 +103,18 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
             services.AddDataProtection().UseEphemeralDataProtectionProvider();
             _services?.Invoke(services);
         });
+    }
+
+    private static X509Certificate2 LocalhostCertificate()
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddDnsName("localhost");
+        names.AddIpAddress(IPAddress.Loopback);
+        request.CertificateExtensions.Add(names.Build());
+        using var created = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(7));
+        // Through PFX, so the private key is one Kestrel's TLS stack can use on Linux.
+        return X509CertificateLoader.LoadPkcs12(created.Export(X509ContentType.Pfx), null);
     }
 }

@@ -46,7 +46,8 @@ var objectStore = builder.AddContainer("objectstore", "rustfs/rustfs", "1.0.5")
     .WithHttpHealthCheck("/health", endpointName: "s3");
 objectStore.WithVolume(VolumeNameGenerator.Generate(objectStore, "data"), "/data");
 
-builder.AddProject<Projects.Protostar_Registry_Api>("api")
+var api = builder.AddProject<Projects.Protostar_Registry_Api>("api");
+api
     .WithReference(registrydb)
     .WaitFor(registrydb)
     .WaitFor(objectStore)
@@ -69,15 +70,15 @@ builder.AddProject<Projects.Protostar_Registry_Api>("api")
     // for .NET, so every public https site failed with UntrustedRoot. System keeps them and adds the development one.
     .WithCertificateTrustScope(CertificateTrustScope.System)
     .WithHttpHealthCheck("/health", endpointName: "https")
-    .OnResourceReady((_, _, _) =>
+    .OnResourceReady(async (_, _, _) =>
     {
         var registry = $"https://localhost:{apiPort}";
         Console.WriteLine();
         Console.WriteLine($"  Protostar registry API: {registry}");
         Console.WriteLine($"  CLI: protostar auth login --registry {registry}" +
             (apiPort == DefaultApiPort ? string.Empty : " --provider dev   (GitHub sign-in works on 7443 only)"));
+        await DashboardTelemetry.PrintAsync(api.Resource, apiPort);
         Console.WriteLine();
-        return Task.CompletedTask;
     })
     .WithEnvironment("GitHub__ClientId", gitHubClientId)
     .WithEnvironment("GitHub__ClientSecret", gitHubClientSecret)

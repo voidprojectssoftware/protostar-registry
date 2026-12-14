@@ -20,7 +20,7 @@ public static class RegistryMcp
         var transport = new HttpClientTransport(
             new HttpClientTransportOptions
             {
-                Endpoint = new Uri("https://localhost/mcp"),
+                Endpoint = new Uri(scenario.BaseAddress, "/mcp"),
                 TransportMode = HttpTransportMode.StreamableHttp,
                 AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = "Bearer " + accessToken },
             },
@@ -44,7 +44,7 @@ public static class RegistryMcp
         var transport = new HttpClientTransport(
             new HttpClientTransportOptions
             {
-                Endpoint = new Uri("https://localhost/mcp"),
+                Endpoint = new Uri(scenario.BaseAddress, "/mcp"),
                 TransportMode = HttpTransportMode.StreamableHttp,
                 OAuth = new ClientOAuthOptions
                 {
