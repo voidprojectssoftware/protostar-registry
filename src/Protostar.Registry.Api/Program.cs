@@ -147,10 +147,12 @@ builder.Services.AddScoped<SkillPushService>();
 builder.Services.AddScoped<SkillQueryService>();
 builder.Services.AddScoped<SkillChangeService>();
 builder.Services.AddScoped<SkillWriteService>();
+builder.Services.AddScoped<SkillDeleteService>();
 builder.Services.AddScoped<AgentPushService>();
 builder.Services.AddScoped<AgentQueryService>();
 builder.Services.AddScoped<AgentChangeService>();
 builder.Services.AddScoped<AgentWriteService>();
+builder.Services.AddScoped<AgentDeleteService>();
 builder.Services.AddScoped<ClusterService>();
 builder.Services.AddScoped<SnapshotService>();
 builder.Services.AddScoped<ConfigurationService>();
@@ -168,6 +170,7 @@ builder.Services.AddOptions<ObjectStoreOptions>()
 builder.Services.AddSingleton<IBlobStore, S3BlobStore>();
 builder.Services.AddScoped<TranscriptService>();
 builder.Services.AddScoped<SessionHistoryService>();
+builder.Services.AddScoped<SessionDeleteService>();
 
 // Chunk blobs orphaned by a lost append race are swept on an interval by every instance (safe to overlap,
 // see OrphanChunkBlobSweep), unless ObjectStore:OrphanSweepEnabled is false. Not in the test host, which has
@@ -184,6 +187,7 @@ builder.Services.AddScoped<ProjectService>();
 builder.Services.AddScoped<TranscriptProjects>();
 builder.Services.AddScoped<MemoryService>();
 builder.Services.AddScoped<MemoryWriteService>();
+builder.Services.AddScoped<MemoryDeleteService>();
 builder.Services.AddScoped<IFolderFilings, TranscriptFolderFilings>();
 builder.Services.AddScoped<IDomainEventHandler<ProjectRemoteAttached>, RefileShallowClones>();
 builder.Services.AddScoped<IDomainEventHandler<FolderLinkChanged>, RefileLinkedFolder>();

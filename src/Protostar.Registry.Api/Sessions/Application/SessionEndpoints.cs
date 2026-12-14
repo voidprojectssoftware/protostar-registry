@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Search;
@@ -176,6 +177,19 @@ public static class SessionEndpoints
             .WithResponseDescription(StatusCodes.Status400BadRequest, "The key names a subagent. A subagent is deleted with its session.")
             .ProducesProblem(StatusCodes.Status404NotFound)
             .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptResponse);
+        transcripts.MapGet("/delete-preview", PreviewDeleteAsync)
+            .AllowReadOnlyTokens()
+            .WithName("PreviewDeleteSession")
+            .WithSummary("Say what deleting a session removes")
+            .WithDescription(
+                "What `DELETE /v1/transcripts/{harness}/{key}` would remove, changing nothing: the session's title, project, machine, " +
+                "dates, stored size with its subagents', how many subagent transcripts go with it, and `confirm`, its whole id, which the " +
+                "MCP tool `delete_session` needs.")
+            .Produces<SessionDeletePreview>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .WithResponseDescription(StatusCodes.Status400BadRequest, "The key names a subagent. A subagent is deleted with its session.")
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptResponse);
         transcripts.MapGet("/content", DownloadAsync)
             .AllowReadOnlyTokens()
             .WithName("DownloadTranscriptContent")
@@ -299,6 +313,18 @@ public static class SessionEndpoints
 
         var result = await service.DeleteAsync(caller, harness, key, cancellationToken);
         return result.Failure == TranscriptFailure.None ? Results.NoContent() : Failure(result);
+    }
+
+    private static async Task<IResult> PreviewDeleteAsync(
+        [Description("The harness that wrote the session.")] string harness,
+        [Description("The session's key. A subagent's key is refused.")] string key,
+        ClaimsPrincipal user, SessionDeleteService deletes, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var step = await deletes.PreviewAsync(caller, harness, key, cancellationToken);
+        return DeletePreviewResults.From(step, _ => Failure(TranscriptResult<Transcript>.NotFound()), SessionProblemTypes.UnknownTranscript);
     }
 
     private static async Task<IResult> DownloadAsync(

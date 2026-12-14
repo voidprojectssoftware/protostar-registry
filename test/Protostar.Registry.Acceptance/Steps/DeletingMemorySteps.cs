@@ -27,6 +27,9 @@ public sealed class DeletingMemorySteps
 
     private RegistryUser Alice => _scenario.User("alice");
 
+    /// <summary>The project alice's laptop backed its memory up to, for steps that delete it another way (McpDeletes.feature).</summary>
+    internal Guid ProjectId => _projectId;
+
     [Given("alice's laptop has backed up {string} reading {string}, then {string}")]
     public async Task GivenBackedUpTwoVersions(string path, string first, string second)
     {

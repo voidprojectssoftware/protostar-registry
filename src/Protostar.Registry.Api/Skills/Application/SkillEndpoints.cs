@@ -1,3 +1,4 @@
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using System.Security.Claims;
@@ -150,6 +151,34 @@ public static class SkillEndpoints
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
+
+        group.MapGet("/{name}/delete-preview", PreviewDeleteAsync)
+            .AllowReadOnlyTokens()
+            .WithName("PreviewDeleteSkill")
+            .WithSummary("Say what deleting a skill removes")
+            .WithDescription(
+                "What `DELETE /v1/skills/{name}` would remove, changing nothing: how many versions go, the current one's files and size, " +
+                "the clusters it leaves, that its name stays reserved, and `confirm`, its full name, which the MCP tool `delete_skill` " +
+                "needs. Omit `projectId` for the global skill of that name.")
+            .Produces<SkillDeletePreview>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+    }
+
+    /// <summary>Says what deleting the caller's skill removes.</summary>
+    private static async Task<IResult> PreviewDeleteAsync(
+        string name,
+        [FromQuery] Guid? projectId,
+        ClaimsPrincipal user,
+        SkillDeleteService deletes,
+        CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var step = await deletes.PreviewAsync(caller, name, projectId?.ToString(), global: projectId is null, cancellationToken);
+        return DeletePreviewResults.From(
+            step, find => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: find.Message, type: SkillProblemTypes.UnknownSkill),
+            SkillProblemTypes.UnknownSkill);
     }
 
     /// <summary>Renames the caller's skill.</summary>

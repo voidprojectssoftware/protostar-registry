@@ -44,11 +44,13 @@ Feature: A container signs in with an access token
       | POST   | /v1/agents                                   | write     |
       | DELETE | /v1/agents/{name}                            | write     |
       | GET    | /v1/agents/{name}/content                    | read      |
+      | GET    | /v1/agents/{name}/delete-preview             | read      |
       | POST   | /v1/agents/{name}/rename                     | write     |
       | GET    | /v1/clusters                                 | read      |
       | POST   | /v1/clusters                                 | write     |
       | DELETE | /v1/clusters/{name}                          | write     |
       | GET    | /v1/clusters/{name}                          | read      |
+      | GET    | /v1/clusters/{name}/delete-preview           | read      |
       | POST   | /v1/clusters/{name}/members                  | write     |
       | POST   | /v1/clusters/{name}/members/remove           | write     |
       | POST   | /v1/clusters/{name}/rename                   | write     |
@@ -69,6 +71,7 @@ Feature: A container signs in with an access token
       | GET    | /v1/memory/{projectId:guid}/content          | read      |
       | PUT    | /v1/memory/{projectId:guid}/files            | write     |
       | DELETE | /v1/memory/{projectId:guid}/files            | write     |
+      | GET    | /v1/memory/{projectId:guid}/files/delete-preview | read  |
       | POST   | /v1/memory/{projectId:guid}/pulled           | write     |
       | POST   | /v1/projects/link                            | write     |
       | POST   | /v1/projects/resolve                         | read      |
@@ -78,6 +81,7 @@ Feature: A container signs in with an access token
       | POST   | /v1/skills                                   | write     |
       | POST   | /v1/skills/bulk                              | write     |
       | DELETE | /v1/skills/{name}                            | write     |
+      | GET    | /v1/skills/{name}/delete-preview             | read      |
       | GET    | /v1/skills/{name}/files                      | read      |
       | POST   | /v1/skills/{name}/rename                     | write     |
       | GET    | /v1/snapshots                                | read      |
@@ -92,6 +96,7 @@ Feature: A container signs in with an access token
       | PUT    | /v1/transcripts/{harness}/{key}              | write     |
       | GET    | /v1/transcripts/{harness}/{key}/agents       | read      |
       | GET    | /v1/transcripts/{harness}/{key}/content      | read      |
+      | GET    | /v1/transcripts/{harness}/{key}/delete-preview | read    |
       | POST   | /v1/transcripts/{harness}/{key}/content      | write     |
       | GET    | /v1/transcripts/{harness}/{key}/skills       | read      |
       | POST   | /mcp                                         | tools     |

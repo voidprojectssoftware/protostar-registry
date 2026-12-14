@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 
@@ -67,6 +68,39 @@ public sealed class ClusterService
         await _db.Clusters.Where(c => c.OwnerId == caller.UserId && c.Name == name).ExecuteDeleteAsync(cancellationToken) > 0
             ? ClusterResult.Deleted()
             : ClusterResult.NotFound(name);
+
+    /// <summary>What deleting the cluster <paramref name="name"/> removes: the cluster alone, and which members stay.</summary>
+    /// <remarks>The one source of these facts for the CLI's question and the MCP tool (ADR 0007).</remarks>
+    public async Task<DeleteStep<ClusterResult, ClusterDeletePreview>> PreviewDeleteAsync(RegistryCaller caller, string? name, CancellationToken cancellationToken)
+    {
+        var found = await GetAsync(caller, name ?? "", cancellationToken);
+        return found.Cluster is { } cluster
+            ? new(found, ClusterDeletePreview.Of(cluster))
+            : DeleteStep<ClusterResult, ClusterDeletePreview>.NotFound(found);
+    }
+
+    /// <summary>Deletes the cluster <paramref name="name"/> when <paramref name="confirm"/> is its name in full; answers what went.</summary>
+    public async Task<DeleteStep<ClusterResult, ClusterDeletePreview>> DeleteAsync(
+        RegistryCaller caller, string? name, string? confirm, CancellationToken cancellationToken)
+    {
+        var preview = await PreviewDeleteAsync(caller, name, cancellationToken);
+        if (preview.Preview is not { } goes)
+            return preview;
+        if (DeleteConfirmation.Problem(goes.Confirm, confirm) is { } problem)
+            return DeleteStep<ClusterResult, ClusterDeletePreview>.Refused(preview.Find, DeleteRefusal.NotConfirmed, problem);
+
+        var deleted = await DeleteAsync(caller, goes.Name, cancellationToken);
+        return deleted.Error is null ? preview : DeleteStep<ClusterResult, ClusterDeletePreview>.NotFound(deleted);
+    }
+
+    /// <summary>The names of the owner's clusters that hold the item <paramref name="itemId"/>, which it leaves when it is deleted.</summary>
+    /// <remarks>For the delete preview of a skill or agent; the item itself does not know its clusters (ADR 0005).</remarks>
+    public async Task<IReadOnlyList<string>> HoldingAsync(RegistryCaller caller, Guid itemId, CancellationToken cancellationToken) =>
+        await _db.Clusters.AsNoTracking()
+            .Where(c => c.OwnerId == caller.UserId && c.Members.Any(m => m.ItemId == itemId))
+            .Select(c => c.Name)
+            .OrderBy(n => n)
+            .ToListAsync(cancellationToken);
 
     /// <summary>Adds every item <paramref name="requested"/> names, or none when one of them cannot be added.</summary>
     /// <remarks>An item that is a member already is reported as unchanged.</remarks>
@@ -330,4 +364,25 @@ public sealed record ClusterResult(
             ClusterError.ItemAmbiguous,
             $"'{item.Name}' fits more than one item: {string.Join(", ", matches.Select(m => $"the {m.Kind.ToString().ToLowerInvariant()} {m.Name}"))}. Say which.",
             item, ClusterCandidate.Of(matches, among));
+}
+
+/// <summary>What deleting a cluster removes and what stays: the delete preview the CLI's question and <c>delete_cluster</c> share.</summary>
+/// <param name="Name">The cluster's name.</param>
+/// <param name="Confirm">What <c>confirm</c> must be to delete it: its name.</param>
+/// <param name="Members">Its members, which stay in the registry: only the cluster goes.</param>
+/// <param name="Goes">What the delete removes, in a sentence.</param>
+/// <param name="Stays">What it leaves, in a sentence.</param>
+public sealed record ClusterDeletePreview(string Name, string Confirm, IReadOnlyList<ClusterItem> Members, string Goes, string Stays)
+{
+    internal static ClusterDeletePreview Of(ClusterView cluster) => new(
+        cluster.Name,
+        cluster.Name,
+        cluster.Members,
+        $"The cluster {cluster.Name} goes; it cannot be undone. A machine that keeps to it is told at its next sync that it is gone.",
+        cluster.Members.Count switch
+        {
+            0 => "It is empty, so no member is affected.",
+            1 => "Its one member stays in the registry, untouched.",
+            var n => $"Its {n} members stay in the registry, untouched.",
+        });
 }

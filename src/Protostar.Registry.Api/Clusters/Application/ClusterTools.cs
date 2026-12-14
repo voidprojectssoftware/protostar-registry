@@ -7,7 +7,7 @@ using Protostar.Registry.Api.Mcp;
 namespace Protostar.Registry.Api.Clusters;
 
 /// <summary>The cluster tools of the MCP endpoint (ADR 0007): each maps its arguments to <see cref="ClusterService"/> and shapes the answer as the HTTP API does.</summary>
-/// <remarks>Deleting a cluster is <c>delete_cluster</c>, a destructive tool that story 10.11 (registry#134) adds with its <c>confirm</c> argument.</remarks>
+/// <remarks><c>delete_cluster</c> is destructive: it takes a <c>confirm</c> naming the cluster in full (registry#134).</remarks>
 [McpServerToolType]
 public sealed class ClusterTools
 {
@@ -72,6 +72,26 @@ public sealed class ClusterTools
         [Description("The items to remove, each { name, kind }.")] IReadOnlyList<ClusterItemText?> items,
         CancellationToken cancellationToken = default) =>
         Change(await _clusters.RemoveAsync(McpEndpoint.Caller(context), cluster, items, cancellationToken));
+
+    [McpServerTool(Name = "preview_delete_cluster", Title = "Preview deleting a cluster", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Say what delete_cluster would remove, changing nothing: name, members (each kind, id and name; they all stay), goes and " +
+        "stays (in words), and confirm, the value delete_cluster needs. Show it to the developer before deleting.")]
+    public async Task<CallToolResult> PreviewDeleteClusterAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The cluster's name.")] string name,
+        CancellationToken cancellationToken = default) =>
+        DeleteResult.Preview(await _clusters.PreviewDeleteAsync(McpEndpoint.Caller(context), name, cancellationToken), Refusal, ClusterProblemTypes.UnknownCluster);
+
+    [McpServerTool(Name = "delete_cluster", Title = "Delete a cluster", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
+    [Description("Delete one of the developer's clusters. It cannot be undone. Only the cluster goes: its skills, agents and projects stay in " +
+        "the registry. Call preview_delete_cluster first and show the developer what goes. Refused, with nothing changed, unless confirm is " +
+        "the cluster's full name. Answers deleted: true with what went.")]
+    public async Task<CallToolResult> DeleteClusterAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The cluster's name.")] string name,
+        [Description("The cluster's full name, exactly as preview_delete_cluster's confirm gives it. A prefix or any other value is refused.")] string confirm,
+        CancellationToken cancellationToken = default) =>
+        DeleteResult.Deleted(await _clusters.DeleteAsync(McpEndpoint.Caller(context), name, confirm, cancellationToken), Refusal, ClusterProblemTypes.UnknownCluster);
 
     private static JsonObject Record(ClusterView cluster) => ToolResult.Node(ClusterResponse.From(cluster)).AsObject();
 

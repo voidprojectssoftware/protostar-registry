@@ -19,8 +19,36 @@ public sealed class SessionTools
     public const int MaxFieldChars = 4_000;
 
     private readonly SessionHistoryService _history;
+    private readonly SessionDeleteService _deletes;
 
-    public SessionTools(SessionHistoryService history) => _history = history;
+    public SessionTools(SessionHistoryService history, SessionDeleteService deletes)
+    {
+        _history = history;
+        _deletes = deletes;
+    }
+
+    [McpServerTool(Name = "preview_delete_session", Title = "Preview deleting a session", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Say what delete_session would remove, changing nothing: id, harness, title, projectId, project, machineId, machineName, " +
+        "startedAt, lastActivityAt, bytes (the session's and its subagents' stored size), subagents (how many go with it), goes and stays (in " +
+        "words), and confirm, the session's whole id, which delete_session needs. Show it to the developer before deleting. A subagent is refused: " +
+        "it goes with its session.")]
+    public async Task<CallToolResult> PreviewDeleteSessionAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The session's id, or enough of its start to name one session.")] string id,
+        CancellationToken cancellationToken = default) =>
+        DeleteResult.Preview(await _deletes.PreviewAsync(McpEndpoint.Caller(context), id, cancellationToken), Refusal, SessionProblemTypes.UnknownTranscript);
+
+    [McpServerTool(Name = "delete_session", Title = "Delete a session", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
+    [Description("Delete one backed-up session from the registry for good, with its subagents, their search entries and their stored content. " +
+        "It cannot be undone. Transcripts on machines are not deleted, and no machine backs the session up again: the registry keeps only its " +
+        "id. Call preview_delete_session first and show the developer what goes. Refused, with nothing changed, unless confirm is the " +
+        "session's whole id. Answers deleted: true with what went.")]
+    public async Task<CallToolResult> DeleteSessionAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The session's id, or enough of its start to name one session.")] string id,
+        [Description("The session's whole id, exactly as preview_delete_session's confirm gives it. The start of it is refused.")] string confirm,
+        CancellationToken cancellationToken = default) =>
+        DeleteResult.Deleted(await _deletes.DeleteAsync(McpEndpoint.Caller(context), id, confirm, cancellationToken), Refusal, SessionProblemTypes.UnknownTranscript);
 
     [McpServerTool(Name = "list_sessions", Title = "List sessions", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("List the developer's backed-up sessions from every machine, newest activity first: id (for get_session), title, firstPrompt, " +

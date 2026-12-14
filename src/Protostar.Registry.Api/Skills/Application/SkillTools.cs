@@ -20,11 +20,13 @@ public sealed class SkillTools
 
     private readonly SkillQueryService _queries;
     private readonly SkillWriteService _writes;
+    private readonly SkillDeleteService _deletes;
 
-    public SkillTools(SkillQueryService queries, SkillWriteService writes)
+    public SkillTools(SkillQueryService queries, SkillWriteService writes, SkillDeleteService deletes)
     {
         _queries = queries;
         _writes = writes;
+        _deletes = deletes;
     }
 
     [McpServerTool(Name = "list_skills", Title = "List skills", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
@@ -124,6 +126,35 @@ public sealed class SkillTools
         [Description("True for the global skill of that name. Not given with project. Defaults to false.")] bool global = false,
         CancellationToken cancellationToken = default) =>
         WriteResult.From(await _writes.RenameAsync(McpEndpoint.Caller(context), name, project, global, new_name, cancellationToken), Problems);
+
+    [McpServerTool(Name = "preview_delete_skill", Title = "Preview deleting a skill", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Say what delete_skill would remove, changing nothing: name, projectId, project, versions (how many go), currentVersion, files, " +
+        "bytes, clusters (which it leaves), nameStaysReserved, goes and stays (in words), and confirm, the value delete_skill needs. Show it to " +
+        "the developer before deleting. " + ScopeHelp)]
+    public async Task<CallToolResult> PreviewDeleteSkillAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The skill's name, as list_skills shows it.")] string name,
+        [Description("The skill's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("True for the global skill of that name. Not given with project. Defaults to false.")] bool global = false,
+        CancellationToken cancellationToken = default) =>
+        DeleteResult.Preview(
+            await _deletes.PreviewAsync(McpEndpoint.Caller(context), name, project, global, cancellationToken), FindRefusal, SkillProblemTypes.UnknownSkill);
+
+    [McpServerTool(Name = "delete_skill", Title = "Delete a skill", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
+    [Description("Delete one of the developer's skills from the registry with every version and file. It cannot be undone. It leaves its " +
+        "clusters, and its name stays reserved, so no machine's copy is pushed back; copies on machines are not deleted. Call " +
+        "preview_delete_skill first and show the developer what goes. Refused, with nothing changed, unless confirm is the skill's full name. " +
+        "Answers deleted: true with what went. " + ScopeHelp)]
+    public async Task<CallToolResult> DeleteSkillAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The skill's name, as list_skills shows it.")] string name,
+        [Description("The skill's full name, exactly as preview_delete_skill's confirm gives it: the name, or for a project's skill its project's " +
+            "name, '/', and the name. A prefix or any other value is refused.")] string confirm,
+        [Description("The skill's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("True for the global skill of that name. Not given with project. Defaults to false.")] bool global = false,
+        CancellationToken cancellationToken = default) =>
+        DeleteResult.Deleted(
+            await _deletes.DeleteAsync(McpEndpoint.Caller(context), name, project, global, confirm, cancellationToken), FindRefusal, SkillProblemTypes.UnknownSkill);
 
     private static CallToolResult FindRefusal(SkillFind find) => find.Outcome switch
     {

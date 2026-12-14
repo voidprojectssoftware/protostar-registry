@@ -20,11 +20,13 @@ public sealed class AgentTools
 
     private readonly AgentQueryService _agents;
     private readonly AgentWriteService _writes;
+    private readonly AgentDeleteService _deletes;
 
-    public AgentTools(AgentQueryService agents, AgentWriteService writes)
+    public AgentTools(AgentQueryService agents, AgentWriteService writes, AgentDeleteService deletes)
     {
         _agents = agents;
         _writes = writes;
+        _deletes = deletes;
     }
 
     [McpServerTool(Name = "list_agents", Title = "List custom agents", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
@@ -112,6 +114,44 @@ public sealed class AgentTools
             _ => ToolResult.Problem(AgentProblemTypes.UnknownAgent, read.Message!, StatusCodes.Status404NotFound),
         };
     }
+
+    [McpServerTool(Name = "preview_delete_agent", Title = "Preview deleting a custom agent", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Say what delete_agent would remove, changing nothing: name, projectId, project, versions (how many go), currentVersion, bytes, " +
+        "clusters (which it leaves), nameStaysReserved, goes and stays (in words), and confirm, the value delete_agent needs. Show it to the " +
+        "developer before deleting. " + ScopeHelp)]
+    public async Task<CallToolResult> PreviewDeleteAgentAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The agent's name, as list_agents shows it.")] string name,
+        [Description("The agent's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("True for the personal agent of that name. Not given with project. Defaults to false.")] bool personal = false,
+        CancellationToken cancellationToken = default) =>
+        DeleteResult.Preview(
+            await _deletes.PreviewAsync(McpEndpoint.Caller(context), name, project, personal, cancellationToken), FindRefusal, AgentProblemTypes.UnknownAgent);
+
+    [McpServerTool(Name = "delete_agent", Title = "Delete a custom agent", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
+    [Description("Delete one of the developer's custom agents from the registry with every version. It cannot be undone. It leaves its " +
+        "clusters, and its name stays reserved, so no machine's file is pushed back; files on machines are not deleted. Call " +
+        "preview_delete_agent first and show the developer what goes. Refused, with nothing changed, unless confirm is the agent's full name. " +
+        "Answers deleted: true with what went. " + ScopeHelp)]
+    public async Task<CallToolResult> DeleteAgentAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The agent's name, as list_agents shows it.")] string name,
+        [Description("The agent's full name, exactly as preview_delete_agent's confirm gives it: the name, or for a project's agent its project's " +
+            "name, '/', and the name. A prefix or any other value is refused.")] string confirm,
+        [Description("The agent's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("True for the personal agent of that name. Not given with project. Defaults to false.")] bool personal = false,
+        CancellationToken cancellationToken = default) =>
+        DeleteResult.Deleted(
+            await _deletes.DeleteAsync(McpEndpoint.Caller(context), name, project, personal, confirm, cancellationToken), FindRefusal, AgentProblemTypes.UnknownAgent);
+
+    private static CallToolResult FindRefusal(AgentFind find) => find.Outcome switch
+    {
+        AgentReadOutcome.Invalid => ToolResult.Invalid(find.Message!),
+        AgentReadOutcome.Ambiguous => ToolResult.Problem(
+            AgentProblemTypes.AmbiguousAgent, find.Message!, StatusCodes.Status409Conflict,
+            new JsonObject { ["agents"] = new JsonArray([.. find.Candidates.Select(Candidate)]) }),
+        _ => ToolResult.Problem(AgentProblemTypes.UnknownAgent, find.Message!, StatusCodes.Status404NotFound),
+    };
 
     // One candidate, with the get_agent `arguments` that read it; a project is named by id, since one project's name may be text in another's.
     private static JsonNode Candidate(AgentSummary agent)

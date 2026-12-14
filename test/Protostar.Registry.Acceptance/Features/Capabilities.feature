@@ -53,6 +53,7 @@ Feature: The registry says which features it serves
       | client-consents          |
       | memory-file-ids          |
       | configurations           |
+      | delete-preview           |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -102,3 +103,4 @@ Feature: The registry says which features it serves
       | client-consents          |
       | memory-file-ids          |
       | configurations           |
+      | delete-preview           |

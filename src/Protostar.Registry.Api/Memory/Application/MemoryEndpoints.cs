@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Sessions;
@@ -160,6 +161,17 @@ public static class MemoryEndpoints
             .Produces<MemoryDeleteResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound);
+        memory.MapGet("/{projectId:guid}/files/delete-preview", PreviewDeleteAsync)
+            .AllowReadOnlyTokens()
+            .WithName("PreviewDeleteMemoryFile")
+            .WithSummary("Say what deleting or erasing one memory file removes")
+            .WithDescription(
+                "What `DELETE /v1/memory/{projectId}/files` with the same `path` and `allVersions` would do, changing nothing: `outcome` " +
+                "(`deleted`, `erased` or `unchanged`), how many versions the registry holds (kept by a delete, removed by an erase), " +
+                "which machines hold a copy (none is deleted), and `confirm`, the path, which the MCP tool `delete_memory` needs.")
+            .Produces<MemoryDeletePreview>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound);
         memory.MapPost("/{projectId:guid}/pulled", RecordPulledAsync)
             .WithName("RecordPulledMemory")
             .WithSummary("Record the memory files a pull took")
@@ -288,6 +300,21 @@ public static class MemoryEndpoints
                 extensions: new Dictionary<string, object?> { ["currentVersion"] = result.CurrentVersion }),
             _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
         };
+
+    private static async Task<IResult> PreviewDeleteAsync(
+        [Description("The project, as `GET /v1/memory` or `POST /v1/projects/resolve` gives it.")] Guid projectId,
+        [Description("The file's path in the memory folder.")] string? path,
+        [Description("`true` for the erase of every version; `false` (the default) for the delete that keeps them.")] bool? allVersions,
+        ClaimsPrincipal user, MemoryDeleteService deletes, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var step = await deletes.PreviewAsync(caller, projectId.ToString(), path, allVersions ?? false, cancellationToken);
+        return DeletePreviewResults.From(
+            step, find => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: find.Message, type: MemoryProblemTypes.UnknownProject),
+            MemoryProblemTypes.UnknownFile);
+    }
 
     private static async Task<IResult> DeleteAsync(
         [Description("The project, as `GET /v1/memory` or `POST /v1/projects/resolve` gives it.")] Guid projectId,

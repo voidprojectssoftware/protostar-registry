@@ -45,7 +45,9 @@ public static class McpEndpoint
         "and memory as the protostar CLI does: an edit names the version it read and replaces text found in it, and a redacted secret is kept " +
         "as stored, never overwritten by its marker. list_clusters and get_cluster read the developer's clusters (named groups of skills, " +
         "agents and projects); create_cluster, rename_cluster, add_to_cluster and remove_from_cluster change them. list_projects and " +
-        "list_machines show the projects and machines, and link_project and unlink_project move a folder's sessions between projects.";
+        "list_machines show the projects and machines, and link_project and unlink_project move a folder's sessions between projects. " +
+        "delete_skill, delete_agent, delete_memory, delete_session and delete_cluster delete one item each and cannot be undone: call the " +
+        "matching preview_delete_* first, show the developer what goes, and pass its confirm, the item named in full.";
 
     /// <summary>Registers the MCP server, its tools, the read-only classification, the <c>Origin</c> check and <see cref="Policy"/>.</summary>
     public static IServiceCollection AddRegistryMcp(this IServiceCollection services, IConfiguration configuration)

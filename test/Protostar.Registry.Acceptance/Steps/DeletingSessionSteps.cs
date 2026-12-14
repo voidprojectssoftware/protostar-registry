@@ -29,7 +29,10 @@ public sealed class DeletingSessionSteps
 
     private string Session(string topic) => _sessions[topic];
 
-    private string SubagentKey => _subagentKey ?? throw new InvalidOperationException("alice has not backed up a subagent.");
+    /// <summary>The key of the session about <paramref name="topic"/>, for steps that delete it another way (McpDeletes.feature).</summary>
+    internal string Key(string topic) => Session(topic);
+
+    internal string SubagentKey => _subagentKey ?? throw new InvalidOperationException("alice has not backed up a subagent.");
 
     [Given("alice has backed up a session about {string} that she keeps")]
     public async Task GivenAKeptSession(string topic)
