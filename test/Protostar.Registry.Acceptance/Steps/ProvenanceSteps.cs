@@ -104,6 +104,16 @@ public sealed class ProvenanceSteps
         Assert.Equal(RegistryUser.Harness, provenance["harness"]!.GetValue<string>());
     }
 
+    [Then("reading her settings snapshot's version 1 says it came from {string} running {string} {string} with CLI {string}")]
+    public async Task ThenTheSnapshotVersionReadCameFrom(string machine, string operatingSystem, string release, string cli)
+    {
+        var snapshot = Assert.Single((await Alice.GetJsonAsync("/v1/snapshots"))["snapshots"]!.AsArray())!;
+        var read = await Alice.GetJsonAsync($"/v1/snapshots/{snapshot["id"]!.GetValue<Guid>()}?version=1");
+        AssertBuild(read["content"]!["provenance"]!.AsObject(), machine, operatingSystem, release, cli);
+        var old = await Alice.GetJsonAsync($"/v1/snapshots/{snapshot["machineId"]!.GetValue<Guid>()}/content?version=1");
+        AssertBuild(old["provenance"]!.AsObject(), machine, operatingSystem, release, cli);
+    }
+
     [Then("the session came from {string} running {string} {string} with CLI {string}")]
     public async Task ThenTheSessionCameFrom(string machine, string operatingSystem, string release, string cli) =>
         AssertBuild(await SessionProvenanceAsync(), machine, operatingSystem, release, cli);

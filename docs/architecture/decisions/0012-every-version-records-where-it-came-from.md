@@ -52,7 +52,7 @@ and its versions still record the machine's name and system at push time, since 
 
 **Shown wherever a version is.** Answers carry `provenance`: each entry of `GET /v1/skills/{name}/versions` and
 `/v1/agents/{name}/versions`, the current version's in the skill and agent lists and reads, the version's in a read of one version (`/files`, `/content`), each memory file version and
-the version a content read returns, the current version of each snapshot, each transcript, and each search hit. MCP's list tools for
+the version a content read returns, the current version of each snapshot and the version a snapshot read returns (registry#191), each transcript, and each search hit. MCP's list tools for
 skills and agents, memory file records, session records and search hits carry it too. The capability `version-provenance` says a
 registry keeps and shows it.
 
@@ -60,7 +60,7 @@ registry keeps and shows it.
 
 Nothing new identifies a person. The machine's name was already held by its row. The source has the home folder replaced
 by `~` by the CLI, and again by the registry in case a client did not (`/home/<name>`, `/Users/<name>`, `/root`,
-`<drive>:\Users\<name>`), so no user name reaches it through a path; this is stricter than `SourcePath`, which a
+`<drive>:\Users\<name>` on any drive, and WSL's `/mnt/<drive>/Users/<name>`, the last two in any case; registry#191), so no user name reaches it through a path; this is stricter than `SourcePath`, which a
 transcript has always sent absolute. No user names, no account ids, no host addresses. The record is never put on a span
 or in a log (ADR 0011): only the machine id, as before.
 

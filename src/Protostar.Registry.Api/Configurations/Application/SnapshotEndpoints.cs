@@ -357,12 +357,13 @@ public sealed record SnapshotResponse(
 }
 
 /// <summary>The JSON shape returned when reading a snapshot version.</summary>
+/// <remarks><c>Provenance</c> is where this version came from when it was pushed (ADR 0012); <c>MachineName</c> and <c>OperatingSystem</c> are the machine's now.</remarks>
 public sealed record SnapshotContentResponse(
     Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, DateTimeOffset PushedAt, bool Redacted,
-    JsonObject Document, Guid Id)
+    JsonObject Document, Guid Id, Provenance? Provenance)
 {
     internal static SnapshotContentResponse From(SnapshotContent c) =>
-        new(c.MachineId, c.MachineName, c.OperatingSystem, c.Harness, c.Version, c.DocumentHash, c.PushedAt, c.Redacted, c.Document, c.Id);
+        new(c.MachineId, c.MachineName, c.OperatingSystem, c.Harness, c.Version, c.DocumentHash, c.PushedAt, c.Redacted, c.Document, c.Id, c.Provenance);
 }
 
 /// <summary>The JSON body of a diff: two sides and the harness.</summary>

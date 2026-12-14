@@ -43,6 +43,7 @@ Feature: Every version records where it came from
     When alice pushes a memory file, her settings snapshot and a session from her laptop
     Then the memory file's version 1 came from "alice-laptop" running "linux" "ubuntu 24.04" with CLI "0.31.0"
     And her settings snapshot's current version came from "alice-laptop" running "linux" "ubuntu 24.04" with CLI "0.31.0"
+    And reading her settings snapshot's version 1 says it came from "alice-laptop" running "linux" "ubuntu 24.04" with CLI "0.31.0"
     And the session came from "alice-laptop" running "linux" "ubuntu 24.04" with CLI "0.31.0"
     And the session's provenance has no source, since its path is its own
     And searching for "index" finds the memory file from "alice-laptop" running "linux" "ubuntu 24.04" with CLI "0.31.0"
