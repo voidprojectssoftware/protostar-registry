@@ -71,6 +71,7 @@ Feature: A container signs in with an access token
       | POST   | /v1/skills/{name}/rename                     | write     |
       | GET    | /v1/snapshots                                | read      |
       | POST   | /v1/snapshots                                | write     |
+      | POST   | /v1/snapshots/diff                           | read      |
       | DELETE | /v1/snapshots/{machineId:guid}               | write     |
       | GET    | /v1/snapshots/{machineId:guid}/content       | read      |
       | GET    | /v1/transcripts                              | read      |
