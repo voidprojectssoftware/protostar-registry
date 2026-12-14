@@ -53,6 +53,7 @@ public sealed class AccessTokenHandler : AuthenticationHandler<AuthenticationSch
         var identity = new ClaimsIdentity(SchemeName, Claims.Name, Claims.Role);
         identity.SetClaim(Claims.Subject, token.OwnerId.ToString())
             .SetClaim(TokenIdClaim, token.Id.ToString())
+            .SetClaim(RegistryCaller.MachineIdClaim, token.MachineId.ToString())
             .SetScopes(token.ReadOnly ? RegistryAuthorization.ReadScope : RegistryAuthorization.FullScope);
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
     }

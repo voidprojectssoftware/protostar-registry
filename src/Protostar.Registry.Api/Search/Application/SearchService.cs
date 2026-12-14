@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Search;
@@ -42,8 +43,19 @@ public sealed class SearchService
     public SearchService(RegistryDbContext db) => _db = db;
 
     /// <summary>The owner's sessions and memory files (or, when asked, agents) matching <paramref name="query"/>, best first.</summary>
-    public async Task<SearchResult> SearchAsync(Guid ownerId, SearchQuery query, CancellationToken cancellationToken)
+    public async Task<SearchResult> SearchAsync(RegistryCaller caller, SearchQuery query, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
+
+        // Read here rather than bound as the enum, which binds case-sensitively and so would refuse `session`.
+        SearchSource? kind = null;
+        if (query.Kind is not null)
+        {
+            if (!Enum.TryParse<SearchSource>(query.Kind, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+                return SearchResult.Invalid("kind must be session, memory or agent.");
+            kind = parsed;
+        }
+
         if (string.IsNullOrWhiteSpace(query.Text))
             return SearchResult.Invalid("q is required: the words or phrase to search for.");
         if (query.Text.Length > MaxQueryLength)
@@ -59,7 +71,7 @@ public sealed class SearchService
                 return SearchResult.Ok([]);
         }
 
-        var source = query.Kind?.ToString() ?? string.Empty;
+        var source = kind?.ToString() ?? string.Empty;
         var agentSource = nameof(SearchSource.Agent);
         var limit = Math.Clamp(query.Limit, 1, MaxLimit);
         var text = query.Text.Trim();
@@ -164,10 +176,10 @@ public sealed class SearchService
 
 /// <summary>What to search for.</summary>
 /// <param name="Text">The words or phrase, in web search syntax.</param>
-/// <param name="Kind">Only sessions, only memory or only agents; <c>null</c> for sessions and memory.</param>
+/// <param name="Kind"><c>session</c>, <c>memory</c> or <c>agent</c> in any case, for only those; <c>null</c> for sessions and memory.</param>
 /// <param name="Project">Only this project: its id, or text its name contains.</param>
 /// <param name="Limit">The most hits to return, 1 to <see cref="SearchService.MaxLimit"/>.</param>
-public sealed record SearchQuery(string? Text, SearchSource? Kind, string? Project, int Limit);
+public sealed record SearchQuery(string? Text, string? Kind, string? Project, int Limit);
 
 /// <summary>One matching session, memory file or custom agent.</summary>
 /// <param name="Kind">Session (a session or subagent transcript), memory or agent.</param>

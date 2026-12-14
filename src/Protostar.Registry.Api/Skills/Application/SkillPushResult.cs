@@ -47,6 +47,9 @@ public enum SkillPushError
     /// <summary>The project facts sent with a project skill are malformed.</summary>
     InvalidProject,
 
+    /// <summary>A push field (<see cref="PushFields"/>) is malformed, or the upload held no files.</summary>
+    InvalidFields,
+
     /// <summary>
     /// The push was based on an older version than the current one: the skill changed on another machine first.
     /// <see cref="SkillPushResult.CurrentVersion"/> says which version is current.
@@ -141,3 +144,8 @@ public sealed record SkillPushResult
     public static SkillPushResult Failed(string? name, SkillPushError error, string message) =>
         new() { Status = SkillPushStatus.Failed, Name = name, Error = error, Message = message };
 }
+
+/// <summary>The result of a bulk push: one result per skill, or the refusal of the whole request.</summary>
+/// <param name="Problem">Why nothing was pushed (a malformed machine id, or no files); <c>null</c> when each skill was tried.</param>
+/// <param name="Skills">One result per skill, in the order their directories first appeared; empty when refused.</param>
+public sealed record SkillBulkPushResult(string? Problem, IReadOnlyList<SkillPushResult> Skills);

@@ -11,10 +11,30 @@ public sealed class AccessTokenService
 
     public AccessTokenService(RegistryDbContext db) => _db = db;
 
-    /// <summary>Creates a token, taking over the machine of the owner's last token of the same name.</summary>
-    /// <returns>The token and its value; <c>null</c> when a working token already has the name.</returns>
-    /// <exception cref="ArgumentException">The name or the lifetime is not allowed.</exception>
-    public async Task<(AccessToken Token, AccessTokenSecret Secret)?> CreateAsync(
+    /// <summary>Creates a token for <paramref name="caller"/>, taking over the machine of their last token of the same name.</summary>
+    /// <remarks>
+    /// Refuses a caller who no longer exists (their sign-in outlives a database that was reset), a name or lifetime
+    /// <see cref="AccessToken"/> does not allow, and a name a working token already has.
+    /// </remarks>
+    public async Task<AccessTokenCreateResult> CreateAsync(RegistryCaller caller, CreateAccessTokenRequest request, CancellationToken cancellationToken)
+    {
+        if (!await _db.Users.AnyAsync(u => u.Id == caller.UserId, cancellationToken))
+            return new AccessTokenCreateResult(null, AccessTokenCreateFailure.UnknownOwner, null);
+
+        // Bounded before it becomes a TimeSpan, which overflows on a large number of seconds.
+        var lifetime = request.ExpiresInSeconds is { } seconds
+            ? TimeSpan.FromSeconds(Math.Clamp(seconds, 0, (long)AccessToken.MaxLifetime.TotalSeconds + 1))
+            : AccessToken.DefaultLifetime;
+        if ((AccessToken.NameProblem(request.Name) ?? AccessToken.LifetimeProblem(lifetime)) is { } problem)
+            return new AccessTokenCreateResult(null, AccessTokenCreateFailure.Invalid, problem);
+
+        return await CreateAsync(caller.UserId, request.Name!, request.ReadOnly, lifetime, cancellationToken) is { } created
+            ? new AccessTokenCreateResult(created, null, null)
+            : new AccessTokenCreateResult(
+                null, AccessTokenCreateFailure.NameTaken, $"You already have an access token named '{request.Name}'. Revoke it first, or choose another name.");
+    }
+
+    private async Task<(AccessToken Token, AccessTokenSecret Secret)?> CreateAsync(
         Guid ownerId, string name, bool readOnly, TimeSpan lifetime, CancellationToken cancellationToken)
     {
         var now = DateTimeOffset.UtcNow;
@@ -43,12 +63,13 @@ public sealed class AccessTokenService
     }
 
     /// <summary>The owner's tokens that have not been revoked, expired ones included, by name.</summary>
-    public Task<List<AccessToken>> ListAsync(Guid ownerId, CancellationToken cancellationToken) =>
-        _db.AccessTokens.AsNoTracking().Where(t => t.OwnerId == ownerId && t.RevokedAt == null).OrderBy(t => t.Name).ToListAsync(cancellationToken);
+    public Task<List<AccessToken>> ListAsync(RegistryCaller caller, CancellationToken cancellationToken) =>
+        _db.AccessTokens.AsNoTracking().Where(t => t.OwnerId == caller.UserId && t.RevokedAt == null).OrderBy(t => t.Name).ToListAsync(cancellationToken);
 
     /// <summary>Revokes one of the owner's tokens; <c>false</c> when they have no unrevoked token with that id.</summary>
-    public async Task<bool> RevokeAsync(Guid ownerId, Guid id, CancellationToken cancellationToken)
+    public async Task<bool> RevokeAsync(RegistryCaller caller, Guid id, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         var token = await _db.AccessTokens.SingleOrDefaultAsync(t => t.OwnerId == ownerId && t.Id == id && t.RevokedAt == null, cancellationToken);
         if (token is null)
             return false;
@@ -57,15 +78,32 @@ public sealed class AccessTokenService
         return true;
     }
 
-    /// <summary>The token with that id and its owner's login.</summary>
-    public async Task<(AccessToken Token, string Login)> DescribeAsync(Guid id, CancellationToken cancellationToken)
+    /// <summary>The token <paramref name="caller"/> sent the request with and its owner's login; <c>null</c> for a signed-in client.</summary>
+    public async Task<(AccessToken Token, string Login)?> DescribeAsync(RegistryCaller caller, CancellationToken cancellationToken)
     {
+        if (caller.AccessTokenId is not { } id)
+            return null;
         var token = await _db.AccessTokens.AsNoTracking().SingleAsync(t => t.Id == id, cancellationToken);
         var login = await _db.Users.Where(u => u.Id == token.OwnerId).Select(u => u.Login).SingleAsync(cancellationToken);
         return (token, login);
     }
-
-    /// <summary>Whether the signed-in user still exists: their sign-in outlives a database that was reset.</summary>
-    public Task<bool> OwnerExistsAsync(Guid ownerId, CancellationToken cancellationToken) =>
-        _db.Users.AnyAsync(u => u.Id == ownerId, cancellationToken);
 }
+
+/// <summary>Why a token was not created.</summary>
+public enum AccessTokenCreateFailure
+{
+    /// <summary>The signed-in user no longer exists.</summary>
+    UnknownOwner,
+
+    /// <summary>The name or the lifetime is not allowed.</summary>
+    Invalid,
+
+    /// <summary>A working token already has the name.</summary>
+    NameTaken,
+}
+
+/// <summary>A token created with its value, or why none was.</summary>
+/// <param name="Created">The token and its value; <c>null</c> on failure.</param>
+/// <param name="Failure">Why none was created; <c>null</c> on success.</param>
+/// <param name="Problem">The refusal in words, for <see cref="AccessTokenCreateFailure.Invalid"/> and <see cref="AccessTokenCreateFailure.NameTaken"/>.</param>
+public sealed record AccessTokenCreateResult((AccessToken Token, AccessTokenSecret Secret)? Created, AccessTokenCreateFailure? Failure, string? Problem);

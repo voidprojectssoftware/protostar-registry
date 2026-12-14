@@ -1,5 +1,6 @@
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Search;
 
@@ -13,9 +14,10 @@ public sealed class AgentQueryService
 
     public AgentQueryService(RegistryDbContext db) => _db = db;
 
-    /// <summary>The agents <paramref name="creatorId"/> has pushed that <paramref name="filter"/> selects, with their current versions, ordered by name.</summary>
-    public async Task<IReadOnlyList<AgentSummary>> ListAsync(Guid creatorId, AgentListFilter filter, CancellationToken cancellationToken)
+    /// <summary>The agents <paramref name="caller"/> has pushed that <paramref name="filter"/> selects, with their current versions, ordered by name.</summary>
+    public async Task<IReadOnlyList<AgentSummary>> ListAsync(RegistryCaller caller, AgentListFilter filter, CancellationToken cancellationToken)
     {
+        var creatorId = caller.UserId;
         var query = _db.Agents.AsNoTracking().Where(a => a.CreatorId == creatorId && a.CurrentVersion != null);
         query = filter switch
         {
@@ -48,7 +50,7 @@ public sealed class AgentQueryService
     }
 
     /// <summary>One version of the caller's agent, with its file; <c>null</c> when the caller has no such agent or version.</summary>
-    /// <param name="creatorId">The caller; only their agents are visible.</param>
+    /// <param name="caller">The caller; only their agents are visible.</param>
     /// <param name="projectId">The agent's project; <c>null</c> for the personal agent of that name.</param>
     /// <param name="name">The agent's exact name, as <see cref="ListAsync"/> reports it.</param>
     /// <param name="version">The version number to fetch; <c>null</c> for the current version.</param>
@@ -58,8 +60,9 @@ public sealed class AgentQueryService
     /// </param>
     /// <param name="cancellationToken">Cancels the query.</param>
     public async Task<AgentVersionContent?> GetContentAsync(
-        Guid creatorId, Guid? projectId, string name, int? version, bool redacted, CancellationToken cancellationToken)
+        RegistryCaller caller, Guid? projectId, string name, int? version, bool redacted, CancellationToken cancellationToken)
     {
+        var creatorId = caller.UserId;
         var agent = await _db.Agents.AsNoTracking()
             .Where(a => a.CreatorId == creatorId && a.ProjectId == projectId && a.Name == name)
             .Select(a => new { a.Id, a.Name, a.ProjectId, a.CurrentVersionId })
@@ -79,9 +82,10 @@ public sealed class AgentQueryService
             redacted, content.LongLength, content);
     }
 
-    /// <summary>The names <paramref name="creatorId"/> deleted or renamed away that <paramref name="filter"/> selects, ordered by name.</summary>
-    public async Task<IReadOnlyList<AgentRemoval>> ListRemovedAsync(Guid creatorId, AgentListFilter filter, CancellationToken cancellationToken)
+    /// <summary>The names <paramref name="caller"/> deleted or renamed away that <paramref name="filter"/> selects, ordered by name.</summary>
+    public async Task<IReadOnlyList<AgentRemoval>> ListRemovedAsync(RegistryCaller caller, AgentListFilter filter, CancellationToken cancellationToken)
     {
+        var creatorId = caller.UserId;
         var query = _db.AgentTombstones.AsNoTracking().Where(t => t.CreatorId == creatorId);
         query = filter switch
         {

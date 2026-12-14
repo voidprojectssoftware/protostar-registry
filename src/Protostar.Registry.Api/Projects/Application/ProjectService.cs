@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Protostar.Registry.Api.Agents;
 using Protostar.Registry.Api.Common;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Skills;
 
@@ -111,9 +112,41 @@ public sealed class ProjectService
         await _db.SaveChangesAsync(cancellationToken);
     }
 
+    /// <summary>The project the folder <paramref name="request"/> describes belongs to, or why the description cannot be read.</summary>
+    /// <remarks>As <see cref="ShowAsync(Guid, ProjectIdentity, CancellationToken)"/>: nothing is created or attached.</remarks>
+    public async Task<(ProjectView? View, string? Problem)> ShowAsync(RegistryCaller caller, ProjectFolderRequest request, CancellationToken cancellationToken) =>
+        FolderProblem(request.MachineId, request.Facts) is { } problem
+            ? (null, problem)
+            : (await ShowAsync(caller.UserId, ProjectIdentity.From(request.MachineId, request.Facts), cancellationToken), null);
+
+    /// <summary>Links the folder <paramref name="request"/> describes to the project it names, by id or exact name.</summary>
+    /// <remarks>See <see cref="LinkAsync(Guid, ProjectIdentity, string, CancellationToken)"/>.</remarks>
+    public async Task<ProjectLinkResult> LinkAsync(RegistryCaller caller, LinkFolderRequest request, CancellationToken cancellationToken)
+    {
+        if (FolderProblem(request.MachineId, request.Facts) is { } problem)
+            return ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, problem);
+        if (string.IsNullOrWhiteSpace(request.Project))
+            return ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, "Name the project to link to, by id or name.");
+
+        return await LinkAsync(caller.UserId, ProjectIdentity.From(request.MachineId, request.Facts), request.Project.Trim(), cancellationToken);
+    }
+
+    /// <summary>Unlinks the folder <paramref name="request"/> describes.</summary>
+    /// <remarks>See <see cref="UnlinkAsync(Guid, ProjectIdentity, CancellationToken)"/>.</remarks>
+    public async Task<ProjectLinkResult> UnlinkAsync(RegistryCaller caller, ProjectFolderRequest request, CancellationToken cancellationToken) =>
+        FolderProblem(request.MachineId, request.Facts) is { } problem
+            ? ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, problem)
+            : await UnlinkAsync(caller.UserId, ProjectIdentity.From(request.MachineId, request.Facts), cancellationToken);
+
+    // A body that leaves out a part binds it as null or empty; say which part, rather than fail on it further in.
+    private static string? FolderProblem(Guid machineId, ProjectFacts? facts) =>
+        facts is null ? "facts is required: what the client found out about the folder."
+        : machineId == Guid.Empty ? "machineId is required: the id of the machine the folder is on."
+        : facts.Problem("facts");
+
     /// <summary>The project <paramref name="identity"/> belongs to, without creating or attaching anything.</summary>
     /// <remarks>For a folder outside git that is not linked, also the projects it looks like (never applied).</remarks>
-    public async Task<ProjectView> ShowAsync(Guid ownerId, ProjectIdentity identity, CancellationToken cancellationToken)
+    private async Task<ProjectView> ShowAsync(Guid ownerId, ProjectIdentity identity, CancellationToken cancellationToken)
     {
         var match = await MatchAsync(ownerId, identity, cancellationToken);
         var name = match.ProjectId is { } id
@@ -136,7 +169,7 @@ public sealed class ProjectService
     /// and so do its project skills and agents (<see cref="FolderMove"/>), in the same save as the link. If the target
     /// already has a skill (or an agent) of a name the folder would bring, nothing changes and the clash is reported.
     /// </remarks>
-    public async Task<ProjectLinkResult> LinkAsync(Guid ownerId, ProjectIdentity identity, string target, CancellationToken cancellationToken)
+    private async Task<ProjectLinkResult> LinkAsync(Guid ownerId, ProjectIdentity identity, string target, CancellationToken cancellationToken)
     {
         var candidates = Guid.TryParse(target, out var targetId)
             ? await _db.Projects.Include(p => p.Keys).Where(p => p.OwnerId == ownerId && p.Id == targetId).ToListAsync(cancellationToken)
@@ -169,7 +202,7 @@ public sealed class ProjectService
     /// so its sessions stay apart. A folder that is already its own project is left alone. The folder's project
     /// skills and agents move with it as on a link (<see cref="FolderMove"/>), so unlinking undoes what linking moved.
     /// </remarks>
-    public async Task<ProjectLinkResult> UnlinkAsync(Guid ownerId, ProjectIdentity identity, CancellationToken cancellationToken)
+    private async Task<ProjectLinkResult> UnlinkAsync(Guid ownerId, ProjectIdentity identity, CancellationToken cancellationToken)
     {
         var now = DateTimeOffset.UtcNow;
         var match = await MatchAsync(ownerId, identity, cancellationToken);
@@ -353,6 +386,9 @@ public enum ProjectLinkFailure
 {
     /// <summary>No project, or more than one, answers to the name or id given.</summary>
     UnknownProject,
+
+    /// <summary>The request does not describe a folder, or names no project to link to.</summary>
+    Invalid,
 
     /// <summary>The destination already has a skill of a name the folder's skills would bring (<see cref="FolderMove"/>).</summary>
     SkillNameClash,

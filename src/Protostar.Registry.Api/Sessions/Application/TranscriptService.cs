@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Protostar.Registry.Api.Common;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Projects;
 using Protostar.Registry.Api.Search;
@@ -42,8 +43,9 @@ public sealed class TranscriptService
     /// refused as invalid.
     /// </remarks>
     public async Task<TranscriptResult<(Machine Machine, bool Created)>> RegisterMachineAsync(
-        Guid ownerId, Guid machineId, string name, string operatingSystem, CancellationToken cancellationToken)
+        RegistryCaller caller, Guid machineId, string name, string operatingSystem, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         var now = DateTimeOffset.UtcNow;
         var machine = await FindMachineAsync(ownerId, machineId, cancellationToken);
         if (machine is null)
@@ -89,8 +91,9 @@ public sealed class TranscriptService
     /// known from its lines but that was never filed gets a machine-and-folder project.
     /// </remarks>
     public async Task<TranscriptResult<Transcript>> RegisterTranscriptAsync(
-        Guid ownerId, string harnessRaw, string keyRaw, RegisterTranscriptRequest request, CancellationToken cancellationToken)
+        RegistryCaller caller, string harnessRaw, string keyRaw, RegisterTranscriptRequest request, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (!TryIdentify(harnessRaw, keyRaw, out var harness, out var key, out var invalid))
             return invalid!;
 
@@ -156,9 +159,10 @@ public sealed class TranscriptService
     /// is retried against the updated row, so the chunk is never lost to it.
     /// </remarks>
     public async Task<TranscriptResult<Transcript>> AppendAsync(
-        Guid ownerId, string harnessRaw, string keyRaw, int revision, long offset, Guid machineId,
+        RegistryCaller caller, string harnessRaw, string keyRaw, int revision, long offset, Guid machineId,
         Stream body, bool gzip, string? expectedSha256, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (!TryIdentify(harnessRaw, keyRaw, out var harness, out var key, out var invalid))
             return invalid!;
 
@@ -273,8 +277,9 @@ public sealed class TranscriptService
     /// the whole batch. More than <see cref="MaxLookup"/> transcripts is refused.
     /// </remarks>
     public async Task<TranscriptResult<IReadOnlyList<TranscriptLookupResponse>>> LookupAsync(
-        Guid ownerId, IReadOnlyList<TranscriptReference> transcripts, CancellationToken cancellationToken)
+        RegistryCaller caller, IReadOnlyList<TranscriptReference> transcripts, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (transcripts.Count > MaxLookup)
             return TranscriptResult<IReadOnlyList<TranscriptLookupResponse>>.Invalid($"Look up at most {MaxLookup} transcripts per request; this one names {transcripts.Count}.");
 
@@ -310,8 +315,30 @@ public sealed class TranscriptService
             .ToList());
     }
 
-    /// <summary>Lists transcripts, most recently active first.</summary>
-    public async Task<IReadOnlyList<TranscriptView>> ListAsync(Guid ownerId, TranscriptQuery query, CancellationToken cancellationToken)
+    /// <summary>The caller's machines, most recently seen first.</summary>
+    public async Task<IReadOnlyList<Machine>> ListMachinesAsync(RegistryCaller caller, CancellationToken cancellationToken) =>
+        await _db.Machines.AsNoTracking().Where(m => m.OwnerId == caller.UserId).OrderByDescending(m => m.LastSeenAt).ToListAsync(cancellationToken);
+
+    /// <summary>The refusal of a <c>keyPrefix</c> that is too short or holds a character no key can.</summary>
+    public static readonly string InvalidKeyPrefix =
+        $"keyPrefix must be at least {TranscriptKeyPrefix.MinLength} of the characters a transcript key may hold: letters, digits, '.', '_' or '-'.";
+
+    /// <summary>Lists transcripts, most recently active first, or refuses a malformed key prefix or time.</summary>
+    public async Task<TranscriptResult<IReadOnlyList<TranscriptView>>> ListAsync(RegistryCaller caller, TranscriptListRequest request, CancellationToken cancellationToken)
+    {
+        TranscriptKeyPrefix? prefix = null;
+        if (request.KeyPrefix is not null && !TranscriptKeyPrefix.TryCreate(request.KeyPrefix, out prefix))
+            return TranscriptResult<IReadOnlyList<TranscriptView>>.Invalid(InvalidKeyPrefix);
+        if (!QueryTimestamp.TryParseUtc(request.Since, out var since))
+            return TranscriptResult<IReadOnlyList<TranscriptView>>.Invalid(QueryTimestamp.InvalidTitle("since"));
+        if (!QueryTimestamp.TryParseUtc(request.Before, out var before))
+            return TranscriptResult<IReadOnlyList<TranscriptView>>.Invalid(QueryTimestamp.InvalidTitle("before"));
+
+        var query = new TranscriptQuery(request.Kind, request.Harness, request.Machine, request.Project, since, before, request.Limit, prefix);
+        return TranscriptResult<IReadOnlyList<TranscriptView>>.Ok(await ListAsync(caller.UserId, query, cancellationToken));
+    }
+
+    private async Task<IReadOnlyList<TranscriptView>> ListAsync(Guid ownerId, TranscriptQuery query, CancellationToken cancellationToken)
     {
         var transcripts = _db.Transcripts.AsNoTracking().Where(t => t.OwnerId == ownerId && t.Kind == query.Kind);
 
@@ -346,8 +373,9 @@ public sealed class TranscriptService
 
     /// <summary>One transcript, with its subagents when it is a session.</summary>
     public async Task<TranscriptResult<(TranscriptView View, IReadOnlyList<TranscriptView> Subagents)>> GetAsync(
-        Guid ownerId, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+        RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (!HarnessId.TryCreate(harnessRaw, out var harness) || !TranscriptKey.TryCreate(keyRaw, out var key))
             return TranscriptResult<(TranscriptView, IReadOnlyList<TranscriptView>)>.NotFound();
 
@@ -374,8 +402,9 @@ public sealed class TranscriptService
     /// transcripts, skills and removed names are read.
     /// </remarks>
     public async Task<TranscriptResult<(Transcript Transcript, IReadOnlyList<SessionSkill> Skills)>> GetSkillsAsync(
-        Guid ownerId, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+        RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (!HarnessId.TryCreate(harnessRaw, out var harness) || !TranscriptKey.TryCreate(keyRaw, out var key))
             return TranscriptResult<(Transcript, IReadOnlyList<SessionSkill>)>.NotFound();
 
@@ -418,8 +447,9 @@ public sealed class TranscriptService
     /// session: for a subagent, the end of the session it ran in, since that is when its agents were backed up.
     /// </remarks>
     public async Task<TranscriptResult<(Transcript Transcript, IReadOnlyList<SessionAgent> Agents)>> GetAgentsAsync(
-        Guid ownerId, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+        RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (!HarnessId.TryCreate(harnessRaw, out var harness) || !TranscriptKey.TryCreate(keyRaw, out var key))
             return TranscriptResult<(Transcript, IReadOnlyList<SessionAgent>)>.NotFound();
 
@@ -484,8 +514,9 @@ public sealed class TranscriptService
     /// </para>
     /// <para>A subagent cannot be deleted alone, and another user's session is not found.</para>
     /// </remarks>
-    public async Task<TranscriptResult<int>> DeleteAsync(Guid ownerId, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+    public async Task<TranscriptResult<int>> DeleteAsync(RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (!HarnessId.TryCreate(harnessRaw, out var harness) || !TranscriptKey.TryCreate(keyRaw, out var key))
             return TranscriptResult<int>.NotFound();
 
@@ -546,8 +577,9 @@ public sealed class TranscriptService
 
     /// <summary>Finds a transcript and the chunks of its current revision, in order, for download.</summary>
     public async Task<(Transcript Transcript, IReadOnlyList<TranscriptChunk> Chunks)?> OpenAsync(
-        Guid ownerId, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+        RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (!HarnessId.TryCreate(harnessRaw, out var harness) || !TranscriptKey.TryCreate(keyRaw, out var key))
             return null;
 
@@ -697,6 +729,18 @@ public sealed class TranscriptService
 public sealed record RegisterTranscriptRequest(
     TranscriptKind Kind, string? ParentKey, Guid MachineId, string SourcePath, System.Text.Json.JsonElement? Metadata, ProjectFacts? Project = null);
 
+/// <summary>A transcript listing as a client asks for it, before its key prefix and times are read.</summary>
+/// <param name="Kind">Sessions or subagents.</param>
+/// <param name="Harness">Only this harness.</param>
+/// <param name="Machine">Only transcripts from this machine.</param>
+/// <param name="Project">Only this project: its id, or text its name contains.</param>
+/// <param name="Since">Only transcripts active at or after this ISO 8601 time.</param>
+/// <param name="Before">Only transcripts last active before this ISO 8601 time.</param>
+/// <param name="Limit">Page size; clamped to 1 to 200.</param>
+/// <param name="KeyPrefix">Only transcripts whose key starts with this.</param>
+public sealed record TranscriptListRequest(
+    TranscriptKind Kind, string? Harness, Guid? Machine, string? Project, string? Since, string? Before, int Limit, string? KeyPrefix);
+
 /// <summary>Filters for listing transcripts.</summary>
 /// <param name="Kind">Sessions or subagents.</param>
 /// <param name="Harness">Only this harness; <c>null</c> (or an invalid id) for any.</param>
@@ -715,7 +759,17 @@ public sealed record TranscriptQuery(
 /// <param name="Machine">The machine it came from, if still registered.</param>
 /// <param name="ProjectName">Its project's display name, or <c>null</c> while it is not filed under one.</param>
 /// <param name="SubagentCount">Subagent transcripts of a session.</param>
-public sealed record TranscriptView(Transcript Transcript, Machine? Machine, string? ProjectName, int SubagentCount);
+/// <remarks>
+/// <see cref="Title"/> and <see cref="FirstPrompt"/> are what every face shows: the summary's text with known secrets redacted.
+/// </remarks>
+public sealed record TranscriptView(Transcript Transcript, Machine? Machine, string? ProjectName, int SubagentCount)
+{
+    /// <summary>The session's title, or its first prompt when it has none, redacted.</summary>
+    public string? Title => SecretRedactor.RedactOrNull(Transcript.Summary.Title ?? Transcript.Summary.FirstPrompt);
+
+    /// <summary>The first prompt, redacted.</summary>
+    public string? FirstPrompt => SecretRedactor.RedactOrNull(Transcript.Summary.FirstPrompt);
+}
 
 /// <summary>Why a transcript operation did not succeed.</summary>
 public enum TranscriptFailure

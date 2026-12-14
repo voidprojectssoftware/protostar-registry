@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Agents;
@@ -23,13 +24,14 @@ public sealed class AgentChangeService
     public AgentChangeService(RegistryDbContext db) => _db = db;
 
     /// <summary>Renames the caller's agent <paramref name="name"/> to <paramref name="newName"/>, keeping its version history.</summary>
-    /// <param name="creatorId">The caller.</param>
+    /// <param name="caller">The caller.</param>
     /// <param name="projectId">The agent's project; <c>null</c> for the personal agent.</param>
     /// <param name="name">The agent's current name.</param>
     /// <param name="newName">The name it takes.</param>
     /// <param name="cancellationToken">Cancels the rename.</param>
-    public async Task<AgentChangeResult> RenameAsync(Guid creatorId, Guid? projectId, string name, string newName, CancellationToken cancellationToken)
+    public async Task<AgentChangeResult> RenameAsync(RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken)
     {
+        var creatorId = caller.UserId;
         var agent = await FindAsync(creatorId, projectId, name, cancellationToken);
         if (agent is null)
             return AgentChangeResult.Fail(AgentChangeError.NotFound, Missing(projectId, name));
@@ -73,13 +75,14 @@ public sealed class AgentChangeService
     }
 
     /// <summary>Deletes the caller's agent <paramref name="name"/> with every version and file it holds.</summary>
-    /// <param name="creatorId">The caller.</param>
+    /// <param name="caller">The caller.</param>
     /// <param name="projectId">The agent's project; <c>null</c> for the personal agent.</param>
     /// <param name="name">The agent's name.</param>
     /// <param name="cancellationToken">Cancels the delete.</param>
     /// <remarks>The versions are not loaded: the database cascades them from the agent row in the same statement.</remarks>
-    public async Task<AgentChangeResult> DeleteAsync(Guid creatorId, Guid? projectId, string name, CancellationToken cancellationToken)
+    public async Task<AgentChangeResult> DeleteAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
     {
+        var creatorId = caller.UserId;
         var agent = await FindAsync(creatorId, projectId, name, cancellationToken);
         if (agent is null)
             return AgentChangeResult.Fail(AgentChangeError.NotFound, Missing(projectId, name));

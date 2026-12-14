@@ -1,10 +1,8 @@
 using System.ComponentModel;
 using System.Security.Claims;
-using OpenIddict.Abstractions;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Skills;
-using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Protostar.Registry.Api.Clusters;
 
@@ -91,55 +89,54 @@ public static class ClusterEndpoints
     }
 
     private static async Task<IResult> ListAsync(ClaimsPrincipal user, ClusterService service, CancellationToken cancellationToken) =>
-        TryGetOwner(user, out var ownerId)
-            ? Results.Ok((await service.ListAsync(ownerId, cancellationToken)).Select(ClusterResponse.From).ToArray())
+        RegistryCaller.From(user) is { } caller
+            ? Results.Ok((await service.ListAsync(caller, cancellationToken)).Select(ClusterResponse.From).ToArray())
             : Results.Unauthorized();
 
     private static async Task<IResult> GetAsync(
         [Description("The cluster's name.")] string name, ClaimsPrincipal user, ClusterService service, CancellationToken cancellationToken) =>
-        TryGetOwner(user, out var ownerId)
-            ? ToResult(await service.GetAsync(ownerId, name, cancellationToken))
+        RegistryCaller.From(user) is { } caller
+            ? ToResult(await service.GetAsync(caller, name, cancellationToken))
             : Results.Unauthorized();
 
     private static async Task<IResult> CreateAsync(CreateClusterRequest request, ClaimsPrincipal user, ClusterService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
-        var result = await service.CreateAsync(ownerId, request.Name, cancellationToken);
+        var result = await service.CreateAsync(caller, request.Name, cancellationToken);
         return result.Cluster is { } cluster ? Results.Created($"/v1/clusters/{cluster.Name}", ClusterResponse.From(cluster)) : ToResult(result);
     }
 
     private static async Task<IResult> RenameAsync(
         [Description("The cluster's current name.")] string name, RenameClusterRequest request, ClaimsPrincipal user, ClusterService service, CancellationToken cancellationToken) =>
-        TryGetOwner(user, out var ownerId)
-            ? ToResult(await service.RenameAsync(ownerId, name, request.NewName, cancellationToken))
+        RegistryCaller.From(user) is { } caller
+            ? ToResult(await service.RenameAsync(caller, name, request.NewName, cancellationToken))
             : Results.Unauthorized();
 
     private static async Task<IResult> DeleteAsync(
         [Description("The cluster's name.")] string name, ClaimsPrincipal user, ClusterService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
-        return await service.DeleteAsync(ownerId, name, cancellationToken) ? Results.NoContent() : ToResult(ClusterResult.NotFound(name));
+        var result = await service.DeleteAsync(caller, name, cancellationToken);
+        return result.Error is null ? Results.NoContent() : ToResult(result);
     }
 
     private static Task<IResult> AddAsync(
         [Description("The cluster's name.")] string name, ClusterMembersRequest request, ClaimsPrincipal user, ClusterService service, CancellationToken cancellationToken) =>
-        ChangeAsync(request, user, (ownerId, items) => service.AddAsync(ownerId, name, items, cancellationToken));
+        ChangeAsync(user, caller => service.AddAsync(caller, name, request.Items, cancellationToken));
 
     private static Task<IResult> RemoveAsync(
         [Description("The cluster's name.")] string name, ClusterMembersRequest request, ClaimsPrincipal user, ClusterService service, CancellationToken cancellationToken) =>
-        ChangeAsync(request, user, (ownerId, items) => service.RemoveAsync(ownerId, name, items, cancellationToken));
+        ChangeAsync(user, caller => service.RemoveAsync(caller, name, request.Items, cancellationToken));
 
     private static async Task<IResult> ChangeAsync(
-        ClusterMembersRequest request, ClaimsPrincipal user, Func<Guid, IReadOnlyList<ClusterItemReference>, Task<ClusterResult>> change)
+        ClaimsPrincipal user, Func<RegistryCaller, Task<ClusterResult>> change)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
-        if (request.Items is not { Count: > 0 } items || items.Any(i => string.IsNullOrWhiteSpace(i?.Name)))
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Name at least one item, each with a name.");
 
-        var result = await change(ownerId, items.Select(i => new ClusterItemReference(i!.Kind, i.Name!)).ToList());
+        var result = await change(caller);
         return result.Cluster is { } cluster
             ? Results.Ok(new ClusterChangeResponse(
                 ClusterResponse.From(cluster),
@@ -173,9 +170,6 @@ public static class ClusterEndpoints
             }
             : null);
     }
-
-    private static bool TryGetOwner(ClaimsPrincipal user, out Guid ownerId) =>
-        Guid.TryParse(user.GetClaim(Claims.Subject), out ownerId);
 }
 
 /// <summary>Problem <c>type</c> URIs of the cluster API; clients branch on these, never on the title.</summary>

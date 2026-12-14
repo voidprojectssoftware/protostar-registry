@@ -1,7 +1,7 @@
 # 0007. Resources and their rules live in the registry; the CLI and a registry-hosted MCP server are equal clients
 
-- **Status:** Proposed 2026-12-13. The direction is the owner's (#120); the orchestrator's reading of it and four parts
-  wait on the owner (see "Open owner questions").
+- **Status:** Accepted 2026-12-13. The direction is the owner's (#120); the owner answered the four questions on
+  2026-12-13, recorded in #120 and in "Owner decisions" below. Question 3 went against the recommendation.
 - **Date:** 2026-12-13
 - **Issue:** #120 (epic E10). Supersedes CLI ADR 0001 (a local, read-only MCP server) once story 10.12 lands. Answers
   registry ADR 0004 open question 1 ("may the MCP server publish a configuration?") with yes. Replaces the sentence
@@ -305,7 +305,7 @@ Stories filed with this record, as sub-issues of #120. "Depends on" is the order
 
 | Story | Issue | What | Depends on |
 |---|---|---|---|
-| 10.1 | #126 | Every rule sits behind an application service; one `RegistryCaller` for endpoints and tools (enabler) | nothing (waits on owner question 1) |
+| 10.1 | #126 | Every rule sits behind an application service; one `RegistryCaller` for endpoints and tools (enabler) | nothing |
 | 10.2 | #127 | `/mcp` over Streamable HTTP, registry access tokens, read/write classification failing closed, the seven existing read tools ported, `mcp-endpoint` | 10.1 |
 | 10.3 | #128 | Sign in from Claude Code: Protected Resource Metadata, audience-bound OpenIddict tokens, the `protostar-mcp` client, scope step-up | 10.2 |
 | 10.4 | #129 | Skills, agents and memory tools, with edits applied to stored bytes | 10.2 |
@@ -315,9 +315,9 @@ Stories filed with this record, as sub-issues of #120. "Depends on" is the order
 | 10.8 | #132 | The registry answers a skill or agent copy's sync state, rewrites `name:` on rename, one name and ambiguity rule, templates (enabler) | 10.1 |
 | 10.9 | #133 | The registry answers memory's base relation, project filters, limits and what a cluster covers (enabler) | 10.1 |
 | 10.10 | protostar-cli#225 | The CLI asks instead of deciding, and deletes its copies of those rules (enabler) | 10.8, 10.9 |
-| 10.11 | #134 | A delete preview for every resource; destructive tools with `confirm` | 10.4, 10.5 (tools wait on owner question 2) |
+| 10.11 | #134 | A delete preview for every resource; destructive tools with `confirm` | 10.4, 10.5 |
 | 10.12 | protostar-cli#226 | `protostar mcp` becomes a proxy to `/mcp`; CLI ADR 0001 superseded | 10.3 |
-| 10.13 | #135 | CIMD and a consent page (parked) | 10.3 (waits on owner question 3) |
+| 10.13 | #135 | CIMD and a consent page (no longer parked: owner question 3 answered yes, claude.ai is a target client) | 10.3 |
 
 10.2 to 10.5 give agents parity; 10.8 to 10.10 move the rules; 10.6, 10.7 and 10.11 are where E4 and E8 meet E10.
 
@@ -372,7 +372,28 @@ Stories filed with this record, as sub-issues of #120. "Depends on" is the order
 - A session's transcript can be read by range from the object store, so a page of `get_session` need not re-read from
   the start. If not, the server keeps CLI ADR 0001's re-read.
 
-## Open owner questions
+## Owner decisions
+
+All four answered by the owner on 2026-12-13, in chat, recorded by the orchestrator in #120. The questions and the
+recommendations they answered are kept below under "Open owner questions (as asked)".
+
+1. **The reading of #120 is confirmed, and the machine side of the boundary is named "harness translation".** The
+   owner: "yes, you are correct. The exception to that is the translation happens in the CLI for the given harness. So
+   right now we just have Claude, so the CLI is responsible for taking that into the resources as described by the
+   registry." So what stays in the CLI is **harness translation**: the CLI turns a harness's files (Claude Code today)
+   into the registry's resource shapes and back. Redaction before upload is part of that translation. The left column
+   of "The boundary: what stays on the machine" is harness translation.
+2. **Destructive tools belong in MCP: yes.** The owner: "the agents can delete through the MCP as well." Story 10.11
+   (#134) builds them as recommended, with a `confirm` naming the item in full.
+3. **Clients: not only the seeded one. This goes against the recommendation** (the seeded `protostar-mcp` client only,
+   CIMD parked). The owner: "The point of the MCP server is that things such as claude.ai that don't have access to the
+   CLI tool could use them. So yes, we want them to be able to use it." Consequences: story 10.13 (#135, connect any MCP
+   client, with a consent page) is no longer parked; claude.ai as a connector is a target client; and story 10.3
+   (#128)'s sign-in design must work for it. The tradeoff, a consent page and client registration to build and
+   secure, is seen and accepted.
+4. **No machine-acting tools in the CLI's proxy: agreed**, as recommended.
+
+## Open owner questions (as asked)
 
 **1. Is the orchestrator's reading of #120 right?** Resources and rules in the registry; the MCP server moves into the
 registry as a remote endpoint; feature parity including writes.

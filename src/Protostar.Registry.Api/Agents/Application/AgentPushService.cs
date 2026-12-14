@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Protostar.Registry.Api.Common;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Projects;
 using Protostar.Registry.Api.Skills;
@@ -29,6 +30,23 @@ public sealed class AgentPushService
         _projects = projects;
     }
 
+    /// <summary>Pushes one agent file for <paramref name="caller"/>, its optional fields as the client sent them.</summary>
+    /// <param name="caller">Who pushes; the agent's creator.</param>
+    /// <param name="fields">The push's project, base version and machine.</param>
+    /// <param name="files">The upload's files: exactly one, its path relative to the agents folder.</param>
+    /// <param name="cancellationToken">Cancels the push.</param>
+    public async Task<AgentPushResult> PushAsync(
+        RegistryCaller caller, PushFields fields, IReadOnlyList<AgentFileUpload> files, CancellationToken cancellationToken)
+    {
+        var (read, problem) = fields.Read();
+        if (read is null)
+            return AgentPushResult.Failed(null, AgentPushError.InvalidFields, problem!);
+        if (files.Count != 1)
+            return AgentPushResult.Failed(null, AgentPushError.NotOneFile, $"An agent push carries exactly one file part; this one had {files.Count}.");
+
+        return await PushAsync(caller.UserId, read.Project, files[0].RelativePath, files[0].Content, read.BaseVersion, read.PushedFrom, cancellationToken);
+    }
+
     /// <summary>Pushes one agent file for <paramref name="creatorId"/> (the authenticated caller).</summary>
     /// <param name="creatorId">The authenticated caller.</param>
     /// <param name="project">The project folder a project agent lives in; <c>null</c> for a personal agent.</param>
@@ -37,7 +55,7 @@ public sealed class AgentPushService
     /// <param name="baseVersion">The version the pusher's copy was based on (0 for none); <c>null</c> when it does not say.</param>
     /// <param name="pushedFrom">The machine the push came from, kept on a new version; <c>null</c> when the client does not say.</param>
     /// <param name="cancellationToken">Cancels the push.</param>
-    public async Task<AgentPushResult> PushAsync(
+    private async Task<AgentPushResult> PushAsync(
         Guid creatorId, ProjectFolderRequest? project, string relativePath, byte[] content, int? baseVersion, Guid? pushedFrom,
         CancellationToken cancellationToken)
     {

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Skills;
@@ -23,13 +24,14 @@ public sealed class SkillChangeService
     public SkillChangeService(RegistryDbContext db) => _db = db;
 
     /// <summary>Renames the caller's skill <paramref name="name"/> to <paramref name="newName"/>, keeping its version history.</summary>
-    /// <param name="creatorId">The caller.</param>
+    /// <param name="caller">The caller.</param>
     /// <param name="projectId">The skill's project; <c>null</c> for the global skill.</param>
     /// <param name="name">The skill's current name.</param>
     /// <param name="newName">The name it takes.</param>
     /// <param name="cancellationToken">Cancels the rename.</param>
-    public async Task<SkillChangeResult> RenameAsync(Guid creatorId, Guid? projectId, string name, string newName, CancellationToken cancellationToken)
+    public async Task<SkillChangeResult> RenameAsync(RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken)
     {
+        var creatorId = caller.UserId;
         var skill = await FindAsync(creatorId, projectId, name, cancellationToken);
         if (skill is null)
             return SkillChangeResult.Fail(SkillChangeError.NotFound, Missing(projectId, name));
@@ -73,13 +75,14 @@ public sealed class SkillChangeService
     }
 
     /// <summary>Deletes the caller's skill <paramref name="name"/> with every version and file it holds.</summary>
-    /// <param name="creatorId">The caller.</param>
+    /// <param name="caller">The caller.</param>
     /// <param name="projectId">The skill's project; <c>null</c> for the global skill.</param>
     /// <param name="name">The skill's name.</param>
     /// <param name="cancellationToken">Cancels the delete.</param>
     /// <remarks>The versions and files are not loaded: the database cascades them from the skill row in the same statement.</remarks>
-    public async Task<SkillChangeResult> DeleteAsync(Guid creatorId, Guid? projectId, string name, CancellationToken cancellationToken)
+    public async Task<SkillChangeResult> DeleteAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
     {
+        var creatorId = caller.UserId;
         var skill = await FindAsync(creatorId, projectId, name, cancellationToken);
         if (skill is null)
             return SkillChangeResult.Fail(SkillChangeError.NotFound, Missing(projectId, name));
