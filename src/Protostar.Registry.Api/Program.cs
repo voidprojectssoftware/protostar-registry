@@ -108,6 +108,7 @@ builder.Services.AddScoped<AgentQueryService>();
 builder.Services.AddScoped<AgentChangeService>();
 builder.Services.AddScoped<ClusterService>();
 builder.Services.AddScoped<SnapshotService>();
+builder.Services.AddScoped<ConfigurationDiffService>();
 
 // Sessions: transcript bookkeeping in Postgres, transcript bytes in any S3-compatible object store
 // (RustFS under Aspire, which sets ObjectStore__* for the API).

@@ -35,6 +35,26 @@ public static class SnapshotEndpoints
         is refused with 413. A 400 with problem `type` `{{SessionProblemTypes.UnknownMachine}}` means `machineId` is not registered.
         """;
 
+    private static readonly string DiffDescription =
+        $$"""
+        Compares two configuration documents entry by entry and stores nothing. Each of `left` and `right` is a `machineId` of the
+        caller's, with either an optional `version` (that machine's stored snapshot, the current version when left out) or a
+        `document` sent as a push sends it (that machine's setup as it is now). A sent document is checked as a push is,
+        refused the same way (400 `{{ConfigurationProblemTypes.Secret}}`, 413), and never stored. `harness` defaults to
+        `{{DefaultHarness}}`.
+
+        `equal` counts the entries both sides have with the same value; they are not listed. `entries` lists the rest by key,
+        each with `change` `{{EntryChange.OnlyLeft}}`, `{{EntryChange.OnlyRight}}` or `{{EntryChange.Changed}}` and the `left` and
+        `right` entry (redacted, without file bytes; `null` on the side that lacks it). Home folders are stored as `~`, so they
+        never differ. A held-back value compares by name only. A file that is UTF-8 text of at most
+        {{ConfigurationDiff.MaxTextDiffBytes / 1024}} KiB on both sides carries a unified `textDiff`. `machineSpecific` lists, per
+        `side`, what in that side's value is tied to its machine compared with the other: a path outside the home folder, a
+        Windows drive path, a shell script against a Windows machine, a PowerShell script against any other.
+
+        404 `{{ConfigurationProblemTypes.UnknownSnapshot}}` when a side names a snapshot or version the caller does not have; 400
+        `{{SessionProblemTypes.UnknownMachine}}` when a sent document's machine is not registered.
+        """;
+
     public static void MapSnapshotEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/v1/snapshots")
@@ -78,6 +98,18 @@ public static class SnapshotEndpoints
             .Produces<SnapshotContentResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
+
+        group.MapPost("/diff", DiffAsync)
+            .AllowReadOnlyTokens()
+            .WithName("DiffSnapshots")
+            .WithSummary("Compare two machines' setups")
+            .WithDescription(DiffDescription)
+            .WithMetadata(new RequestSizeLimitAttribute(UploadMaxBytes))
+            .Produces<ConfigurationDiffResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
 
         group.MapDelete("/{machineId:guid}", DeleteAsync)
             .WithName("DeleteSnapshot")
@@ -151,6 +183,45 @@ public static class SnapshotEndpoints
             content.Redacted, content.Document));
     }
 
+    private static async Task<IResult> DiffAsync(
+        ConfigurationDiffRequest request, ClaimsPrincipal user, ConfigurationDiffService diffs, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await diffs.DiffAsync(caller, request.Harness, Side(request.Left), Side(request.Right), cancellationToken);
+        if (result.Value is { } outcome)
+        {
+            return Results.Ok(new ConfigurationDiffResponse(
+                outcome.Harness, SideResponse(outcome.Left), SideResponse(outcome.Right), outcome.Diff.Equal,
+                outcome.Diff.Entries.Select(e => new EntryDifferenceResponse(
+                    e.Key, e.Kind, e.Change, e.Left, e.Right, e.TextDiff,
+                    e.MachineSpecific.Select(m => new MachineSpecificResponse(m.Side, m.Reason)).ToArray())).ToArray()));
+        }
+
+        return result.Error switch
+        {
+            ConfigurationDiffError.UnknownSnapshot =>
+                Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: ConfigurationProblemTypes.UnknownSnapshot),
+            ConfigurationDiffError.UnknownMachine =>
+                Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message, type: SessionProblemTypes.UnknownMachine),
+            ConfigurationDiffError.Secret => Results.Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: result.Message,
+                type: ConfigurationProblemTypes.Secret,
+                extensions: new Dictionary<string, object?> { ["secrets"] = result.Secrets.Select(s => new { key = s.Key, type = s.Type }).ToArray() }),
+            ConfigurationDiffError.TooLarge =>
+                Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: result.Message, type: ConfigurationProblemTypes.TooLarge),
+            _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message, type: ConfigurationProblemTypes.Invalid),
+        };
+
+        static ConfigurationDiffRequestSide? Side(ConfigurationDiffSideRequest? side) =>
+            side is null ? null : new ConfigurationDiffRequestSide(side.MachineId, side.Version, side.Document);
+
+        static ConfigurationDiffSideResponse SideResponse(ConfigurationDiffSideDescription side) =>
+            new(side.MachineId, side.MachineName, side.OperatingSystem, side.Version);
+    }
+
     private static async Task<IResult> DeleteAsync(
         Guid machineId, [FromQuery] string? harness, ClaimsPrincipal user, SnapshotService snapshots, CancellationToken cancellationToken)
     {
@@ -200,3 +271,23 @@ public sealed record SnapshotListItem(
 public sealed record SnapshotContentResponse(
     Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, DateTimeOffset PushedAt, bool Redacted,
     JsonObject Document);
+
+/// <summary>The JSON body of a diff: two sides and the harness.</summary>
+public sealed record ConfigurationDiffRequest(string? Harness, ConfigurationDiffSideRequest? Left, ConfigurationDiffSideRequest? Right);
+
+/// <summary>One side of a diff: a machine, with a stored <c>version</c> or a <c>document</c> as it is now.</summary>
+public sealed record ConfigurationDiffSideRequest(Guid? MachineId, int? Version, JsonNode? Document);
+
+/// <summary>The JSON shape returned by a diff.</summary>
+public sealed record ConfigurationDiffResponse(
+    string Harness, ConfigurationDiffSideResponse Left, ConfigurationDiffSideResponse Right, int Equal, IReadOnlyList<EntryDifferenceResponse> Entries);
+
+/// <summary>A side of a diff; <c>version</c> is <c>null</c> for a document sent as it is now.</summary>
+public sealed record ConfigurationDiffSideResponse(Guid MachineId, string MachineName, string OperatingSystem, int? Version);
+
+/// <summary>One entry that is on one side only, or differs.</summary>
+public sealed record EntryDifferenceResponse(
+    string Key, string Kind, string Change, JsonObject? Left, JsonObject? Right, string? TextDiff, IReadOnlyList<MachineSpecificResponse> MachineSpecific);
+
+/// <summary>What in one side's value is tied to its machine.</summary>
+public sealed record MachineSpecificResponse(string Side, string Reason);

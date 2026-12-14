@@ -218,6 +218,15 @@ internal static class ApiCapabilities
     /// </summary>
     public const string McpEndpoint = "mcp-endpoint";
 
+    /// <summary>
+    /// Configuration diff (ADR 0004, ADR 0007): <c>POST /v1/snapshots/diff</c> compares two sides entry by entry and stores nothing.
+    /// A side is a <c>machineId</c> with an optional <c>version</c> (a stored snapshot) or a <c>document</c> (that machine as it is
+    /// now, checked as a push is). The answer counts <c>equal</c> entries and lists the rest with <c>change</c> <c>only-left</c>,
+    /// <c>only-right</c> or <c>changed</c>, both entries redacted, a <c>textDiff</c> for small text files, and <c>machineSpecific</c>
+    /// marks. Read-only tokens may diff.
+    /// </summary>
+    public const string ConfigDiff = "config-diff";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -239,5 +248,6 @@ internal static class ApiCapabilities
         ConfigSnapshots,
         MemoryStandIn,
         McpEndpoint,
+        ConfigDiff,
     ];
 }

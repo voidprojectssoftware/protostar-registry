@@ -113,10 +113,28 @@ public sealed class SnapshotService
     public async Task<SnapshotLookup<SnapshotContent>> GetContentAsync(
         RegistryCaller caller, Guid machineId, string? harness, int? version, bool redacted, CancellationToken cancellationToken)
     {
+        var found = await FindVersionAsync(caller, machineId, harness, version, cancellationToken);
+        if (found.Value is not { } stored)
+            return SnapshotLookup<SnapshotContent>.NotFound(found.Missing!);
+
+        return SnapshotLookup<SnapshotContent>.Found(new SnapshotContent(
+            machineId, stored.MachineName, stored.OperatingSystem, stored.Document.Harness, stored.Version, stored.Document.Hash.Value, stored.PushedAt,
+            redacted, stored.Document.ToJson(stored.Files, redacted)));
+    }
+
+    /// <summary>One version of the caller's snapshot of <paramref name="machineId"/> with its files and machine, or why there is none.</summary>
+    /// <param name="caller">Who reads; only their own snapshots are found.</param>
+    /// <param name="machineId">The machine.</param>
+    /// <param name="harness">The harness; <c>null</c> for <see cref="DefaultHarness"/>.</param>
+    /// <param name="version">The version number; <c>null</c> for the current version.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    public async Task<SnapshotLookup<StoredSnapshotVersion>> FindVersionAsync(
+        RegistryCaller caller, Guid machineId, string? harness, int? version, CancellationToken cancellationToken)
+    {
         var ownerId = caller.UserId;
         harness ??= DefaultHarness;
         var what = version is { } v ? $"version {v} of a snapshot" : "snapshot";
-        var missing = SnapshotLookup<SnapshotContent>.NotFound($"You have no {what} of machine {machineId} for {harness}.");
+        var missing = SnapshotLookup<StoredSnapshotVersion>.NotFound($"You have no {what} of machine {machineId} for {harness}.");
 
         var snapshot = await _db.MachineSnapshots.AsNoTracking()
             .Where(s => s.OwnerId == ownerId && s.MachineId == machineId && s.Harness == harness && s.CurrentVersionNumber > 0)
@@ -133,9 +151,8 @@ public sealed class SnapshotService
             return missing;
 
         var files = found.Files.ToDictionary(f => f.Key, f => f.Content, StringComparer.Ordinal);
-        return SnapshotLookup<SnapshotContent>.Found(new SnapshotContent(
-            machineId, snapshot.Name, snapshot.OperatingSystem, harness, found.VersionNumber, found.DocumentHash.Value, found.PushedAt, redacted,
-            found.ToDocument().ToJson(files, redacted)));
+        return SnapshotLookup<StoredSnapshotVersion>.Found(
+            new StoredSnapshotVersion(machineId, snapshot.Name, snapshot.OperatingSystem, found.VersionNumber, found.PushedAt, found.ToDocument(), files));
     }
 
     /// <summary>Deletes the caller's snapshot of <paramref name="machineId"/> for <paramref name="harness"/> with every version, or says there is none.</summary>
@@ -197,6 +214,11 @@ public sealed record SnapshotLookup<T>(T? Value, string? Missing)
 /// <summary>One snapshot in the caller's list, described by its current version.</summary>
 public sealed record SnapshotSummary(
     Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, int Entries, long Size, DateTimeOffset PushedAt);
+
+/// <summary>One stored version of a snapshot: its machine, its document and its files' bytes by entry key.</summary>
+public sealed record StoredSnapshotVersion(
+    Guid MachineId, string MachineName, string OperatingSystem, int Version, DateTimeOffset PushedAt, ConfigurationDocument Document,
+    IReadOnlyDictionary<string, byte[]> Files);
 
 /// <summary>One version of a snapshot with its document; file entries carry their bytes as base64 <c>content</c>.</summary>
 public sealed record SnapshotContent(
