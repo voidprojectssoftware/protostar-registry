@@ -1,12 +1,10 @@
 using System.Security.Claims;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc;
-using OpenIddict.Abstractions;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Sessions;
 using Protostar.Registry.Api.Skills;
-using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Protostar.Registry.Api.Configurations;
 
@@ -14,8 +12,7 @@ namespace Protostar.Registry.Api.Configurations;
 /// <remarks>Every endpoint acts on the caller's own data only. The handlers stay thin; <see cref="SnapshotService"/> does the work.</remarks>
 public static class SnapshotEndpoints
 {
-    /// <summary>The harness a read or delete means when it names none.</summary>
-    public const string DefaultHarness = "claude-code";
+    private const string DefaultHarness = SnapshotService.DefaultHarness;
 
     // The largest document, its files as base64 (4/3 of their bytes), and the JSON around them.
     private const long UploadMaxBytes = (ConfigurationSizePolicy.MaxDocumentBytes * 4 / 3) + (1024 * 1024);
@@ -96,22 +93,19 @@ public static class SnapshotEndpoints
 
     private static async Task<IResult> PushAsync(SnapshotPushRequest request, ClaimsPrincipal user, SnapshotService snapshots, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
-        if (request.MachineId is not { } machineId || machineId == Guid.Empty)
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "machineId must be the pushing machine's id, a GUID.");
 
-        var result = await snapshots.PushAsync(ownerId, machineId, request.Harness, request.Document, cancellationToken);
-        if (result.Error is null)
+        var result = await snapshots.PushAsync(caller, request.MachineId, request.Harness, request.Document, cancellationToken);
+        if (result.Pushed is { } pushed)
         {
-            var response = new SnapshotPushResponse(
-                result.Created ? "created" : "unchanged", machineId, result.Document!.Harness, result.Version!.Value, result.Document.Hash.Value,
-                result.Document.EntryCount);
-            return result.Created ? Results.Created($"/v1/snapshots/{machineId}/content", response) : Results.Ok(response);
+            var response = new SnapshotPushResponse(result.Created ? "created" : "unchanged", pushed.MachineId, pushed.Harness, pushed.Version, pushed.DocumentHash, pushed.Entries);
+            return result.Created ? Results.Created($"/v1/snapshots/{pushed.MachineId}/content", response) : Results.Ok(response);
         }
 
         return result switch
         {
+            { Error: SnapshotPushError.MissingMachine } => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
             { Error: SnapshotPushError.UnknownMachine } =>
                 Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message, type: SessionProblemTypes.UnknownMachine),
             { Refusal: ConfigurationDocumentRefusal.Secret } => Results.Problem(
@@ -127,10 +121,10 @@ public static class SnapshotEndpoints
 
     private static async Task<IResult> ListAsync(ClaimsPrincipal user, SnapshotService snapshots, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var list = await snapshots.ListAsync(ownerId, cancellationToken);
+        var list = await snapshots.ListAsync(caller, cancellationToken);
         return Results.Ok(new SnapshotListResponse(list
             .Select(s => new SnapshotListItem(s.MachineId, s.MachineName, s.OperatingSystem, s.Harness, s.Version, s.DocumentHash, s.Entries, s.Size, s.PushedAt))
             .ToArray()));
@@ -145,17 +139,12 @@ public static class SnapshotEndpoints
         SnapshotService snapshots,
         CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var content = await snapshots.GetContentAsync(ownerId, machineId, harness ?? DefaultHarness, version, redacted ?? false, cancellationToken);
-        if (content is null)
-        {
-            var what = version is { } v ? $"version {v} of a snapshot" : "snapshot";
-            return Results.Problem(
-                statusCode: StatusCodes.Status404NotFound, title: $"You have no {what} of machine {machineId} for {harness ?? DefaultHarness}.",
-                type: ConfigurationProblemTypes.UnknownSnapshot);
-        }
+        var found = await snapshots.GetContentAsync(caller, machineId, harness, version, redacted ?? false, cancellationToken);
+        if (found.Value is not { } content)
+            return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: found.Missing, type: ConfigurationProblemTypes.UnknownSnapshot);
 
         return Results.Ok(new SnapshotContentResponse(
             content.MachineId, content.MachineName, content.OperatingSystem, content.Harness, content.Version, content.DocumentHash, content.PushedAt,
@@ -165,18 +154,14 @@ public static class SnapshotEndpoints
     private static async Task<IResult> DeleteAsync(
         Guid machineId, [FromQuery] string? harness, ClaimsPrincipal user, SnapshotService snapshots, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        return await snapshots.DeleteAsync(ownerId, machineId, harness ?? DefaultHarness, cancellationToken)
+        var deleted = await snapshots.DeleteAsync(caller, machineId, harness, cancellationToken);
+        return deleted.Missing is null
             ? Results.NoContent()
-            : Results.Problem(
-                statusCode: StatusCodes.Status404NotFound, title: $"You have no snapshot of machine {machineId} for {harness ?? DefaultHarness}.",
-                type: ConfigurationProblemTypes.UnknownSnapshot);
+            : Results.Problem(statusCode: StatusCodes.Status404NotFound, title: deleted.Missing, type: ConfigurationProblemTypes.UnknownSnapshot);
     }
-
-    private static bool TryGetOwner(ClaimsPrincipal user, out Guid ownerId) =>
-        Guid.TryParse(user.GetClaim(Claims.Subject), out ownerId);
 }
 
 /// <summary>Problem <c>type</c> URIs for configuration refusals; clients branch on these, never on the title.</summary>

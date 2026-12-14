@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Configurations;
@@ -13,9 +14,12 @@ public sealed class SnapshotService
 
     public SnapshotService(RegistryDbContext db) => _db = db;
 
+    /// <summary>The harness a read or delete means when it names none.</summary>
+    public const string DefaultHarness = "claude-code";
+
     /// <summary>Validates <paramref name="document"/> and records it as <paramref name="machineId"/>'s snapshot for its harness.</summary>
-    /// <param name="ownerId">The caller.</param>
-    /// <param name="machineId">One of the caller's registered machines.</param>
+    /// <param name="caller">Who pushes; the snapshot is theirs.</param>
+    /// <param name="machineId">One of the caller's registered machines, as the request names it; <c>null</c> or empty is refused.</param>
     /// <param name="harness">The harness the request names; <c>null</c> to take the document's. Must match it.</param>
     /// <param name="document">The document as sent.</param>
     /// <param name="cancellationToken">Cancels the push.</param>
@@ -23,8 +27,13 @@ public sealed class SnapshotService
     /// Two pushes of one machine racing for the same version number, or for its first snapshot, are decided by the unique
     /// indexes. The loser tries once more over what the winner saved, which turns an identical document into unchanged.
     /// </remarks>
-    public async Task<SnapshotPushResult> PushAsync(Guid ownerId, Guid machineId, string? harness, JsonNode? document, CancellationToken cancellationToken)
+    public async Task<SnapshotPushResult> PushAsync(
+        RegistryCaller caller, Guid? requestedMachineId, string? harness, JsonNode? document, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
+        if (requestedMachineId is not { } machineId || machineId == Guid.Empty)
+            return SnapshotPushResult.MissingMachine("machineId must be the pushing machine's id, a GUID.");
+
         var parsed = ConfigurationDocument.Parse(document);
         if (parsed.Document is not { } parsedDocument)
             return SnapshotPushResult.Refused(parsed.Refusal!.Value, parsed.Problem!, parsed.Secrets);
@@ -48,14 +57,14 @@ public sealed class SnapshotService
 
             var outcome = snapshot.Push(ownerId, parsedDocument, parsed.Files, now);
             if (!outcome.Created)
-                return SnapshotPushResult.Stored(false, outcome.Version, parsedDocument);
+                return SnapshotPushResult.Stored(false, machineId, outcome.Version, parsedDocument);
 
             _db.Add(snapshot.Versions.Single());
             machine.Seen(now);
             try
             {
                 await _db.SaveChangesRacingAsync(cancellationToken);
-                return SnapshotPushResult.Stored(true, outcome.Version, parsedDocument);
+                return SnapshotPushResult.Stored(true, machineId, outcome.Version, parsedDocument);
             }
             catch (DbUpdateException ex) when (attempt == 1 && ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
@@ -66,8 +75,9 @@ public sealed class SnapshotService
     }
 
     /// <summary>The caller's snapshots, each with its machine and current version, ordered by machine name.</summary>
-    public async Task<IReadOnlyList<SnapshotSummary>> ListAsync(Guid ownerId, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<SnapshotSummary>> ListAsync(RegistryCaller caller, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         var rows = await _db.MachineSnapshots.AsNoTracking()
             .Where(s => s.OwnerId == ownerId && s.CurrentVersionNumber > 0)
             .Join(_db.Machines, s => new { s.OwnerId, Id = s.MachineId }, m => new { m.OwnerId, m.Id }, (s, m) => new { Snapshot = s, Machine = m })
@@ -93,47 +103,62 @@ public sealed class SnapshotService
             .ToList();
     }
 
-    /// <summary>One version of the caller's snapshot of <paramref name="machineId"/>, with its files; <c>null</c> when there is none.</summary>
-    /// <param name="ownerId">The caller.</param>
+    /// <summary>One version of the caller's snapshot of <paramref name="machineId"/>, with its files, or why there is none.</summary>
+    /// <param name="caller">Who reads; only their own snapshots are found.</param>
     /// <param name="machineId">The machine.</param>
-    /// <param name="harness">The harness.</param>
+    /// <param name="harness">The harness; <c>null</c> for <see cref="DefaultHarness"/>.</param>
     /// <param name="version">The version number; <c>null</c> for the current version.</param>
     /// <param name="redacted">Pass every value and file through the secret patterns, as <see cref="ConfigurationDocument.ToJson"/> describes.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
-    public async Task<SnapshotContent?> GetContentAsync(
-        Guid ownerId, Guid machineId, string harness, int? version, bool redacted, CancellationToken cancellationToken)
+    public async Task<SnapshotLookup<SnapshotContent>> GetContentAsync(
+        RegistryCaller caller, Guid machineId, string? harness, int? version, bool redacted, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
+        harness ??= DefaultHarness;
+        var what = version is { } v ? $"version {v} of a snapshot" : "snapshot";
+        var missing = SnapshotLookup<SnapshotContent>.NotFound($"You have no {what} of machine {machineId} for {harness}.");
+
         var snapshot = await _db.MachineSnapshots.AsNoTracking()
             .Where(s => s.OwnerId == ownerId && s.MachineId == machineId && s.Harness == harness && s.CurrentVersionNumber > 0)
             .Join(_db.Machines, s => new { s.OwnerId, Id = s.MachineId }, m => new { m.OwnerId, m.Id }, (s, m) => new { s.Id, s.CurrentVersionNumber, m.Name, m.OperatingSystem })
             .FirstOrDefaultAsync(cancellationToken);
         if (snapshot is null)
-            return null;
+            return missing;
 
         var number = version ?? snapshot.CurrentVersionNumber;
         var found = await _db.MachineSnapshotVersions.AsNoTracking()
             .Include(v => v.Files)
             .FirstOrDefaultAsync(v => v.SnapshotId == snapshot.Id && v.VersionNumber == number, cancellationToken);
         if (found is null)
-            return null;
+            return missing;
 
         var files = found.Files.ToDictionary(f => f.Key, f => f.Content, StringComparer.Ordinal);
-        return new SnapshotContent(
+        return SnapshotLookup<SnapshotContent>.Found(new SnapshotContent(
             machineId, snapshot.Name, snapshot.OperatingSystem, harness, found.VersionNumber, found.DocumentHash.Value, found.PushedAt, redacted,
-            found.ToDocument().ToJson(files, redacted));
+            found.ToDocument().ToJson(files, redacted)));
     }
 
-    /// <summary>Deletes the caller's snapshot of <paramref name="machineId"/> with every version; <c>false</c> when there is none.</summary>
-    /// <remarks>The machine stays registered. The versions and their files cascade from the snapshot row.</remarks>
-    public async Task<bool> DeleteAsync(Guid ownerId, Guid machineId, string harness, CancellationToken cancellationToken) =>
-        await _db.MachineSnapshots
-            .Where(s => s.OwnerId == ownerId && s.MachineId == machineId && s.Harness == harness)
+    /// <summary>Deletes the caller's snapshot of <paramref name="machineId"/> for <paramref name="harness"/> with every version, or says there is none.</summary>
+    /// <remarks>
+    /// <paramref name="harness"/> <c>null</c> means <see cref="DefaultHarness"/>. The machine stays registered. The versions and
+    /// their files cascade from the snapshot row.
+    /// </remarks>
+    public async Task<SnapshotLookup<bool>> DeleteAsync(RegistryCaller caller, Guid machineId, string? harness, CancellationToken cancellationToken)
+    {
+        harness ??= DefaultHarness;
+        var deleted = await _db.MachineSnapshots
+            .Where(s => s.OwnerId == caller.UserId && s.MachineId == machineId && s.Harness == harness)
             .ExecuteDeleteAsync(cancellationToken) > 0;
+        return deleted ? SnapshotLookup<bool>.Found(true) : SnapshotLookup<bool>.NotFound($"You have no snapshot of machine {machineId} for {harness}.");
+    }
 }
 
 /// <summary>Why a snapshot push stored nothing.</summary>
 public enum SnapshotPushError
 {
+    /// <summary>The request names no machine, or not as a GUID.</summary>
+    MissingMachine,
+
     /// <summary>The machine is not one of the caller's registered machines.</summary>
     UnknownMachine,
 
@@ -141,17 +166,32 @@ public enum SnapshotPushError
     Document,
 }
 
-/// <summary>The outcome of a snapshot push.</summary>
+/// <summary>The outcome of a snapshot push: what is stored now, or why nothing was.</summary>
+/// <remarks>The stored document is described by plain values, so whatever shapes a response decides nothing about it.</remarks>
 public sealed record SnapshotPushResult(
-    bool Created, int? Version, ConfigurationDocument? Document, SnapshotPushError? Error, ConfigurationDocumentRefusal? Refusal, string? Message,
+    bool Created, SnapshotPushed? Pushed, SnapshotPushError? Error, ConfigurationDocumentRefusal? Refusal, string? Message,
     IReadOnlyList<ConfigurationSecret> Secrets)
 {
-    public static SnapshotPushResult Stored(bool created, int version, ConfigurationDocument document) => new(created, version, document, null, null, null, []);
+    public static SnapshotPushResult Stored(bool created, Guid machineId, int version, ConfigurationDocument document) =>
+        new(created, new SnapshotPushed(machineId, document.Harness, version, document.Hash.Value, document.EntryCount), null, null, null, []);
 
-    public static SnapshotPushResult UnknownMachine(string message) => new(false, null, null, SnapshotPushError.UnknownMachine, null, message, []);
+    public static SnapshotPushResult MissingMachine(string message) => new(false, null, SnapshotPushError.MissingMachine, null, message, []);
+
+    public static SnapshotPushResult UnknownMachine(string message) => new(false, null, SnapshotPushError.UnknownMachine, null, message, []);
 
     public static SnapshotPushResult Refused(ConfigurationDocumentRefusal refusal, string message, IReadOnlyList<ConfigurationSecret> secrets) =>
-        new(false, null, null, SnapshotPushError.Document, refusal, message, secrets);
+        new(false, null, SnapshotPushError.Document, refusal, message, secrets);
+}
+
+/// <summary>The version a push left current: new when <see cref="SnapshotPushResult.Created"/>, otherwise the one it matched.</summary>
+public sealed record SnapshotPushed(Guid MachineId, string Harness, int Version, string DocumentHash, int Entries);
+
+/// <summary>A snapshot read or delete: the value, or the message saying the caller has no such snapshot or version.</summary>
+public sealed record SnapshotLookup<T>(T? Value, string? Missing)
+{
+    public static SnapshotLookup<T> Found(T value) => new(value, null);
+
+    public static SnapshotLookup<T> NotFound(string message) => new(default, message);
 }
 
 /// <summary>One snapshot in the caller's list, described by its current version.</summary>
