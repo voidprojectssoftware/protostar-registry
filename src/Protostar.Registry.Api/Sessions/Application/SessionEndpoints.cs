@@ -42,6 +42,9 @@ public static class SessionEndpoints
 
         The answer has one entry per requested transcript, in request order. A transcript the caller does not own, or
         whose harness or key is not valid, is reported as not `known`, the same as one that was never registered.
+
+        A transcript whose session its owner deleted is not `known` and is `deleted`: do not send it again. Give a
+        subagent's `parentKey` to have it answered for the subagent too.
         """;
 
     private const string DownloadDescription =
@@ -102,6 +105,19 @@ public static class SessionEndpoints
         `deleted: true`. Only names, counts and times are kept, never the prompt an agent was given.
         """;
 
+    private const string DeleteDescription =
+        $$"""
+        Deletes one of your sessions for good: the session, its subagents, their search entries and their stored content.
+        It cannot be undone, except from a backup of the registry made before.
+
+        The registry keeps only the session's key, so that nothing backs it up again: registering the session or one of
+        its subagents is then refused with `410` and problem `type` `{{SessionProblemTypes.DeletedTranscript}}`, as is a
+        chunk sent for the session, and a lookup answers `deleted: true`. A subagent cannot be deleted on its own.
+        """;
+
+    private const string DeletedTranscriptResponse =
+        $"The session was deleted by its owner. The problem `type` is `{SessionProblemTypes.DeletedTranscript}`; do not send it again.";
+
     private const string UnknownTranscriptResponse =
         $"No transcript with that harness and key. The problem `type` is `{SessionProblemTypes.UnknownTranscript}`.";
 
@@ -135,7 +151,9 @@ public static class SessionEndpoints
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .WithResponseDescription(StatusCodes.Status400BadRequest, UnknownMachineResponse)
             .ProducesProblem(StatusCodes.Status409Conflict)
-            .WithResponseDescription(StatusCodes.Status409Conflict, "Already registered as a different kind (session versus subagent).");
+            .WithResponseDescription(StatusCodes.Status409Conflict, "Already registered as a different kind (session versus subagent).")
+            .ProducesProblem(StatusCodes.Status410Gone)
+            .WithResponseDescription(StatusCodes.Status410Gone, DeletedTranscriptResponse);
         transcripts.MapPost("/content", AppendAsync)
             .WithName("AppendTranscriptContent")
             .WithSummary("Append a chunk to a transcript")
@@ -150,7 +168,19 @@ public static class SessionEndpoints
             .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptResponse)
             .Produces<TranscriptPositionProblem>(StatusCodes.Status409Conflict, "application/problem+json")
             .WithResponseDescription(StatusCodes.Status409Conflict, "The chunk was not at the current position; `revision` and `length` say where to resume.")
+            .ProducesProblem(StatusCodes.Status410Gone)
+            .WithResponseDescription(StatusCodes.Status410Gone, DeletedTranscriptResponse)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
+        transcripts.MapDelete("", DeleteAsync)
+            .WithName("DeleteSession")
+            .WithSummary("Delete a session for good")
+            .WithDescription(DeleteDescription)
+            .Produces(StatusCodes.Status204NoContent)
+            .WithResponseDescription(StatusCodes.Status204NoContent, "The session, its subagents and their content are gone.")
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .WithResponseDescription(StatusCodes.Status400BadRequest, "The key names a subagent. A subagent is deleted with its session.")
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptResponse);
         transcripts.MapGet("/content", DownloadAsync)
             .AllowReadOnlyTokens()
             .WithName("DownloadTranscriptContent")
@@ -265,6 +295,18 @@ public static class SessionEndpoints
         return result.Failure == TranscriptFailure.None ? Results.Ok(TranscriptPositionResponse.From(result.Value!)) : Failure(result);
     }
 
+    private static async Task<IResult> DeleteAsync(
+        [Description("The harness that wrote the session.")] string harness,
+        [Description("The session's key. A subagent's key is refused.")] string key,
+        ClaimsPrincipal user, TranscriptService service, CancellationToken cancellationToken)
+    {
+        if (!TryGetOwner(user, out var ownerId))
+            return Results.Unauthorized();
+
+        var result = await service.DeleteAsync(ownerId, harness, key, cancellationToken);
+        return result.Failure == TranscriptFailure.None ? Results.NoContent() : Failure(result);
+    }
+
     private static async Task<IResult> DownloadAsync(
         [Description("The harness that wrote the transcript.")] string harness,
         [Description("The transcript's key.")] string key,
@@ -371,6 +413,7 @@ public static class SessionEndpoints
     {
         TranscriptFailure.UnknownMachine => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message, type: SessionProblemTypes.UnknownMachine),
         TranscriptFailure.NotFound => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: SessionProblemTypes.UnknownTranscript),
+        TranscriptFailure.Deleted => Results.Problem(statusCode: StatusCodes.Status410Gone, title: result.Message, type: SessionProblemTypes.DeletedTranscript),
         TranscriptFailure.Conflict => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Message),
         TranscriptFailure.TooLarge => Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: result.Message),
         TranscriptFailure.Mismatch => Results.Problem(
@@ -400,6 +443,9 @@ public static class SessionProblemTypes
 
     /// <summary>No transcript with that harness and key (status <c>404</c>).</summary>
     public const string UnknownTranscript = "https://protostar.dev/problems/unknown-transcript";
+
+    /// <summary>The transcript's session was deleted by its owner, so it is not taken again (status <c>410</c>).</summary>
+    public const string DeletedTranscript = "https://protostar.dev/problems/deleted-transcript";
 }
 
 /// <summary>A machine's details as sent when registering it.</summary>
@@ -436,7 +482,8 @@ public sealed record TranscriptLookupRequest(IReadOnlyList<TranscriptReference>?
 /// <summary>A transcript named by its harness and key.</summary>
 /// <param name="Harness">The harness id, for example <c>claude-code</c>.</param>
 /// <param name="Key">The transcript's key within the harness.</param>
-public sealed record TranscriptReference(string Harness, string Key);
+/// <param name="ParentKey">For a subagent, its session's key, so the answer can say the session was deleted; optional.</param>
+public sealed record TranscriptReference(string Harness, string Key, string? ParentKey = null);
 
 /// <summary>What the registry holds of one looked-up transcript.</summary>
 /// <param name="Harness">The harness id, as requested.</param>
@@ -444,7 +491,8 @@ public sealed record TranscriptReference(string Harness, string Key);
 /// <param name="Known">Whether the registry holds the transcript; when false, <paramref name="Revision"/> and <paramref name="Length"/> are <c>null</c>.</param>
 /// <param name="Revision">The current revision.</param>
 /// <param name="Length">Bytes stored for the current revision; the next chunk's offset.</param>
-public sealed record TranscriptLookupResponse(string Harness, string Key, bool Known, int? Revision, long? Length);
+/// <param name="Deleted">Whether its session was deleted by its owner, so it must not be sent again; always false when <paramref name="Known"/>.</param>
+public sealed record TranscriptLookupResponse(string Harness, string Key, bool Known, int? Revision, long? Length, bool Deleted = false);
 
 /// <summary>A <c>409</c> problem for a chunk that was not at the current position.</summary>
 /// <param name="Title">What went wrong.</param>

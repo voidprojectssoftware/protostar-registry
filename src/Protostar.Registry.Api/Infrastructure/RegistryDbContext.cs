@@ -54,6 +54,8 @@ public sealed class RegistryDbContext(DbContextOptions<RegistryDbContext> option
 
     public DbSet<TranscriptChunk> TranscriptChunks => Set<TranscriptChunk>();
 
+    public DbSet<DeletedTranscript> DeletedTranscripts => Set<DeletedTranscript>();
+
     public DbSet<Project> Projects => Set<Project>();
 
     public DbSet<ProjectKey> ProjectKeys => Set<ProjectKey>();

@@ -14,7 +14,7 @@
                    "memory-redacted-read", "agents", "agent-content", "session-agents", "agent-search",
                    "agent-tombstone-hashes", "access-tokens", "clusters",
                    "memory-write", "skill-redacted-read", "memory-pulled-copies",
-                   "pushing-machine"]
+                   "pushing-machine", "session-delete"]
 }
 ```
 
@@ -69,6 +69,7 @@ be added or dropped unnoticed, and cannot stay listed after its feature is gone.
 | `skill-redacted-read` | `GET /v1/skills/{name}/files` takes `redacted=true`: `redacted` is `true`, each file is read as UTF-8 text with known secrets replaced by markers such as `[redacted:github-token]`, and its `size` and `sha256` describe the redacted bytes; `contentHash` is always the stored version's. A file that is not UTF-8 text has `binary: true` and empty `content`. A pull uses the stored bytes. |
 | `memory-pulled-copies` | `POST /v1/memory/{projectId}/pulled` records which files one checkout took in a pull, with `machineId`, `project` (the checkout's facts, which name its folder as for a push) and `files`, each a `path` and the `version` downloaded. Each file answers `recorded`, `unchanged`, `notCurrent` (a newer version arrived since the download; nothing recorded) or `unknown`. The checkout then has a copy in the file listing, as if it had sent the file, so the listing names every machine that holds it. A read-only access token is refused. |
 | `pushing-machine` | `POST /v1/skills`, `POST /v1/skills/bulk` and `POST /v1/agents` take an optional `machineId` form field, the id of the machine pushing (a project push's `project` machine stands in when it is absent); a malformed one is refused with `400`. A new version keeps it, and the skills and agents a session used credit a version pushed within the two-minute grace after the session only when it came from the session's machine, or names no machine. |
+| `session-delete` | `DELETE /v1/transcripts/{harness}/{key}` deletes one of your sessions for good: the session, its subagents, their search entries and their stored content, answering `204`. A subagent's key is refused with `400`, and another user's session is `404`. A read-only access token is refused. The registry keeps only the session's key: registering the session or a subagent of it, or appending to it, is then refused with `410` and problem type `deleted-transcript`, and `POST /v1/transcripts/lookup` answers `deleted: true` for it (for a subagent, when the request gives its `parentKey`). A client treats such a session as done and never sends it again. |
 
 ## Adding a capability
 

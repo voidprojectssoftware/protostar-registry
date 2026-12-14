@@ -155,6 +155,31 @@ public sealed class TranscriptTests
         Assert.Throws<ArgumentException>(() =>
             Transcript.Register(Guid.NewGuid(), harness, key, TranscriptKind.Subagent, null, Machine, "/p", null, Now));
     }
+
+    [Fact]
+    public void Deleting_a_session_keeps_only_its_owner_harness_key_and_when()
+    {
+        var t = NewSession();
+
+        var marker = t.Delete(Now);
+
+        Assert.Equal(t.OwnerId, marker.OwnerId);
+        Assert.Equal(t.Harness, marker.Harness);
+        Assert.Equal(t.Key, marker.Key);
+        Assert.Equal(Now, marker.DeletedAt);
+    }
+
+    [Fact]
+    public void A_subagent_cannot_be_deleted_on_its_own()
+    {
+        HarnessId.TryCreate("claude-code", out var harness);
+        TranscriptKey.TryCreate("6f83525b.agent-1", out var key);
+        TranscriptKey.TryCreate("6f83525b", out var parent);
+        var subagent = Transcript.Register(Guid.NewGuid(), harness, key, TranscriptKind.Subagent, parent, Machine, "/p", null, Now);
+
+        var refused = Assert.Throws<SubagentDeleteException>(() => subagent.Delete(Now));
+        Assert.Contains("6f83525b", refused.Message);
+    }
 }
 
 /// <summary>Contract tests for <see cref="HarnessId"/> and <see cref="TranscriptKey"/>.</summary>
