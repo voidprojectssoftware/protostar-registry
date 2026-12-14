@@ -62,3 +62,9 @@ Feature: The registry builds its schema on an empty database
       When the registry starts against it with Database:Migrate set to "off"
       Then the registry reports itself healthy
       And the database is exactly as it was before the start
+
+    Scenario: A value Database:Migrate does not take stops the registry with one line naming the values
+      Given a database the registry has migrated and stored a user in
+      When the registry starts against it with Database:Migrate set to "sometimes"
+      Then the registry refuses to start, naming "apply, validate or off"
+      And the database is exactly as it was before the start

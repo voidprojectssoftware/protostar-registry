@@ -21,8 +21,9 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults();
 
-// Database:Migrate: apply (default), validate or off. Read now so a misspelt value stops the host before anything runs.
-var migrationMode = SchemaMigration.ReadMode(builder.Configuration);
+// Database:Migrate: apply (default), validate or off. Read once here; a value it does not take is logged and stops the
+// host right after it is built, before the operator commands or the schema step.
+var migrationModeRead = SchemaMigration.TryReadMode(builder.Configuration, out var migrationMode, out var migrationModeError);
 
 // `migrate --script` writes SQL to stdout, so the migrate commands keep every log line on stderr.
 if (args is ["migrate", ..])
@@ -205,6 +206,12 @@ if (builder.Environment.IsDevelopment())
     builder.Services.AddHostedService<ScalarUiClientSeeder>();
 
 var app = builder.Build();
+
+if (!migrationModeRead)
+{
+    app.Logger.LogCritical("{Error}", migrationModeError);
+    return 1;
+}
 
 // Operator entry point for a deployment that migrates as its own step (a Helm pre-upgrade Job, `docker run --rm`):
 // `migrate` applies pending migrations and exits; `migrate --script` prints the idempotent SQL that would, and changes

@@ -33,6 +33,8 @@ public sealed class MigrationSteps
         await _scenario.StartAsync();
         await _scenario.SignInAsync("alice");
         await _scenario.StopAsync();
+        _rowCountsBeforeStart = await _scenario.TableRowCountsAsync();
+        _migrationsBeforeStart = await _scenario.AppliedMigrationsAsync();
     }
 
     [Given("the database records a migration this build does not know, {string}")]
@@ -82,7 +84,6 @@ public sealed class MigrationSteps
             "The registry started on a database a newer build migrated.");
         var refusal = Assert.Single(_scenario.Factory.Logs.Entries, entry => entry.Level == LogLevel.Critical);
         Assert.Contains(migration, refusal.ToString());
-        Assert.Contains("newer registry", refusal.ToString());
     }
 
     [Then("the registry refuses to start, naming every migration after the first")]

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -37,17 +38,22 @@ public static class SchemaMigration
     public const string ModeSetting = "Database:Migrate";
 
     /// <summary>Reads <see cref="ModeSetting"/>: <c>apply</c> (or unset), <c>validate</c> or <c>off</c>, in any case.</summary>
-    /// <exception cref="InvalidOperationException">The setting holds anything else; the message names the three values.</exception>
-    public static MigrationMode ReadMode(IConfiguration configuration)
+    /// <returns><see langword="false"/> for any other value, with <paramref name="error"/> naming the three it takes.</returns>
+    /// <remarks>
+    /// It reports rather than throws, so Program can log the one line and exit 1 once logging exists, in the serve path
+    /// and the operator commands alike.
+    /// </remarks>
+    public static bool TryReadMode(IConfiguration configuration, out MigrationMode mode, [NotNullWhen(false)] out string? error)
     {
         var value = configuration[ModeSetting];
-        return value?.Trim().ToLowerInvariant() switch
+        (mode, error) = value?.Trim().ToLowerInvariant() switch
         {
-            null or "" or "apply" => MigrationMode.Apply,
-            "validate" => MigrationMode.Validate,
-            "off" => MigrationMode.Off,
-            _ => throw new InvalidOperationException($"{ModeSetting} is '{value}'; it takes apply, validate or off."),
+            null or "" or "apply" => (MigrationMode.Apply, null),
+            "validate" => (MigrationMode.Validate, null),
+            "off" => (MigrationMode.Off, (string?)null),
+            _ => (MigrationMode.Apply, $"{ModeSetting} is '{value}'; it takes apply, validate or off. Refusing to start."),
         };
+        return error is null;
     }
 
     /// <summary>Prepares the schema before the registry serves, as <paramref name="mode"/> says, or logs why it will not.</summary>
