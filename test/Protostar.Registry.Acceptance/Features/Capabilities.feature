@@ -77,6 +77,7 @@ Feature: The registry says which features it serves
       | zstd-chunk-upload        |
       | transcript-stored-bytes  |
       | session-ended-signal     |
+      | session-ended-endpoint   |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -150,3 +151,4 @@ Feature: The registry says which features it serves
       | zstd-chunk-upload        |
       | transcript-stored-bytes  |
       | session-ended-signal     |
+      | session-ended-endpoint   |

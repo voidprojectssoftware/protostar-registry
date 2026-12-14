@@ -122,6 +122,7 @@ Feature: A container signs in with an access token
       | GET    | /v1/transcripts/{harness}/{key}/content      | read      |
       | GET    | /v1/transcripts/{harness}/{key}/delete-preview | read    |
       | POST   | /v1/transcripts/{harness}/{key}/content      | write     |
+      | POST   | /v1/transcripts/{harness}/{key}/ended        | write     |
       | GET    | /v1/transcripts/{harness}/{key}/skills       | read      |
       | DELETE | /v1/transcripts/{id:guid}                    | write     |
       | GET    | /v1/transcripts/{id:guid}                    | read      |

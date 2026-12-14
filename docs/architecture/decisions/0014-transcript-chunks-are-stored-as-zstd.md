@@ -46,7 +46,9 @@ compression. I would like to have the compression but I would like it to be even
   worker (`CompactionWorker`) drains it, one transcript at a time, never on a request. Three events feed it:
   1. **The session ended.** An append may send `Protostar-Session-Ended: true` (capability `session-ended-signal`); once
      that append has committed, the transcript is queued. A repeated signal, or one for a session with one chunk, costs a
-     dequeue and a plan that finds nothing.
+     dequeue and a plan that finds nothing. A session often ends with nothing new to append, because the last turn's
+     push already sent it, so `POST /v1/transcripts/{harness}/{key}/ended` (capability `session-ended-endpoint`,
+     registry#221) queues the transcript the same way with no chunk.
   2. **Enough loose chunks.** After every append commits, the registry counts the revision's loose zstd chunks (alone in
      their blob, as an append stores them); at 32 chunks or 8 MiB raw (`ChunkCompactionPolicy.IsDue`) the transcript is
      queued. A long session is kept compact before it ends, and a client that never sends the signal is compacted too.

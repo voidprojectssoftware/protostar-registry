@@ -94,6 +94,7 @@ public sealed class CapabilitySteps
             ["zstd-chunk-upload"] = UseZstdChunkUploadAsync,
             ["transcript-stored-bytes"] = UseTranscriptStoredBytesAsync,
             ["session-ended-signal"] = UseSessionEndedSignalAsync,
+            ["session-ended-endpoint"] = UseSessionEndedEndpointAsync,
         };
     }
 
@@ -735,6 +736,14 @@ public sealed class CapabilitySteps
         var last = Encoding.UTF8.GetBytes(user.PromptLine(key, "the last turn").ToJsonString() + "\n");
         await AssertStatusAsync(user.AppendAsync(key, last, 1, length, sessionEnded: "maybe"), HttpStatusCode.BadRequest);
         await AssertStatusAsync(user.AppendAsync(key, last, 1, length, sessionEnded: "true"), HttpStatusCode.OK);
+    }
+
+    private static async Task UseSessionEndedEndpointAsync(RegistryUser user)
+    {
+        var key = await user.BackUpSessionAsync("the only turn");
+        await AssertStatusAsync(user.Http.PostAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}/ended", null), HttpStatusCode.NoContent);
+        await AssertStatusAsync(user.Http.PostAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}/ended", null), HttpStatusCode.NoContent);
+        await AssertStatusAsync(user.Http.PostAsync($"/v1/transcripts/{RegistryUser.Harness}/{Guid.NewGuid()}/ended", null), HttpStatusCode.NotFound);
     }
 
     private static async Task UseVersionProvenanceAsync(RegistryUser user)

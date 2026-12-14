@@ -121,6 +121,26 @@ public sealed class StoringSessionSteps
     [When("alice pushes another turn, saying the session ended")]
     public Task WhenAlicePushesAnEndedTurn() => PushTurnAsync("one more turn", ended: true);
 
+    [When("alice says the session ended, with no chunk to carry it")]
+    public Task WhenAliceSaysEnded() => AssertStatusAsync(SayEnded(Alice, Key), HttpStatusCode.NoContent);
+
+    [Then("bob saying alice's session ended is refused as an unknown transcript")]
+    public Task ThenBobIsRefused() => AssertUnknownTranscriptAsync(SayEnded(_scenario.User("bob"), Key));
+
+    [Then("alice saying a session she never backed up ended is refused as an unknown transcript")]
+    public Task ThenAliceIsRefusedAnUnknownSession() => AssertUnknownTranscriptAsync(SayEnded(Alice, Guid.NewGuid().ToString()));
+
+    private static Task<HttpResponseMessage> SayEnded(RegistryUser user, string key) =>
+        user.Http.PostAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}/ended", null);
+
+    private static async Task AssertUnknownTranscriptAsync(Task<HttpResponseMessage> request)
+    {
+        var response = await request;
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.NotFound, $"Expected 404, got {(int)response.StatusCode}: {body}");
+        Assert.Equal(SessionProblemTypes.UnknownTranscript, JsonNode.Parse(body)!["type"]!.GetValue<string>());
+    }
+
     // One hook push: a prompt and a long tool output, appended at the end of what is stored.
     private async Task PushTurnAsync(string prompt, bool ended)
     {
