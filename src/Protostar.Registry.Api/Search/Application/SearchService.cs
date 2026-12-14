@@ -41,8 +41,47 @@ public sealed class SearchService
         ", MaxWords=30, MinWords=12, ShortWord=2, MaxFragments=2, FragmentDelimiter=\" ... \"";
 
     private readonly RegistryDbContext _db;
+    private readonly ProjectService _projects;
 
-    public SearchService(RegistryDbContext db) => _db = db;
+    public SearchService(RegistryDbContext db, ProjectService projects)
+    {
+        _db = db;
+        _projects = projects;
+    }
+
+    /// <summary>As <see cref="SearchAsync"/>, for an agent: <c>project</c> names one project by <see cref="ProjectReference"/>'s rule, or is refused.</summary>
+    /// <remarks>
+    /// The MCP <c>search</c> tool's entry (registry#133). Text several projects share is refused with them in
+    /// <see cref="SearchResult.ProjectRefused"/>, where <c>GET /v1/search</c> keeps searching every project the text is in.
+    /// </remarks>
+    public async Task<SearchResult> SearchForAgentAsync(RegistryCaller caller, SearchQuery query, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SearchService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Search).Caller(caller);
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(query.Project))
+            {
+                var find = await _projects.FindAsync(caller, query.Project, cancellationToken);
+                if (find.Outcome != ProjectFindOutcome.Found)
+                {
+                    activity.Refused(find.Outcome);
+                    return SearchResult.Invalid(find.Message!) with { ProjectRefused = find };
+                }
+
+                query = query with { Project = find.Project!.ProjectId.ToString() };
+            }
+
+            var result = await SearchCoreAsync(caller, query, cancellationToken);
+            _ = result.Hits is { } hits ? activity.Items(hits.Count).Outcome(ProtostarOutcome.Ok) : activity.Refused("invalid-query");
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     /// <summary>The owner's sessions and memory files (or, when asked, agents) matching <paramref name="query"/>, best first.</summary>
     /// <remarks>The span records the owner, the hit count and how it ended, never the query text or the project filter.</remarks>
@@ -252,6 +291,9 @@ public sealed record SearchHit(
 /// <summary>Hits, or why the search was refused.</summary>
 public sealed record SearchResult(IReadOnlyList<SearchHit>? Hits, string? Problem)
 {
+    /// <summary>For an agent's project argument that named no project, or several: the projects to choose from.</summary>
+    public ProjectFind? ProjectRefused { get; init; }
+
     public static SearchResult Ok(IReadOnlyList<SearchHit> hits) => new(hits, null);
 
     public static SearchResult Invalid(string problem) => new(null, problem);

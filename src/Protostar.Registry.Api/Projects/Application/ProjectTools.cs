@@ -87,6 +87,7 @@ public sealed class ProjectTools
         var projects = new JsonObject
         {
             ["projects"] = new JsonArray([.. result.Choices.Select(p => (JsonNode)new JsonObject { ["projectId"] = p.ProjectId, ["project"] = p.Name })]),
+            ["candidates"] = WriteResult.Candidates(result.Choices),
         };
         var folders = new JsonObject
         {

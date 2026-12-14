@@ -45,6 +45,22 @@ public static class ProjectEndpoints
             .WithDescription("Resolves a folder's facts to a project without changing anything. A folder no backup has created a project for yet has no `projectId`; folders outside git also get suggested projects to link, never applied.")
             .Produces<ProjectViewResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest);
+        projects.MapPost("/lookup", LookupAsync)
+            .AllowReadOnlyTokens()
+            .WithName("LookUpProject")
+            .WithSummary("Which project a typed project argument names")
+            .WithDescription(
+                "The one rule for a `project` argument a person or agent types (capability `project-lookup`, registry#133): `project` is an id, " +
+                "which matches exactly; else a whole short name, ignoring case, which wins; else text in a project's name or origin, ignoring case, " +
+                "where of several matches the one whose whole origin it is wins when only one has it. One project answers `200` as " +
+                "`GET /v1/projects/{project}` describes it. Several are `409` with problem `type` `ambiguous-project` and `candidates`, none is " +
+                "`404` `unknown-project` with every project considered as `candidates`, each `{id, name, origin}`. With `withMemory: true` only " +
+                "projects with memory are considered, as a memory read does. A blank `project`, or `.` (a client's own folder, which only it can " +
+                "resolve), is `400`. Read-only tokens may ask. Sessions, search and memory over MCP resolve a `project` by this rule.")
+            .Produces<ProjectListing>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
         projects.MapPost("/link", LinkAsync)
             .WithName("LinkFolder")
             .WithSummary("Link a folder to a project")
@@ -100,6 +116,25 @@ public static class ProjectEndpoints
 
         var (view, problem) = await service.ShowAsync(caller, request, cancellationToken);
         return view is null ? Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: problem) : Results.Ok(ProjectViewResponse.From(view));
+    }
+
+    private static async Task<IResult> LookupAsync(ProjectLookupRequest? request, ClaimsPrincipal user, ProjectService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+        var found = await service.LookupAsync(caller, request?.Project, request?.WithMemory ?? false, cancellationToken);
+        var candidates = new Dictionary<string, object?> { ["candidates"] = found.Match.Candidates.Select(ProjectCandidateResponse.From).ToArray() };
+        return found.Match.Outcome switch
+        {
+            ProjectReferenceOutcome.Found => Results.Ok(found.Project),
+            ProjectReferenceOutcome.Ambiguous => Results.Problem(
+                statusCode: StatusCodes.Status409Conflict, title: $"'{request!.Project!.Trim()}' matches more than one of your projects. Give its name or id.",
+                type: MemoryProblemTypes.AmbiguousProject, extensions: candidates),
+            ProjectReferenceOutcome.Unknown => Results.Problem(
+                statusCode: StatusCodes.Status404NotFound, title: $"None of your projects matches '{request!.Project!.Trim()}'.",
+                type: MemoryProblemTypes.UnknownProject, extensions: candidates),
+            _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: found.Match.Problem),
+        };
     }
 
     private static async Task<IResult> LinkAsync(LinkFolderRequest request, ClaimsPrincipal user, ProjectService service, CancellationToken cancellationToken)
@@ -202,4 +237,18 @@ public sealed record ProjectLinkResponse(
 {
     internal static ProjectLinkResponse From(ProjectLinkResult r) =>
         new(r.Outcome, ProjectViewResponse.From(r.View!), r.MovedSkills, r.MovedAgents, r.Memory.Moved, r.Memory.Merged);
+}
+
+/// <summary>A typed project argument to resolve.</summary>
+/// <param name="Project">The argument as typed: an id, a name, or text in a name or origin.</param>
+/// <param name="WithMemory">Consider only projects with memory.</param>
+public sealed record ProjectLookupRequest(string? Project, bool? WithMemory = null);
+
+/// <summary>A project a typed argument could mean, offered to choose from.</summary>
+/// <param name="Id">The project's id.</param>
+/// <param name="Name">Its short name.</param>
+/// <param name="Origin">The remote or folder it was seen from, display only.</param>
+public sealed record ProjectCandidateResponse(Guid Id, string Name, string Origin)
+{
+    public static ProjectCandidateResponse From(ProjectCandidate candidate) => new(candidate.Id, candidate.Name, candidate.Origin);
 }

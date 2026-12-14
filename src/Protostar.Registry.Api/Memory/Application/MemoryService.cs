@@ -1014,30 +1014,22 @@ public sealed class MemoryService
         return result;
     }
 
-    // The project with memory that `project` names, or the refusal: an id, then a whole name, then text in the name or origin.
+    // The project with memory that `project` names, or the refusal, by ProjectReference's rule over the projects with memory.
     private async Task<(MemoryProjectSummary? Found, MemoryRead? Refused)> FindWithMemoryAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(project))
-            return (null, MemoryRead.Refused(MemoryReadOutcome.Invalid, "project is required: a project's name or id, or text in its origin."));
-        project = project.Trim();
-        if (project == ".")
-            return (null, MemoryRead.Refused(MemoryReadOutcome.Invalid, "project '.' means the folder the CLI runs in, which the registry cannot see: give the project's name or id."));
+        if (ProjectReference.Problem(project) is { } problem)
+            return (null, MemoryRead.Refused(MemoryReadOutcome.Invalid, problem));
 
         var projects = await ListProjectsCoreAsync(caller, cancellationToken);
-        var named = ProjectName.TryCreate(project, out var name) ? name.Value : null;
-        var matches = Guid.TryParse(project, out var id) ? projects.Where(p => p.ProjectId == id).ToList()
-            : projects.Where(p => p.ProjectName == named) is var exactName && exactName.Any() ? exactName.ToList()
-            : projects.Where(p => p.ProjectName.Contains(project, StringComparison.OrdinalIgnoreCase) || p.ProjectOrigin.Contains(project, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (matches.Count > 1)
+        var match = ProjectReference.Resolve(project, [.. projects.Select(p => new ProjectCandidate(p.ProjectId, p.ProjectName, p.ProjectOrigin))]);
+        var typed = project!.Trim();
+        return match.Outcome switch
         {
-            var exact = matches.Where(p => string.Equals(p.ProjectOrigin, project, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (exact.Count != 1)
-                return (null, new MemoryRead(MemoryReadOutcome.Ambiguous, $"'{project}' matches more than one project with memory. Give its name.", null, matches));
-            matches = exact;
-        }
-        return matches.Count == 0
-            ? (null, new MemoryRead(MemoryReadOutcome.UnknownProject, $"No project with memory matches '{project}'.", null, projects))
-            : (matches[0], null);
+            ProjectReferenceOutcome.Found => (projects.First(p => p.ProjectId == match.Project!.Id), null),
+            ProjectReferenceOutcome.Ambiguous => (null, new MemoryRead(MemoryReadOutcome.Ambiguous, $"'{typed}' matches more than one project with memory. Give its name.", null,
+                [.. match.Candidates.Select(c => projects.First(p => p.ProjectId == c.Id))])),
+            _ => (null, new MemoryRead(MemoryReadOutcome.UnknownProject, $"No project with memory matches '{typed}'.", null, projects)),
+        };
     }
 
     // The content with known secrets replaced by markers, and its hash; content with none comes back as it was.

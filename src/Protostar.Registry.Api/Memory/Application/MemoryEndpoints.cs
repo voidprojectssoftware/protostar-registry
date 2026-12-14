@@ -221,6 +221,23 @@ public static class MemoryEndpoints
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
+        memories.MapPost("/relations", RelationsAsync)
+            .AllowReadOnlyTokens()
+            .WithName("GetMemoryRelations")
+            .WithSummary("Ask how local copies of memory files stand against their base")
+            .WithDescription(RelationsDescription)
+            .Produces<MemoryRelations>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+        memories.MapGet("/template", Template)
+            .AllowReadOnlyTokens()
+            .WithName("GetMemoryTemplate")
+            .WithSummary("The text a new memory note starts from")
+            .WithDescription(
+                "The text a new memory note at `path` starts from (capability `memory-template`): `path` normalised and `text`, today an " +
+                "empty note. Reads nothing: a path in use is refused by the create itself. A path that cannot name a memory file is `400`.")
+            .Produces<MemoryTemplateResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest);
         memory.MapGet("", ListProjectsAsync)
             .AllowReadOnlyTokens()
             .WithName("ListMemoryProjects")
@@ -271,6 +288,46 @@ public static class MemoryEndpoints
             return Results.Unauthorized();
 
         return WriteOutcome(await service.WriteByIdAsync(caller, id, request, cancellationToken));
+    }
+
+    private static readonly string RelationsDescription =
+        $"""
+        Answers, for each local copy of a memory file named in `files` (up to {MemoryAnswerService.MaxRelationFiles}) of the project `projectId`,
+        how the file's current version relates to the copy's base (capability `memory-base-relations`, registry#133), so a client keeps no
+        copy of the rule. A copy is its `path`, `baseVersion` (the version it last synced; 0 or none when it never synced one) and optionally
+        `id`, the file it synced as: a different id means its base numbers another file (one merged into this since).
+
+        Each answer, in the order asked, repeats `path` and `baseVersion` and gives the file's `id`, `currentVersion`, `deletedEverywhere`
+        (a pull does not write it) and `relation`: `unchanged` (the current version is the base), `buildsOn` (edited from the base, directly
+        or through later versions: a copy still equal to its base may take it), `older` (the base was edited from it), `parallel` (made
+        without the base, or no base), `notInRegistry` (the project has no file at the path; `id` is null) or `erased`. Each version's base
+        is followed back, so a parallel edit with a higher number is still `parallel`. A `404` with problem `type`
+        `{MemoryProblemTypes.UnknownProject}` means the project is not yours. Read-only tokens may ask.
+        """;
+
+    private static async Task<IResult> RelationsAsync(MemoryRelationsRequest? request, ClaimsPrincipal user, MemoryAnswerService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await service.RelationsAsync(caller, request, cancellationToken);
+        return result.Failure switch
+        {
+            MemoryFailure.None => Results.Ok(result.Value),
+            MemoryFailure.UnknownProject => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: MemoryProblemTypes.UnknownProject),
+            _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
+        };
+    }
+
+    private static IResult Template([Description("The new note's path in its project's memory folder, with / separators.")] string? path, ClaimsPrincipal user, MemoryAnswerService service)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var template = service.Template(caller, path);
+        return template.Text is { } text
+            ? Results.Ok(new MemoryTemplateResponse(template.Path!, text))
+            : Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: template.Problem);
     }
 
     private const string MoveDescription =
@@ -609,3 +666,6 @@ public sealed record MemoryFileResponse(
     internal static MemoryFileResponse From(MemoryFileDetail d) =>
         new(d.File.Id, d.ProjectId, d.ProjectName, d.File.Path, d.File.Versions, d.File.Copies, d.File.UpdatedAt, d.File.DeletedAt, d.File.Erased, d.Content);
 }
+
+/// <summary>What a new memory note starts from: its path and its text.</summary>
+public sealed record MemoryTemplateResponse(string Path, string Text);

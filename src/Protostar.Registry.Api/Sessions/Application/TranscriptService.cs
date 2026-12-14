@@ -1168,6 +1168,9 @@ public enum TranscriptFailure
 /// <summary>A transcript operation's result: a value, or a typed failure the endpoint maps to a status code.</summary>
 public sealed record TranscriptResult<T>(TranscriptFailure Failure, T? Value, string? Message, Transcript? Current)
 {
+    /// <summary>For an agent's project argument that named no project, or several: the projects to choose from.</summary>
+    public Projects.ProjectFind? ProjectRefused { get; init; }
+
     public static TranscriptResult<T> Ok(T value) => new(TranscriptFailure.None, value, null, null);
     public static TranscriptResult<T> Invalid(string message) => new(TranscriptFailure.Invalid, default, message, null);
     public static TranscriptResult<T> UnknownMachine(string message) => new(TranscriptFailure.UnknownMachine, default, message, null);

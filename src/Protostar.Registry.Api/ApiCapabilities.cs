@@ -400,6 +400,42 @@ internal static class ApiCapabilities
     /// </summary>
     public const string CreateTemplates = "create-templates";
 
+    /// <summary>
+    /// The registry answers how a local copy of a memory file stands against its base (registry#133, ADR 0007):
+    /// <c>POST /v1/memories/relations</c> takes <c>projectId</c> and <c>files</c> (up to 1,000, each <c>path</c>, <c>baseVersion</c> and
+    /// optionally <c>id</c>, the file it synced as) and answers each, in order, with the file's <c>id</c>, <c>currentVersion</c>,
+    /// <c>deletedEverywhere</c> and <c>relation</c>: <c>unchanged</c>, <c>buildsOn</c>, <c>older</c>, <c>parallel</c>,
+    /// <c>notInRegistry</c> or <c>erased</c>, following each version's base back. Read-only tokens may ask.
+    /// </summary>
+    public const string MemoryBaseRelations = "memory-base-relations";
+
+    /// <summary>
+    /// One rule for a typed <c>project</c> argument (registry#133): <c>POST /v1/projects/lookup</c> with <c>project</c> (and
+    /// <c>withMemory</c>) answers the project, or <c>409</c> <c>ambiguous-project</c> or <c>404</c> <c>unknown-project</c> with
+    /// <c>candidates</c> of <c>{id, name, origin}</c>. The MCP tools that take a project, <c>list_sessions</c> and <c>search</c>
+    /// included, resolve it by the same rule and refuse with the same types.
+    /// </summary>
+    public const string ProjectLookup = "project-lookup";
+
+    /// <summary>
+    /// <c>/v1/meta</c> carries <c>limits</c>: <c>memoryFileBytes</c>, <c>memoryFilesPerRequest</c>, <c>memoryRequestBytes</c>,
+    /// <c>memoryPathLength</c> and <c>transcriptKeyPrefixMinLength</c>, the registry's own bounds (registry#133).
+    /// </summary>
+    public const string MetaLimits = "meta-limits";
+
+    /// <summary>
+    /// <c>GET /v1/memories/template?path=</c> answers <c>{path, text}</c>, what a new memory note starts from, and the MCP tool
+    /// <c>get_memory_template</c> the same (registry#133). A path that cannot name a memory file is <c>400</c>.
+    /// </summary>
+    public const string MemoryTemplate = "memory-template";
+
+    /// <summary>
+    /// <c>GET /v1/clusters/{name}/coverage</c> answers every item a cluster covers, by id: its personal skills and agents, every
+    /// skill and agent of its member projects (each with <c>via</c>, <c>member</c> or <c>project</c>), its projects and its
+    /// configuration (registry#133). The MCP tool <c>get_cluster_coverage</c> answers the same.
+    /// </summary>
+    public const string ClusterCoverage = "cluster-coverage";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -439,5 +475,6 @@ internal static class ApiCapabilities
         SnapshotIds,
         VersionProvenance,
         RenameRewritesName, NameLookup, CreateTemplates,
+        MemoryBaseRelations, ProjectLookup, MetaLimits, MemoryTemplate, ClusterCoverage,
     ];
 }

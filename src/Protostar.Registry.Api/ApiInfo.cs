@@ -36,4 +36,23 @@ internal static class ApiInfo
 /// A client checks for a name before using its feature, and treats a missing name as "upgrade the registry". Names are
 /// only ever added within v1, never removed.
 /// </param>
-public sealed record ApiMeta(string Service, string Version, int[] ApiMajors, IReadOnlyList<string> Capabilities);
+/// <param name="Limits">The limits a client sizes its requests by (capability <c>meta-limits</c>).</param>
+public sealed record ApiMeta(string Service, string Version, int[] ApiMajors, IReadOnlyList<string> Capabilities, ApiLimits Limits);
+
+/// <summary>The limits a client sizes its requests by, advertised in <c>/v1/meta</c>'s <c>limits</c> (capability <c>meta-limits</c>, registry#133).</summary>
+/// <remarks>
+/// Each is the registry's own bound, read from where it is enforced, so a client never keeps a copy that can drift. A request
+/// over one is refused as before; the numbers only let a client split its work to fit.
+/// </remarks>
+/// <param name="MemoryFileBytes">The largest memory file, in bytes; a larger one is refused with <c>413</c> <c>memory-file-too-large</c>.</param>
+/// <param name="MemoryFilesPerRequest">The most memory files one push may carry, sent and deleted together.</param>
+/// <param name="MemoryRequestBytes">The largest memory push request body, in bytes, its content base64-encoded.</param>
+/// <param name="MemoryPathLength">The longest path of a memory file within its memory folder, in characters.</param>
+/// <param name="TranscriptKeyPrefixMinLength">The shortest transcript key prefix <c>GET /v1/transcripts?keyPrefix=</c> looks up, and the MCP session tools match.</param>
+public sealed record ApiLimits(int MemoryFileBytes, int MemoryFilesPerRequest, long MemoryRequestBytes, int MemoryPathLength, int TranscriptKeyPrefixMinLength)
+{
+    /// <summary>This build's limits.</summary>
+    public static ApiLimits Current { get; } = new(
+        Memory.MemoryFileSizePolicy.MaxBytes, Memory.MemoryLimits.MaxFilesPerPush, Memory.MemoryLimits.MaxRequestBytes, Memory.MemoryLimits.MaxPathLength,
+        Sessions.TranscriptKeyPrefix.MinLength);
+}

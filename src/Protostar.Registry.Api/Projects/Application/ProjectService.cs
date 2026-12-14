@@ -247,42 +247,66 @@ public sealed class ProjectService
 
     /// <summary>The caller's project <paramref name="project"/> names, by its id, its name, or text in its name or origin, as an agent names one.</summary>
     /// <remarks>
-    /// The rule get_memory reads by (ADR 0007, story 10.2; ADR 0010), over every project of the caller: an id matches exactly,
-    /// then a project's whole name ignoring case. Anything else is text in the name or the origin, ignoring case, and when it
-    /// matches several projects one whose whole origin it is wins. Otherwise the matches come back to choose from. <c>.</c> is
-    /// refused: it means the folder the CLI runs in, which the registry cannot see.
+    /// <see cref="ProjectReference"/>'s rule over every project of the caller (ADR 0007, ADR 0010, registry#133): an id matches
+    /// exactly, then a project's whole name ignoring case. Anything else is text in the name or the origin, ignoring case, and
+    /// when it matches several projects one whose whole origin it is wins. Otherwise the matches come back to choose from.
+    /// <c>.</c> is refused: it means the folder the CLI runs in, which the registry cannot see.
     /// </remarks>
     public async Task<ProjectFind> FindAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(project))
-            return new ProjectFind(ProjectFindOutcome.Invalid, null, "project is required: a project's name or id, or text in its origin.", []);
-        project = project.Trim();
-        if (project == ".")
-            return new ProjectFind(ProjectFindOutcome.Invalid, null, "project '.' means the folder the CLI runs in, which the registry cannot see: give the project's name or id.", []);
+        if (ProjectReference.Problem(project) is { } problem)
+            return new ProjectFind(ProjectFindOutcome.Invalid, null, problem, []);
 
-        var ownerId = caller.UserId;
-        var all = await _db.Projects.AsNoTracking().Where(p => p.OwnerId == ownerId)
-            .Select(p => new { p.Id, p.Name, p.Origin }).ToListAsync(cancellationToken);
-        var named = ProjectName.TryCreate(project, out var name) ? name.Value : null;
-        var matches = Guid.TryParse(project, out var id) ? all.Where(p => p.Id == id).ToList()
-            : all.Where(p => p.Name == named) is var exactName && exactName.Any() ? exactName.ToList()
-            : all.Where(p => p.Name.Contains(project, StringComparison.OrdinalIgnoreCase) || p.Origin.Contains(project, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (matches.Count > 1)
+        var match = ProjectReference.Resolve(project, await CandidatesAsync(caller.UserId, withMemory: false, cancellationToken));
+        var typed = project!.Trim();
+        return match.Outcome switch
         {
-            var exact = matches.Where(p => string.Equals(p.Origin, project, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (exact.Count != 1)
+            ProjectReferenceOutcome.Found => new ProjectFind(ProjectFindOutcome.Found, new ProjectChoice(match.Project!.Id, match.Project.Name, match.Project.Origin), null, []),
+            ProjectReferenceOutcome.Ambiguous => new ProjectFind(ProjectFindOutcome.Ambiguous, null, $"'{typed}' matches more than one of your projects. Give its name.",
+                [.. match.Candidates.Select(p => new ProjectChoice(p.Id, p.Name, p.Origin))]),
+            _ => new ProjectFind(ProjectFindOutcome.Unknown, null, $"None of your projects matches '{typed}'.",
+                [.. match.Candidates.Select(p => new ProjectChoice(p.Id, p.Name, p.Origin))]),
+        };
+    }
+
+    /// <summary>The project a typed argument names by <see cref="ProjectReference"/>'s rule, as <c>GET /v1/projects/{project}</c> describes it, or the candidates.</summary>
+    /// <param name="caller">The signed-in user whose projects are considered.</param>
+    /// <param name="project">The argument as a person or agent typed it.</param>
+    /// <param name="withMemory">Consider only projects with memory, as a memory read does.</param>
+    /// <param name="cancellationToken">Cancels the queries.</param>
+    /// <remarks>Lets a client resolve <c>--project</c> text once, by the registry's rule, and send the id (registry#133).</remarks>
+    public async Task<ProjectLookup> LookupAsync(RegistryCaller caller, string? project, bool withMemory, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ProjectService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project).Caller(caller);
+        try
+        {
+            var match = ProjectReference.Resolve(project, await CandidatesAsync(caller.UserId, withMemory, cancellationToken));
+            if (match.Outcome != ProjectReferenceOutcome.Found)
             {
-                return new ProjectFind(ProjectFindOutcome.Ambiguous, null, $"'{project}' matches more than one of your projects. Give its name.",
-                    matches.Select(p => new ProjectChoice(p.Id, p.Name)).ToList());
+                activity.Refused(match.Outcome);
+                return new ProjectLookup(null, match);
             }
 
-            matches = exact;
+            var found = await _db.Projects.AsNoTracking().Include(p => p.Keys).SingleAsync(p => p.Id == match.Project!.Id, cancellationToken);
+            var folders = (await _filings.FoldersAsync(caller.UserId, cancellationToken)).Where(f => f.ProjectId == found.Id);
+            activity.ResourceId(found.Id).Outcome(ProtostarOutcome.Ok);
+            return new ProjectLookup(Listing(found, folders), match);
         }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
-        return matches.Count == 0
-            ? new ProjectFind(ProjectFindOutcome.Unknown, null, $"None of your projects matches '{project}'.",
-                all.OrderBy(p => p.Name, StringComparer.Ordinal).Select(p => new ProjectChoice(p.Id, p.Name)).ToList())
-            : new ProjectFind(ProjectFindOutcome.Found, new ProjectChoice(matches[0].Id, matches[0].Name), null, []);
+    // The caller's projects a typed argument is matched against: every one, or those with memory.
+    private async Task<List<ProjectCandidate>> CandidatesAsync(Guid ownerId, bool withMemory, CancellationToken cancellationToken)
+    {
+        var owned = _db.Projects.AsNoTracking().Where(p => p.OwnerId == ownerId);
+        if (withMemory)
+            owned = owned.Where(p => _db.MemoryFiles.Any(f => f.OwnerId == ownerId && f.ProjectId == p.Id));
+        return await owned.Select(p => new ProjectCandidate(p.Id, p.Name, p.Origin)).ToListAsync(cancellationToken);
     }
 
     /// <summary>The caller's projects by name, each with the folders on each machine its sessions came from.</summary>
@@ -814,6 +838,11 @@ public sealed record ProjectView(
 /// <param name="Folders">Each folder on each machine whose sessions are filed under it.</param>
 public sealed record ProjectListing(Guid Id, string Name, string Origin, DateTimeOffset CreatedAt, IReadOnlyList<ProjectFolderListing> Folders);
 
+/// <summary>What <see cref="ProjectService.LookupAsync"/> found: the project, or the rule's refusal with its candidates.</summary>
+/// <param name="Project">The project, when the argument named one.</param>
+/// <param name="Match">The rule's answer, with the candidates of a refusal.</param>
+public sealed record ProjectLookup(ProjectListing? Project, ProjectReferenceMatch Match);
+
 /// <summary>A project found by <see cref="ProjectService.GetAsync"/>, or why there is none.</summary>
 public sealed record ProjectGet(ProjectListing? Project, ProjectLinkResult? Refused);
 
@@ -1006,4 +1035,4 @@ public enum ProjectFindOutcome
 public sealed record ProjectFind(ProjectFindOutcome Outcome, ProjectChoice? Project, string? Message, IReadOnlyList<ProjectChoice> Choices);
 
 /// <summary>One of the caller's projects, by id and short name.</summary>
-public sealed record ProjectChoice(Guid ProjectId, string Name);
+public sealed record ProjectChoice(Guid ProjectId, string Name, string Origin = "");
