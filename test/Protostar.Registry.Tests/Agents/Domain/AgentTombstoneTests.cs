@@ -50,6 +50,19 @@ public sealed class AgentTombstoneTests
     }
 
     [Fact]
+    public void A_rename_remembers_the_version_it_stored_and_a_delete_none()
+    {
+        var agent = Agent.Create(Guid.NewGuid(), "reviewer", Now);
+        var deleted = AgentTombstone.Deleted(agent, 2, Now);
+        agent.Rename(agent.CreatorId, "critic", []);
+
+        var stored = AgentTombstone.Renamed(agent, "reviewer", 1, Now, storedVersion: 2);
+        var none = AgentTombstone.Renamed(agent, "reviewer", 2, Now);
+
+        Assert.Equal((2, (int?)null, (int?)null), (stored.StoredVersion, none.StoredVersion, deleted.StoredVersion));
+    }
+
+    [Fact]
     public void A_rename_tombstone_is_never_for_the_name_the_agent_still_has()
     {
         var agent = Agent.Create(Guid.NewGuid(), "reviewer", Now);

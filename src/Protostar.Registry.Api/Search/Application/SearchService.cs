@@ -146,13 +146,13 @@ public sealed class SearchService
         // snippets are cut for the returned hits only.
         var rows = await _db.Database.SqlQuery<SearchRow>(
             $"""
-            SELECT b."Source", b."TranscriptId", b."MemoryFileId", b."AgentId", b."MachineId", b."Rank",
+            SELECT b."Source", b."TranscriptId", b."MemoryFileId", b."MemoryFileVersionId", b."AgentId", b."MachineId", b."Rank",
                    ts_headline('english', b."Text", websearch_to_tsquery('english', {text}), {HeadlineOptions}) AS "Snippet"
             FROM (
-                SELECT best.*, COALESCE(t."Summary_LastActivityAt", f."UpdatedAt", v."CreatedAt") AS "Date"
+                SELECT best.*, COALESCE(t."Summary_LastActivityAt", mv."CreatedAt", v."CreatedAt") AS "Date"
                 FROM (
                     SELECT DISTINCT ON (COALESCE(e."TranscriptId", e."MemoryFileId", e."AgentId"))
-                           e."Source", e."TranscriptId", e."MemoryFileId", e."AgentId", e."MachineId", e."Text",
+                           e."Source", e."TranscriptId", e."MemoryFileId", e."MemoryFileVersionId", e."AgentId", e."MachineId", e."Text",
                            ts_rank_cd(e."SearchVector", websearch_to_tsquery('english', {text}))::float8 AS "Rank"
                     FROM "SearchEntries" e
                     WHERE e."OwnerId" = {ownerId}
@@ -162,6 +162,7 @@ public sealed class SearchService
                 ) best
                 LEFT JOIN "Transcripts" t ON t."Id" = best."TranscriptId" AND t."OwnerId" = {ownerId}
                 LEFT JOIN "MemoryFiles" f ON f."Id" = best."MemoryFileId" AND f."OwnerId" = {ownerId}
+                LEFT JOIN "MemoryFileVersions" mv ON mv."Id" = best."MemoryFileVersionId" AND mv."MemoryFileId" = f."Id"
                 LEFT JOIN "Agents" a ON a."Id" = best."AgentId" AND a."CreatorId" = {ownerId}
                 LEFT JOIN "AgentVersions" v ON v."Id" = a."CurrentVersionId"
                 WHERE (t."Id" IS NOT NULL OR f."Id" IS NOT NULL OR a."Id" IS NOT NULL)
@@ -185,12 +186,16 @@ public sealed class SearchService
         var fileIds = rows.Where(r => r.MemoryFileId is not null).Select(r => r.MemoryFileId!.Value).ToList();
         var files = await _db.MemoryFiles.AsNoTracking()
             .Where(f => f.OwnerId == ownerId && fileIds.Contains(f.Id))
-            .Select(f => new
-            {
-                f.Id, f.ProjectId, f.Path, f.UpdatedAt,
-                Latest = f.Versions.OrderByDescending(v => v.Number).Select(v => new { v.MachineId, v.Provenance }).FirstOrDefault(),
-            })
+            .Select(f => new { f.Id, f.ProjectId, f.Path })
             .ToDictionaryAsync(f => f.Id, cancellationToken);
+
+        // A memory hit is dated by the version it matched, when that was written (registry#224): the file's UpdatedAt also moves
+        // when a machine reports a pull, which would date the hit by the pull.
+        var versionIds = rows.Where(r => r.MemoryFileVersionId is not null).Select(r => r.MemoryFileVersionId!.Value).ToList();
+        var versions = await _db.MemoryFileVersions.AsNoTracking()
+            .Where(v => versionIds.Contains(v.Id) && fileIds.Contains(v.MemoryFileId))
+            .Select(v => new { v.Id, v.CreatedAt, v.MachineId, v.Provenance })
+            .ToDictionaryAsync(v => v.Id, cancellationToken);
 
         var agentIds = rows.Where(r => r.AgentId is not null).Select(r => r.AgentId!.Value).ToList();
         var agents = await _db.Agents.AsNoTracking()
@@ -228,11 +233,12 @@ public sealed class SearchService
             }
             else if (row.MemoryFileId is { } fileId && files.TryGetValue(fileId, out var f))
             {
+                var version = row.MemoryFileVersionId is { } versionId ? versions.GetValueOrDefault(versionId) : null;
                 hits.Add(new SearchHit(
                     f.Id, SearchSource.Memory, null, null, null, null, f.Path.Value,
                     f.ProjectId, projectNames.GetValueOrDefault(f.ProjectId),
-                    row.MachineId, row.MachineId is { } m ? machineNames.GetValueOrDefault(m) : null, f.UpdatedAt, row.Snippet, row.Rank, null, null, null,
-                    f.Latest is { } latest ? Provenance.OrMachine(latest.Provenance, latest.MachineId) : null));
+                    row.MachineId, row.MachineId is { } m ? machineNames.GetValueOrDefault(m) : null, version?.CreatedAt, row.Snippet, row.Rank, null, null, null,
+                    version is not null ? Provenance.OrMachine(version.Provenance, version.MachineId) : null));
             }
             else if (row.AgentId is { } agentId && agents.TryGetValue(agentId, out var a))
             {
@@ -248,7 +254,8 @@ public sealed class SearchService
     }
 
     // One row of the search query. Property names match the SQL's column aliases.
-    private sealed record SearchRow(string Source, Guid? TranscriptId, Guid? MemoryFileId, Guid? AgentId, Guid? MachineId, double Rank, string Snippet);
+    private sealed record SearchRow(
+        string Source, Guid? TranscriptId, Guid? MemoryFileId, Guid? MemoryFileVersionId, Guid? AgentId, Guid? MachineId, double Rank, string Snippet);
 }
 
 /// <summary>What to search for.</summary>
@@ -273,7 +280,11 @@ public sealed record SearchQuery(string? Text, string? Kind, string? Project, in
 /// <param name="ProjectName">The project's short name.</param>
 /// <param name="MachineId">For a session, the machine it came from; for memory, the machine that first sent the version matched; <c>null</c> for an agent.</param>
 /// <param name="MachineName">That machine's name, or <c>null</c> once it is no longer registered.</param>
-/// <param name="Date">For a session, its latest activity; for memory, when the file last changed; for an agent, when its current version was pushed.</param>
+/// <param name="Date">
+/// For a session, its latest activity; for memory, when the version matched was written (registry#224; before, when the file last
+/// changed, a recorded pull included), <c>null</c> for an entry indexed before the registry kept which version it was, until it is
+/// re-indexed; for an agent, when its current version was pushed.
+/// </param>
 /// <param name="Snippet">Redacted text around the match, with each match between « and ».</param>
 /// <param name="Rank">How well it matched; higher is better. Comparable only within one search.</param>
 /// <param name="Name">For an agent, its name: read it with <c>GET /v1/agents/{name}/content</c> (with <c>projectId</c> for a project agent).</param>

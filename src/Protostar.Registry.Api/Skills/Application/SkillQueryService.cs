@@ -218,7 +218,7 @@ public sealed class SkillQueryService
                 .Select(v => new { v.VersionNumber, v.CreatedAt, v.ContentHash, v.PushedFromMachineId, v.Provenance })
                 .ToListAsync(cancellationToken);
             var renamedFrom = await tombstones.Where(t => t.RenamedTo == name)
-                .Select(t => new RemovedName(t.Name, t.LastVersion, t.RemovedAt))
+                .Select(t => new RemovedName(t.Name, t.LastVersion, t.RemovedAt, t.StoredVersion))
                 .ToListAsync(cancellationToken);
             var entries = VersionHistory.OfLive(
                 name, versions.Select(v => new PushedVersion(v.VersionNumber, v.CreatedAt, v.ContentHash.Value, v.PushedFromMachineId, v.Provenance)), renamedFrom);
@@ -231,8 +231,15 @@ public sealed class SkillQueryService
         if (deleted is null)
             return null;
 
+        // The tombstones of its old names keep its id. Only those removed before this one: a name asked for can be an old name of an
+        // item deleted later under another, and the tombstones of its later names keep the same id.
+        var oldNames = deleted.SkillId is { } deletedId
+            ? await tombstones.Where(t => t.SkillId == deletedId && t.Name != name && t.RemovedAt < deleted.RemovedAt)
+                .Select(t => new RemovedName(t.Name, t.LastVersion, t.RemovedAt, t.StoredVersion))
+                .ToListAsync(cancellationToken)
+            : [];
         var kept = VersionHistory.OfDeleted(
-            new RemovedName(deleted.Name, deleted.LastVersion, deleted.RemovedAt), deleted.Versions.Select(v => (v.Number, v.ContentHash)));
+            new RemovedName(deleted.Name, deleted.LastVersion, deleted.RemovedAt), deleted.Versions.Select(v => (v.Number, v.ContentHash)), oldNames);
         return new ItemHistory(deleted.SkillId, name, projectId, Deleted: true, kept, new Dictionary<Guid, string>(), deleted.RemovedAt);
     }
 

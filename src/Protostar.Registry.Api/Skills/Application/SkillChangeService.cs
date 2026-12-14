@@ -119,7 +119,8 @@ public sealed class SkillChangeService
             var tombstones = await TombstonesAsync(creatorId, projectId, cancellationToken);
             _db.SkillTombstones.RemoveRange(Tombstones.Renamed(tombstones, name, newName));
             var versions = await VersionsAsync(skill, cancellationToken);
-            _db.SkillTombstones.Add(SkillTombstone.Renamed(skill, name, LastVersion(versions), DateTimeOffset.UtcNow, versions));
+            _db.SkillTombstones.Add(SkillTombstone.Renamed(
+                skill, name, LastVersion(versions), DateTimeOffset.UtcNow, versions, named is { IsUnchanged: false } ? named.Version.VersionNumber : null));
         }
 
         try

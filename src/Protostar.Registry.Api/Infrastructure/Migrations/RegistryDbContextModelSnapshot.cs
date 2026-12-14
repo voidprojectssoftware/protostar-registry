@@ -300,6 +300,9 @@ namespace Protostar.Registry.Api.Migrations
                     b.Property<string>("RenamedTo")
                         .HasColumnType("text");
 
+                    b.Property<int?>("StoredVersion")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Versions")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -1019,6 +1022,9 @@ namespace Protostar.Registry.Api.Migrations
                     b.Property<DateTimeOffset?>("MemoryFileUpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("MemoryFileVersionId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("OwnerId")
                         .HasColumnType("uuid");
 
@@ -1432,6 +1438,9 @@ namespace Protostar.Registry.Api.Migrations
 
                     b.Property<Guid?>("SkillId")
                         .HasColumnType("uuid");
+
+                    b.Property<int?>("StoredVersion")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Versions")
                         .IsRequired()
