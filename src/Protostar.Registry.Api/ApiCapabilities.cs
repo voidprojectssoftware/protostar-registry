@@ -227,6 +227,15 @@ internal static class ApiCapabilities
     /// </summary>
     public const string ConfigDiff = "config-diff";
 
+    /// <summary>
+    /// An MCP client can sign in to <c>/mcp</c> with the browser (ADR 0007): <c>401</c> names the protected resource metadata
+    /// (RFC 9728), the registry is the authorization server, the seeded public client <c>protostar-mcp</c> signs in with PKCE
+    /// and a loopback redirect, and a token issued with <c>resource=&lt;registry&gt;/mcp</c> is accepted at <c>/mcp</c> and
+    /// refused by the HTTP API. <c>registry:read</c> is the default scope; a write tool answers <c>403 insufficient_scope</c>
+    /// with <c>scope="registry"</c>. A sign-in without <c>resource</c> is still refused at <c>/mcp</c>.
+    /// </summary>
+    public const string McpBrowserSignIn = "mcp-browser-sign-in";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -249,5 +258,6 @@ internal static class ApiCapabilities
         MemoryStandIn,
         McpEndpoint,
         ConfigDiff,
+        McpBrowserSignIn,
     ];
 }

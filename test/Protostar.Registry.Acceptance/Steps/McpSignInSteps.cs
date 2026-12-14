@@ -80,7 +80,9 @@ public sealed class McpSignInSteps
         var claims = Claims(Assert.Single(_mcp.IssuedTokens));
         Assert.Equal(Resource, claims["aud"]!.GetValue<string>());
         Assert.Equal("protostar-mcp", claims["client_id"]!.GetValue<string>());
-        Assert.Equal(scope, claims["scope"]!.GetValue<string>());
+        // The client also asks for offline_access, which the registry lists; of the registry's own scopes it has only this one.
+        var granted = claims["scope"]!.GetValue<string>().Split(' ');
+        Assert.Equal([scope], granted.Where(s => s.StartsWith("registry", StringComparison.Ordinal)));
     }
 
     [Then("a request to the MCP endpoint with {word}'s signed-in client token is answered 401 with error {string}")]
