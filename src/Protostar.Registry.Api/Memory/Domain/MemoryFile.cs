@@ -71,6 +71,10 @@ public sealed class MemoryFile : AggregateRoot
     /// <remarks>A push of any of them is refused for good, so a machine still holding an erased note cannot upload it again.</remarks>
     public List<string> ErasedHashes { get; private set; } = [];
 
+    /// <summary>The ids of the files this one took in (<see cref="Absorb"/>), and of the files those had taken in, so each still names this file (ADR 0009).</summary>
+    /// <remarks>An absorbed file's row is deleted; its id is never given to another file, and a lookup by it finds this one.</remarks>
+    public List<Guid> AbsorbedIds { get; private set; } = [];
+
     /// <summary>Whether every version was erased and the file has not been created again.</summary>
     public bool IsErased => ErasedAt is not null;
 
@@ -381,6 +385,10 @@ public sealed class MemoryFile : AggregateRoot
     /// <exception cref="InvalidOperationException">The two files are of different owners or paths, or are one file.</exception>
     /// <remarks>
     /// <para>
+    /// Whatever else is taken in, <paramref name="other"/>'s id and the ids it had absorbed become this file's
+    /// (<see cref="AbsorbedIds"/>), even when this file is erased, so a client holding the old id still finds the file (ADR 0009).
+    /// </para>
+    /// <para>
     /// The result is what this file would hold had the stand-in's pushes been filed here from the start. Each of the other
     /// file's versions, oldest first, is matched by content: content this file already has keeps that version's number, new
     /// content becomes the next number here, with its sender, its time and its base (renumbered) kept. No content of either
@@ -406,6 +414,8 @@ public sealed class MemoryFile : AggregateRoot
 
         foreach (var hash in other.ErasedHashes.Where(h => !ErasedHashes.Contains(h)))
             ErasedHashes.Add(hash);
+        foreach (var absorbed in other.AbsorbedIds.Prepend(other.Id).Where(i => !AbsorbedIds.Contains(i)))
+            AbsorbedIds.Add(absorbed);
 
         var numbers = new Dictionary<int, int>();
         if (IsErased)

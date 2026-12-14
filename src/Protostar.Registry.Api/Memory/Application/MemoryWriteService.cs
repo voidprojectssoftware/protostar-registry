@@ -43,25 +43,39 @@ public sealed class MemoryWriteService
         return Outcome(await _memory.WriteAsync(caller, target.ProjectId, new MemoryWriteRequest(machine, path, Encoding.UTF8.GetBytes(content)), cancellationToken));
     }
 
-    /// <summary>Edits the memory file <paramref name="path"/> from version <paramref name="baseVersion"/>.</summary>
+    /// <summary>Edits the memory file <paramref name="path"/>, or the one <paramref name="id"/> names, from version <paramref name="baseVersion"/>.</summary>
+    /// <param name="id">The file's id instead of <paramref name="project"/> and <paramref name="path"/> (ADR 0009); <c>null</c> to name it by those.</param>
     /// <param name="edits">Replacements matched in the redacted view; or <c>null</c> with <paramref name="content"/>.</param>
     /// <param name="content">The file's whole new text, allowed only when nothing in it is redacted; or <c>null</c> with <paramref name="edits"/>.</param>
     public async Task<ResourceWrite> EditAsync(
         RegistryCaller caller, string? project, string? path, int baseVersion, IReadOnlyList<TextReplacement>? edits, string? content,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? id = null)
     {
         if ((edits is null) == (content is null))
             return ResourceWrite.Fail(WriteFailure.Invalid, "Give edits (a list of { old_text, new_text }) or content (the whole file), not both and not neither.");
-        if (string.IsNullOrWhiteSpace(path))
-            return ResourceWrite.Fail(WriteFailure.Invalid, "path is required: the file's path in the project's memory folder.");
+        if (id is not null && (!string.IsNullOrWhiteSpace(project) || !string.IsNullOrWhiteSpace(path)))
+            return ResourceWrite.Fail(WriteFailure.Invalid, "Give a file's id, or its project and path, not both.");
+        if (id is null && string.IsNullOrWhiteSpace(path))
+            return ResourceWrite.Fail(WriteFailure.Invalid, "path is required: the file's path in the project's memory folder, or give the file's id instead.");
         if (baseVersion < 1)
             return ResourceWrite.Fail(WriteFailure.Invalid, "base_version must be the version read, 1 or more.");
         if (caller.MachineId is not { } machine)
             return NoMachine();
 
-        var found = await _projects.FindAsync(caller, project, cancellationToken);
-        if (found.Project is not { } target)
-            return ResourceWrite.NoProject(found);
+        ProjectChoice target;
+        if (id is not null)
+        {
+            if (await _memory.LocateAsync(caller, id, cancellationToken) is not { } located)
+                return ResourceWrite.Fail(WriteFailure.NotFound, $"No memory file has the id '{id}'.");
+            (target, path) = (new ProjectChoice(located.ProjectId, located.ProjectName), located.Path);
+        }
+        else
+        {
+            var found = await _projects.FindAsync(caller, project, cancellationToken);
+            if (found.Project is not { } chosen)
+                return ResourceWrite.NoProject(found);
+            target = chosen;
+        }
 
         var read = await _memory.GetContentAsync(caller, target.ProjectId, path, baseVersion, redacted: false, cancellationToken);
         if (read.Value?.Files.SingleOrDefault() is not { } stored)
@@ -84,7 +98,8 @@ public sealed class MemoryWriteService
     private static ResourceWrite Outcome(MemoryResult<MemoryWriteResult> written) => written.Failure switch
     {
         MemoryFailure.None => ResourceWrite.Ok(new Written(
-            written.Value!.Path, written.Value.ProjectId, written.Value.ProjectName, written.Value.Version, written.Value.Change.ToString().ToLowerInvariant())),
+            written.Value!.Path, written.Value.ProjectId, written.Value.ProjectName, written.Value.Version, written.Value.Change.ToString().ToLowerInvariant(),
+            written.Value.Id)),
         MemoryFailure.Stale => new ResourceWrite { Failure = WriteFailure.Stale, CurrentVersion = written.CurrentVersion, Message = written.Message },
         MemoryFailure.Exists => new ResourceWrite { Failure = WriteFailure.Exists, CurrentVersion = written.CurrentVersion, Message = written.Message },
         MemoryFailure.TooLarge => ResourceWrite.Fail(WriteFailure.TooLarge, written.Message!),

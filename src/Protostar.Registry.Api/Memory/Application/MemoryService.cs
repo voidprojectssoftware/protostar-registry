@@ -180,7 +180,7 @@ public sealed class MemoryService
                     await _db.SaveChangesRacingAndDispatchAsync(_events, cancellationToken);
                 else
                     await _db.SaveChangesAndDispatchAsync(_events, cancellationToken);
-                return MemoryResult<MemoryWriteResult>.Ok(new MemoryWriteResult(projectId, name, path.Value, recorded.Change, recorded.Version!.Value));
+                return MemoryResult<MemoryWriteResult>.Ok(new MemoryWriteResult(projectId, name, path.Value, recorded.Change, recorded.Version!.Value, file.Id));
             }
             catch (DbUpdateException ex) when (attempt < 3 && ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
@@ -232,8 +232,78 @@ public sealed class MemoryService
         }
 
         await _db.SaveChangesAndDispatchAsync(_events, cancellationToken);
-        return MemoryResult<MemoryDeleteResult>.Ok(new MemoryDeleteResult(projectId, name, valid.Value, change, versions));
+        return MemoryResult<MemoryDeleteResult>.Ok(new MemoryDeleteResult(projectId, name, valid.Value, change, versions, file.Id));
     }
+
+    /// <summary>Where the owner's memory file <paramref name="id"/> is filed now; <c>null</c> when the owner has none by that id.</summary>
+    /// <remarks>
+    /// <paramref name="id"/> is the file's own id or one it absorbed when a stand-in was replaced (ADR 0009), so an id a client
+    /// recorded keeps finding the file after a move or a merge. The answer carries the file's own id, which differs from
+    /// <paramref name="id"/> when it was absorbed.
+    /// </remarks>
+    public async Task<MemoryFileLocation?> LocateAsync(RegistryCaller caller, Guid id, CancellationToken cancellationToken)
+    {
+        var ownerId = caller.UserId;
+        // By the key first; an absorbed id is rare, so only then are the owner's files searched for it.
+        var file = await _db.MemoryFiles.AsNoTracking()
+                .Where(f => f.OwnerId == ownerId && f.Id == id)
+                .Select(f => new { f.Id, f.ProjectId, f.Path })
+                .SingleOrDefaultAsync(cancellationToken)
+            ?? await _db.MemoryFiles.AsNoTracking()
+                .Where(f => f.OwnerId == ownerId && f.AbsorbedIds.Contains(id))
+                .Select(f => new { f.Id, f.ProjectId, f.Path })
+                .SingleOrDefaultAsync(cancellationToken);
+        if (file is null)
+            return null;
+        var name = await _db.Projects.AsNoTracking().Where(p => p.Id == file.ProjectId).Select(p => p.Name).SingleAsync(cancellationToken);
+        return new MemoryFileLocation(file.Id, file.ProjectId, name, file.Path.Value);
+    }
+
+    /// <summary>Where the owner's memory file <paramref name="id"/> names is filed now, for an id given as text; <c>null</c> when it is no id of the owner's files.</summary>
+    public async Task<MemoryFileLocation?> LocateAsync(RegistryCaller caller, string id, CancellationToken cancellationToken) =>
+        Guid.TryParse(id.Trim(), out var parsed) ? await LocateAsync(caller, parsed, cancellationToken) : null;
+
+    /// <summary>One of the owner's memory files by id, with its versions and copies, and the content of a version when asked.</summary>
+    /// <param name="caller">Who asks; only their own files are found.</param>
+    /// <param name="id">The file's id, or one it absorbed (<see cref="LocateAsync(RegistryCaller, Guid, CancellationToken)"/>).</param>
+    /// <param name="content">Whether to include the content of the current version, or of <paramref name="version"/>.</param>
+    /// <param name="version">That version's content instead of the current one's; implies <paramref name="content"/>.</param>
+    /// <param name="redacted">Whether the content is redacted, as <see cref="GetContentAsync"/> redacts it.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <remarks>An erased file is answered with no content: nothing of it is kept. Asking for a version of it is refused as an unknown file.</remarks>
+    public async Task<MemoryResult<MemoryFileDetail>> GetFileAsync(
+        RegistryCaller caller, Guid id, bool content, int? version, bool redacted, CancellationToken cancellationToken)
+    {
+        if (version is < 1)
+            return MemoryResult<MemoryFileDetail>.Invalid("version must be 1 or more.");
+        if (await LocateAsync(caller, id, cancellationToken) is not { } found)
+            return MemoryResult<MemoryFileDetail>.UnknownFile($"No memory file {id}.");
+
+        var listed = await ListFilesAsync(caller.UserId, found.ProjectId, found.Id, cancellationToken);
+        var file = listed!.Files.Single();
+        MemoryFileContent? read = null;
+        if ((content || version is not null) && (!file.Erased || version is not null))
+        {
+            var got = await GetContentAsync(caller, found.ProjectId, found.Path, version, redacted, cancellationToken);
+            if (got.Failure != MemoryFailure.None)
+                return new MemoryResult<MemoryFileDetail>(null, got.Failure, got.Message);
+            read = got.Value!.Files.Single();
+        }
+
+        return MemoryResult<MemoryFileDetail>.Ok(new MemoryFileDetail(found.ProjectId, found.ProjectName, file, read));
+    }
+
+    /// <summary>Creates or edits the owner's memory file <paramref name="id"/> names, as <see cref="WriteAsync"/> does at its project and path.</summary>
+    public async Task<MemoryResult<MemoryWriteResult>> WriteByIdAsync(RegistryCaller caller, Guid id, MemoryFileWriteRequest request, CancellationToken cancellationToken) =>
+        await LocateAsync(caller, id, cancellationToken) is { } found
+            ? await WriteAsync(caller, found.ProjectId, new MemoryWriteRequest(request.MachineId, found.Path, request.Content, request.BaseVersion), cancellationToken)
+            : MemoryResult<MemoryWriteResult>.UnknownFile($"No memory file {id}.");
+
+    /// <summary>Deletes the owner's memory file <paramref name="id"/> names, as <see cref="DeleteAsync"/> does at its project and path.</summary>
+    public async Task<MemoryResult<MemoryDeleteResult>> DeleteByIdAsync(RegistryCaller caller, Guid id, bool allVersions, CancellationToken cancellationToken) =>
+        await LocateAsync(caller, id, cancellationToken) is { } found
+            ? await DeleteAsync(caller, found.ProjectId, found.Path, allVersions, cancellationToken)
+            : MemoryResult<MemoryDeleteResult>.UnknownFile($"No memory file {id}.");
 
     /// <summary>Records which versions one checkout took in a pull, so the listing names the machines that hold a file without having sent it.</summary>
     /// <remarks>
@@ -288,10 +358,9 @@ public sealed class MemoryService
 
             var now = DateTimeOffset.UtcNow;
             var outcomes = taken
-                .Select(t => new MemoryPulledOutcome(
-                    t.Path.Value,
-                    existing.TryGetValue(t.Path.Value, out var file) ? file.RecordPulled(request.MachineId, folder, t.Version, now) : MemoryPulledChange.Unknown,
-                    t.Version))
+                .Select(t => existing.TryGetValue(t.Path.Value, out var file)
+                    ? new MemoryPulledOutcome(t.Path.Value, file.RecordPulled(request.MachineId, folder, t.Version, now), t.Version, file.Id)
+                    : new MemoryPulledOutcome(t.Path.Value, MemoryPulledChange.Unknown, t.Version, null))
                 .ToList();
             try
             {
@@ -339,7 +408,7 @@ public sealed class MemoryService
             if (!existing.TryGetValue(path.Value, out var file))
                 file = _db.MemoryFiles.Add(MemoryFile.Create(ownerId, projectId, path, now)).Entity;
             var recorded = file.Record(machineId, folder, content, now, baseVersion);
-            outcomes.Add(new MemoryFileOutcome(path.Value, recorded.Change, recorded.Version));
+            outcomes.Add(new MemoryFileOutcome(path.Value, recorded.Change, recorded.Version, file.Id));
         }
 
         foreach (var path in gone)
@@ -347,7 +416,7 @@ public sealed class MemoryService
             var recorded = existing.TryGetValue(path.Value, out var file)
                 ? file.MarkDeleted(machineId, folder, now)
                 : new MemoryFileRecorded(MemoryFileChange.Unknown, null);
-            outcomes.Add(new MemoryFileOutcome(path.Value, recorded.Change, recorded.Version));
+            outcomes.Add(new MemoryFileOutcome(path.Value, recorded.Change, recorded.Version, file?.Id));
         }
 
         return outcomes;
@@ -389,9 +458,12 @@ public sealed class MemoryService
     }
 
     /// <summary>Every memory file of one of the owner's projects, with its versions and copies but no content; <c>null</c> when the project is not the owner's.</summary>
-    public async Task<MemoryProjectFiles?> ListFilesAsync(RegistryCaller caller, Guid projectId, CancellationToken cancellationToken)
+    public Task<MemoryProjectFiles?> ListFilesAsync(RegistryCaller caller, Guid projectId, CancellationToken cancellationToken) =>
+        ListFilesAsync(caller.UserId, projectId, null, cancellationToken);
+
+    // The project's files, or only the one with id `only`; `null` when the project is not the owner's.
+    private async Task<MemoryProjectFiles?> ListFilesAsync(Guid ownerId, Guid projectId, Guid? only, CancellationToken cancellationToken)
     {
-        var ownerId = caller.UserId;
         var name = await _db.Projects.AsNoTracking()
             .Where(p => p.OwnerId == ownerId && p.Id == projectId)
             .Select(p => p.Name)
@@ -399,11 +471,14 @@ public sealed class MemoryService
         if (name is null)
             return null;
 
+        var query = _db.MemoryFiles.AsNoTracking().Where(f => f.OwnerId == ownerId && f.ProjectId == projectId);
+        if (only is { } id)
+            query = query.Where(f => f.Id == id);
         // Projected, so listing never loads file content.
-        var files = await _db.MemoryFiles.AsNoTracking()
-            .Where(f => f.OwnerId == ownerId && f.ProjectId == projectId)
+        var files = await query
             .Select(f => new
             {
+                f.Id,
                 f.Path,
                 f.UpdatedAt,
                 f.DeletedAt,
@@ -423,6 +498,7 @@ public sealed class MemoryService
             name,
             files.OrderBy(f => f.Path.Value, StringComparer.Ordinal)
                 .Select(f => new MemoryFileView(
+                    f.Id,
                     f.Path.Value,
                     f.Versions,
                     f.Copies.OrderBy(c => c.MachineId).ThenBy(c => c.Folder, StringComparer.Ordinal)
@@ -515,7 +591,7 @@ public sealed class MemoryService
                     var v = versions[(c.File.Id, c.Number)];
                     var (content, sha256) = redacted ? Redact(v.Content, v.Sha256) : (v.Content, v.Sha256);
                     return new MemoryFileContent(
-                        c.File.Path.Value, v.Number, sha256.Value, content.LongLength, content, v.Number == c.Current.Version, c.Current.DeletedEverywhere,
+                        c.File.Id, c.File.Path.Value, v.Number, sha256.Value, content.LongLength, content, v.Number == c.Current.Version, c.Current.DeletedEverywhere,
                         v.MachineId, machineNames.GetValueOrDefault(v.MachineId),
                         [.. history[c.File.Id].OrderBy(h => h.Version)],
                         c.File.Copies.Where(k => k.DeletedAt is not null)
@@ -529,27 +605,43 @@ public sealed class MemoryService
     /// <summary>The redacted memory of the project <paramref name="project"/> names, or of its one file at <paramref name="path"/>, as an agent reads it.</summary>
     /// <param name="project">The project's id, or text in its name, matched against the caller's projects that have memory.</param>
     /// <param name="path">One file's path in the project's memory folder; <c>null</c> or blank for every file.</param>
-    /// <param name="version">That file's version to read, which needs <paramref name="path"/>; <c>null</c> for the current one.</param>
+    /// <param name="version">That file's version to read, which needs <paramref name="path"/> or <paramref name="id"/>; <c>null</c> for the current one.</param>
+    /// <param name="id">One file by its id instead of <paramref name="project"/> and <paramref name="path"/> (ADR 0009); an id it absorbed finds it too.</param>
     /// <remarks>
     /// An id matches exactly; anything else is text in the name, ignoring case. When text matches several projects, one whose
     /// whole name it is wins, so a project whose name another contains stays reachable; otherwise the matches come back to
     /// choose from. This was the CLI's rule (ADR 0007, story 10.2). <c>.</c> is refused: it means the folder the CLI runs in.
     /// </remarks>
-    public async Task<MemoryRead> ReadAsync(RegistryCaller caller, string? project, string? path, int? version, CancellationToken cancellationToken)
+    public async Task<MemoryRead> ReadAsync(RegistryCaller caller, string? project, string? path, int? version, CancellationToken cancellationToken, string? id = null)
     {
         if (version is < 1)
             return MemoryRead.Refused(MemoryReadOutcome.Invalid, "version must be 1 or more.");
-        var (found, refused) = await FindWithMemoryAsync(caller, project, cancellationToken);
-        if (found is null)
-            return refused!;
 
-        var content = await GetContentAsync(caller, found.ProjectId, string.IsNullOrWhiteSpace(path) ? null : path, version, redacted: true, cancellationToken);
+        Guid projectId;
+        string projectName;
+        if (id is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(project) || !string.IsNullOrWhiteSpace(path))
+                return MemoryRead.Refused(MemoryReadOutcome.Invalid, "Give a file's id, or its project and path, not both.");
+            if (await LocateAsync(caller, id, cancellationToken) is not { } located)
+                return MemoryRead.Refused(MemoryReadOutcome.UnknownFile, $"No memory file has the id '{id}'.");
+            (projectId, projectName, path) = (located.ProjectId, located.ProjectName, located.Path);
+        }
+        else
+        {
+            var (found, refused) = await FindWithMemoryAsync(caller, project, cancellationToken);
+            if (found is null)
+                return refused!;
+            (projectId, projectName) = (found.ProjectId, found.ProjectName);
+        }
+
+        var content = await GetContentAsync(caller, projectId, string.IsNullOrWhiteSpace(path) ? null : path, version, redacted: true, cancellationToken);
         return content.Failure switch
         {
             MemoryFailure.None => new MemoryRead(MemoryReadOutcome.Found, null, content.Value, []),
             MemoryFailure.Invalid => MemoryRead.Refused(MemoryReadOutcome.Invalid, content.Message!),
             // The service names the project by its id; the caller knows it by its name.
-            _ => MemoryRead.Refused(MemoryReadOutcome.UnknownFile, content.Message!.Replace(found.ProjectId.ToString(), found.ProjectName, StringComparison.OrdinalIgnoreCase)),
+            _ => MemoryRead.Refused(MemoryReadOutcome.UnknownFile, content.Message!.Replace(projectId.ToString(), projectName, StringComparison.OrdinalIgnoreCase)),
         };
     }
 
@@ -648,6 +740,20 @@ public sealed record MemoryFileUpload(string? Path, byte[]? Content, int? BaseVe
 /// <param name="BaseVersion">The version the writer edited, which must still be current; absent to create the file.</param>
 public sealed record MemoryWriteRequest(Guid MachineId, string? Path, byte[]? Content, int? BaseVersion = null);
 
+/// <summary>A write of one memory file named by its id: its new content, and the version it was edited from.</summary>
+/// <param name="MachineId">The registered machine the write was made on.</param>
+/// <param name="Content">Its new bytes (base64 in JSON).</param>
+/// <param name="BaseVersion">The version the writer edited, which must still be current; absent to create the file again where it is deleted or erased.</param>
+public sealed record MemoryFileWriteRequest(Guid MachineId, byte[]? Content, int? BaseVersion = null);
+
+/// <summary>Where a memory file is filed now.</summary>
+/// <param name="Id">The file's own id, which differs from the id asked for when that one was absorbed.</param>
+public sealed record MemoryFileLocation(Guid Id, Guid ProjectId, string ProjectName, string Path);
+
+/// <summary>One memory file found by id: its project, its versions and copies, and the content asked for.</summary>
+/// <param name="Content">The version read, when content was asked for and the file is not erased; otherwise <c>null</c>.</param>
+public sealed record MemoryFileDetail(Guid ProjectId, string ProjectName, MemoryFileView File, MemoryFileContent? Content);
+
 /// <summary>A pull's report of what one checkout took: the files it wrote or found equal, each at the version it downloaded.</summary>
 /// <param name="MachineId">The registered machine the checkout is on.</param>
 /// <param name="Project">The checkout's facts, as for a push; they name the folder its copy is filed by.</param>
@@ -666,17 +772,20 @@ public sealed record MemoryPulledResult(Guid ProjectId, string ProjectName, stri
 /// <param name="Path">The file's path.</param>
 /// <param name="Change">What changed.</param>
 /// <param name="Version">The version reported.</param>
-public sealed record MemoryPulledOutcome(string Path, MemoryPulledChange Change, int Version);
+/// <param name="Id">The file's id; <c>null</c> for <see cref="MemoryPulledChange.Unknown"/>.</param>
+public sealed record MemoryPulledOutcome(string Path, MemoryPulledChange Change, int Version, Guid? Id);
 
 /// <summary>What a delete did.</summary>
 /// <param name="Change"><c>Deleted</c> (versions kept), <c>Erased</c> (every version removed), or <c>Unchanged</c> (it already was).</param>
 /// <param name="Versions">How many versions the file keeps after a delete, or how many were erased.</param>
-public sealed record MemoryDeleteResult(Guid ProjectId, string ProjectName, string Path, MemoryFileChange Change, int Versions);
+/// <param name="Id">The file's id, which an erased file keeps.</param>
+public sealed record MemoryDeleteResult(Guid ProjectId, string ProjectName, string Path, MemoryFileChange Change, int Versions, Guid Id);
 
 /// <summary>What a write did.</summary>
 /// <param name="Change"><c>Created</c>, <c>Versioned</c>, or <c>Unchanged</c> (the content is a version already, which is now current).</param>
 /// <param name="Version">The file's current version after the write.</param>
-public sealed record MemoryWriteResult(Guid ProjectId, string ProjectName, string Path, MemoryFileChange Change, int Version);
+/// <param name="Id">The file's id: new for a file created at a path that had none, otherwise the file's own.</param>
+public sealed record MemoryWriteResult(Guid ProjectId, string ProjectName, string Path, MemoryFileChange Change, int Version, Guid Id);
 
 /// <summary>What a push did: the project and folder the memory was filed under, and each file's outcome.</summary>
 public sealed record MemoryPushResult(Guid ProjectId, string ProjectName, string Folder, IReadOnlyList<MemoryFileOutcome> Files);
@@ -685,7 +794,8 @@ public sealed record MemoryPushResult(Guid ProjectId, string ProjectName, string
 /// <param name="Path">The file's path.</param>
 /// <param name="Change">What changed.</param>
 /// <param name="Version">The version this machine's copy now points at; <c>null</c> for a deletion of a path the registry has no file for.</param>
-public sealed record MemoryFileOutcome(string Path, MemoryFileChange Change, int? Version);
+/// <param name="Id">The file's id; <c>null</c> for a deletion of a path the registry has no file for.</param>
+public sealed record MemoryFileOutcome(string Path, MemoryFileChange Change, int? Version, Guid? Id);
 
 /// <summary>A project that has memory.</summary>
 /// <param name="StandIn">Whether it is the stand-in for a harness memory folder nobody could place (ADR 0008): it has no checkout anywhere.</param>
@@ -695,10 +805,11 @@ public sealed record MemoryProjectSummary(Guid ProjectId, string ProjectName, in
 public sealed record MemoryProjectFiles(Guid ProjectId, string ProjectName, IReadOnlyList<MemoryFileView> Files);
 
 /// <summary>One memory file, its versions and its copies, without content.</summary>
+/// <param name="Id">The file's own id, which never changes (ADR 0009).</param>
 /// <param name="DeletedAt">When the file was deleted from the registry for every machine (<c>memory delete</c>); <c>null</c> while it is not.</param>
 /// <param name="Erased">Whether every version was erased (<c>memory delete --all-versions</c>): then it has no versions and no copies, and is listed only so a client knows the path is a marker.</param>
 public sealed record MemoryFileView(
-    string Path, IReadOnlyList<MemoryVersionView> Versions, IReadOnlyList<MemoryCopyView> Copies, DateTimeOffset UpdatedAt, DateTimeOffset? DeletedAt, bool Erased);
+    Guid Id, string Path, IReadOnlyList<MemoryVersionView> Versions, IReadOnlyList<MemoryCopyView> Copies, DateTimeOffset UpdatedAt, DateTimeOffset? DeletedAt, bool Erased);
 
 /// <summary>One version of a memory file.</summary>
 /// <param name="Version">Its number, from 1.</param>
@@ -721,6 +832,7 @@ public sealed record MemoryCopyView(Guid MachineId, string? MachineName, string 
 public sealed record MemoryProjectContent(Guid ProjectId, string ProjectName, IReadOnlyList<MemoryFileContent> Files);
 
 /// <summary>One version of one memory file, with its bytes.</summary>
+/// <param name="Id">The file's id (ADR 0009).</param>
 /// <param name="Path">The file's path.</param>
 /// <param name="Version">The version's number.</param>
 /// <param name="Sha256">Uppercase hex SHA-256 of <paramref name="Content"/>.</param>
@@ -738,7 +850,7 @@ public sealed record MemoryProjectContent(Guid ProjectId, string ProjectName, IR
 /// lets it tell a version that builds on its own from a parallel edit (protostar-cli#47).
 /// </remarks>
 public sealed record MemoryFileContent(
-    string Path, int Version, string Sha256, long Size, byte[] Content, bool Current, bool DeletedEverywhere,
+    Guid Id, string Path, int Version, string Sha256, long Size, byte[] Content, bool Current, bool DeletedEverywhere,
     Guid MachineId, string? MachineName, IReadOnlyList<MemoryVersionBase> History, IReadOnlyList<MemoryCopyView> DeletedOn);
 
 /// <summary>One version of a memory file and the version it was edited from.</summary>
