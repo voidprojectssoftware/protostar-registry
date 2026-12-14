@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Protostar.Registry.Acceptance.Support;
 using Protostar.Registry.Api.Infrastructure;
@@ -13,6 +14,9 @@ namespace Protostar.Registry.Acceptance.Steps;
 public sealed class MigrationSteps
 {
     private readonly RegistryScenario _scenario;
+    private Exception? _startFailure;
+    private string? _rowCountsBeforeStart;
+    private IReadOnlyList<string>? _migrationsBeforeStart;
 
     public MigrationSteps(RegistryScenario scenario) => _scenario = scenario;
 
@@ -23,12 +27,67 @@ public sealed class MigrationSteps
         Assert.Equal(0, await _scenario.CountTablesAsync());
     }
 
+    [Given("a database the registry has migrated and stored a user in")]
+    public async Task GivenADatabaseTheRegistryHasMigratedAndStoredAUserIn()
+    {
+        await _scenario.StartAsync();
+        await _scenario.SignInAsync("alice");
+        await _scenario.StopAsync();
+    }
+
+    [Given("the database records a migration this build does not know, {string}")]
+    public async Task GivenTheDatabaseRecordsAMigrationThisBuildDoesNotKnow(string migration)
+    {
+        await _scenario.ExecuteAsync(
+            $"""INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion") VALUES ('{migration}', '10.0.8')""");
+        _rowCountsBeforeStart = await _scenario.TableRowCountsAsync();
+        _migrationsBeforeStart = await _scenario.AppliedMigrationsAsync();
+    }
+
+    [Given("a database migrated only to this build's first migration")]
+    public async Task GivenADatabaseMigratedOnlyToTheFirstMigration()
+    {
+        await _scenario.CreateDatabaseAsync();
+        await _scenario.MigrateToFirstMigrationAsync();
+        Assert.Single(await _scenario.AppliedMigrationsAsync());
+    }
+
     [When("the registry starts against it")]
-    public Task WhenTheRegistryStartsAgainstIt() => _scenario.StartAsync();
+    public async Task WhenTheRegistryStartsAgainstIt()
+    {
+        try
+        {
+            await _scenario.StartAsync();
+        }
+        catch (Exception failure)
+        {
+            _startFailure = failure;
+        }
+    }
+
+    [Then("the registry refuses to start, naming {string}")]
+    public void ThenTheRegistryRefusesToStartNaming(string migration)
+    {
+        // Program returns before app.Run, so under WebApplicationFactory the start does not throw: the host just never starts.
+        Assert.Null(_startFailure);
+        Assert.False(_scenario.Factory.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStarted.IsCancellationRequested,
+            "The registry started on a database a newer build migrated.");
+        var refusal = Assert.Single(_scenario.Factory.Logs.Entries, entry => entry.Level == LogLevel.Critical);
+        Assert.Contains(migration, refusal.ToString());
+        Assert.Contains("newer registry", refusal.ToString());
+    }
+
+    [Then("the database is exactly as it was before the start")]
+    public async Task ThenTheDatabaseIsExactlyAsItWas()
+    {
+        Assert.Equal(_migrationsBeforeStart, await _scenario.AppliedMigrationsAsync());
+        Assert.Equal(_rowCountsBeforeStart, await _scenario.TableRowCountsAsync());
+    }
 
     [Then("every migration the registry ships is applied")]
     public async Task ThenEveryMigrationIsApplied()
     {
+        Assert.Null(_startFailure);
         await using var scope = _scenario.Factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RegistryDbContext>();
         var shipped = db.Database.GetMigrations().ToList();

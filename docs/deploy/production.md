@@ -196,7 +196,14 @@ the error, and the container restarts and retries.
 On an empty database the first start logs one `fail` for `relation "__EFMigrationsHistory" does not exist`: that
 is EF Core checking for the table before creating it, not an error.
 
-Back up the database before upgrading to a release whose notes mention a migration; migrations only go forward.
+Before it migrates, the registry compares the database's applied migrations with its own. A database that is behind
+is the normal upgrade. A database with a migration this build does not know was migrated by a newer release: the
+registry logs one `crit` line naming those migrations, changes nothing, and exits with code 1. That stops an older
+image rolled back over a newer schema from running on tables it does not understand; run the newer release again,
+or restore the database backup taken before upgrading to it.
+
+Back up the database before upgrading to a release whose notes mention a migration; migrations only go forward. On a
+home server, `./registry.sh update` backs up first ([Upgrade, back up and restore](../self-hosting/maintain.md)).
 
 ## Data that must persist
 

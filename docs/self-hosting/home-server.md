@@ -107,6 +107,14 @@ you. To make the key files readable by the registry's user alone, run
 `sudo bash generate-token-certificates.sh --owner 1654 token-certs` instead: it leaves them mode 600, owned by
 UID 1654, and gives `passwords.env` back to you.
 
+Download `registry.sh` too, the script that [upgrades, backs up and rolls back](./maintain.md#upgrade-to-a-new-version)
+this server later:
+
+```bash
+curl -fsSLO "https://raw.githubusercontent.com/voidprojectssoftware/protostar-registry/$TAG/scripts/registry.sh"
+chmod +x registry.sh
+```
+
 ## 5. Write the settings file
 
 This writes `registry.env` with random passwords for Postgres and the object store and everything the
@@ -159,7 +167,7 @@ docker run -d --name protostar-objectstore --network protostar --restart unless-
   rustfs/rustfs:1.0.5
 ```
 
-Then the registry. This is also the command to run again when you [upgrade](./maintain.md#upgrade-to-a-new-version):
+Then the registry. `./registry.sh update` runs this same command when you [upgrade](./maintain.md#upgrade-to-a-new-version):
 
 ```bash
 cd ~/protostar-registry && . ./settings.sh

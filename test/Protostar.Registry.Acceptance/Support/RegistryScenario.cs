@@ -7,6 +7,10 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Protostar.Registry.Api.Infrastructure;
 using Npgsql;
 using Xunit;
 
@@ -86,6 +90,73 @@ public sealed class RegistryScenario
             await CreateDatabaseAsync();
         _factory = new RegistryFactory(Database, _bucket, services);
         _ = _factory.Server;
+    }
+
+    /// <summary>Stops the registry and keeps its database, so the scenario can change the database and start it again.</summary>
+    public async Task StopAsync()
+    {
+        foreach (var user in _users.Values)
+            user.Http.Dispose();
+        _users.Clear();
+        if (_factory is not null)
+            await _factory.DisposeAsync();
+        _factory = null;
+    }
+
+    /// <summary>Applies only this build's first migration to this scenario's database, without a registry: a database far behind.</summary>
+    public async Task MigrateToFirstMigrationAsync()
+    {
+        var options = new DbContextOptionsBuilder<RegistryDbContext>()
+            .UseNpgsql(RegistryInfrastructure.ConnectionString(Database))
+            .UseOpenIddict()
+            .Options;
+        await using var db = new RegistryDbContext(options);
+        await db.GetService<IMigrator>().MigrateAsync(db.Database.GetMigrations().First());
+    }
+
+    /// <summary>Runs <paramref name="sql"/> against this scenario's database.</summary>
+    public async Task ExecuteAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(RegistryInfrastructure.ConnectionString(Database));
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>The applied migrations, in the order the history table holds them.</summary>
+    public async Task<IReadOnlyList<string>> AppliedMigrationsAsync()
+    {
+        await using var connection = new NpgsqlConnection(RegistryInfrastructure.ConnectionString(Database));
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""SELECT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY "MigrationId" """, connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        var applied = new List<string>();
+        while (await reader.ReadAsync())
+            applied.Add(reader.GetString(0));
+        return applied;
+    }
+
+    /// <summary>Every table in the <c>public</c> schema with its row count, as one comparable string.</summary>
+    /// <remarks>A coarse fingerprint: enough to show a refused start created, dropped and wrote nothing.</remarks>
+    public async Task<string> TableRowCountsAsync()
+    {
+        await using var connection = new NpgsqlConnection(RegistryInfrastructure.ConnectionString(Database));
+        await connection.OpenAsync();
+        var tables = new List<string>();
+        await using (var list = new NpgsqlCommand(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name", connection))
+        await using (var reader = await list.ExecuteReaderAsync())
+            while (await reader.ReadAsync())
+                tables.Add(reader.GetString(0));
+
+        var counts = new StringBuilder();
+        foreach (var table in tables)
+        {
+            await using var count = new NpgsqlCommand($"SELECT count(*) FROM \"{table}\"", connection);
+            counts.Append(table).Append('=').Append((long)(await count.ExecuteScalarAsync())!).Append('\n');
+        }
+
+        return counts.ToString();
     }
 
     /// <summary>An HTTP client with no credentials.</summary>
