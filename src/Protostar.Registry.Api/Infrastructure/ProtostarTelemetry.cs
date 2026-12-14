@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Protostar.Registry.ServiceDefaults;
 
 namespace Protostar.Registry.Api.Infrastructure;
 
@@ -201,7 +202,7 @@ public static class ProtostarTelemetry
             return;
         Recorded.AddOrUpdate(exception, Marker);
 
-        if (ours)
+        if (!ForeignExceptionMessages.HasForeign(exception))
         {
             activity.AddException(exception);
             return;
@@ -209,9 +210,11 @@ public static class ProtostarTelemetry
 
         // Activity.AddException adds exception.message and an exception.stacktrace made of ToString(), which starts with
         // the message, unless the tags already carry them: give it both, without the message.
+        // (An exception of ours with a library exception inside keeps its own message.)
+        var message = ours ? exception.Message : null;
         var tags = new TagList
         {
-            { ProtostarAttributes.ExceptionMessage, null },
+            { ProtostarAttributes.ExceptionMessage, message },
             { ProtostarAttributes.ExceptionStacktrace, StackTraceWithoutMessages(exception) },
         };
         activity.AddException(exception, tags);
@@ -219,24 +222,10 @@ public static class ProtostarTelemetry
 
     private static readonly object Marker = new();
 
-    private static bool IsOurs(Exception exception) =>
-        exception.GetType().Namespace?.StartsWith("Protostar.", StringComparison.Ordinal) == true;
+    private static bool IsOurs(Exception exception) => ForeignExceptionMessages.IsOurs(exception);
 
     // The exception's type and stack, then each inner exception's, as ToString() lays them out but with no message.
-    private static string StackTraceWithoutMessages(Exception exception)
-    {
-        var text = new StringBuilder();
-        for (Exception? current = exception; current is not null; current = current.InnerException)
-        {
-            if (current != exception)
-                text.Append(" ---> ");
-            text.Append(current.GetType().FullName).AppendLine(IsOurs(current) ? ": " + current.Message : string.Empty);
-            if (current.StackTrace is { } stack)
-                text.AppendLine(stack);
-        }
-
-        return text.ToString();
-    }
+    private static string StackTraceWithoutMessages(Exception exception) => ForeignExceptionMessages.Text(exception);
 
     private static string Name(Type type, string method) =>
         Names.GetOrAdd((type, method), static key =>

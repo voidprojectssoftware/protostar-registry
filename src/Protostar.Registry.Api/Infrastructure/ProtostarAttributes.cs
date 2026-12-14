@@ -65,6 +65,26 @@ public static class ProtostarAttributes
     /// <remarks>Types and frames only; a message appears in it only when the exception's type is ours.</remarks>
     public const string ExceptionStacktrace = "exception.stacktrace";
 
+    /// <summary>Semantic convention <c>rpc.system.name</c> on an object store span: always <c>aws-api</c>.</summary>
+    /// <remarks>A constant. The S3 conventions (Development) renamed <c>rpc.system</c> to this and deprecated <c>rpc.service</c>.</remarks>
+    public const string RpcSystemName = "rpc.system.name";
+
+    /// <summary>Semantic convention <c>rpc.method</c> on an object store span: the S3 operation (<c>PutObject</c>).</summary>
+    /// <remarks>One of four operation names this code writes.</remarks>
+    public const string RpcMethod = "rpc.method";
+
+    /// <summary>Semantic convention <c>aws.s3.bucket</c>: the bucket an object store call went to.</summary>
+    /// <remarks>The operator's configured bucket name (<c>ObjectStore:Bucket</c>), not a secret and the same for every call.</remarks>
+    public const string AwsS3Bucket = "aws.s3.bucket";
+
+    /// <summary>Semantic convention <c>aws.s3.key</c>: the object key a call read, wrote or deleted.</summary>
+    /// <remarks>
+    /// Every key the registry makes is built from Guids, a revision and an offset
+    /// (<c>transcripts/{owner}/{transcript}/r{revision}/{offset}-{guid}.jsonl.gz</c>), so it carries no name or content. A key
+    /// that ever included a name the user typed would stop being safe to record; see <see cref="TracedBlobStore"/>.
+    /// </remarks>
+    public const string AwsS3Key = "aws.s3.key";
+
     /// <summary>The values of <see cref="ResourceKind"/>.</summary>
     public static class ResourceKinds
     {

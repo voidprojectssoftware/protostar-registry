@@ -41,9 +41,7 @@ public sealed class SearchBackfill
 
         var files = await IndexMemoryFilesAsync(cancellationToken);
         var agents = await IndexAgentsAsync(cancellationToken);
-        _logger.LogInformation(
-            "Search backfill indexed {Files} memory files and {Agents} agents and removed {Superseded} entries of earlier revisions",
-            files, agents, superseded);
+        _logger.BackfillFinished(files, agents, superseded);
         return new SearchBackfillResult(files, superseded, agents);
     }
 
@@ -73,7 +71,7 @@ public sealed class SearchBackfill
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
                     failed.Add(id);
-                    _logger.LogWarning(ex, "Search backfill could not index agent {AgentId}; it will be retried on the next pass", id);
+                    _logger.BackfillAgentNotIndexed(ex, id);
                 }
             }
         }
@@ -106,7 +104,7 @@ public sealed class SearchBackfill
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
                     failed.Add(id);
-                    _logger.LogWarning(ex, "Search backfill could not index memory file {MemoryFileId}; it will be retried on the next pass", id);
+                    _logger.BackfillMemoryFileNotIndexed(ex, id);
                 }
             }
         }

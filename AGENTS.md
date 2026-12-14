@@ -177,18 +177,27 @@ Every action is one trace, from the CLI through the registry (ADR 0011, epic pro
 - **A refusal is not an error.** A 4xx answer leaves the span status Unset and records `protostar.outcome=refused` and
   `protostar.refusal`. A failure sets status Error through `ProtostarTelemetry.RecordFailure(activity, exception)`,
   which records the exception once and its message only when the type is ours (a library's message can quote input).
-- **Logs go through `[LoggerMessage]` methods** with PascalCase named properties that are ids, names, counts or
-  outcomes, and the exception in its own parameter. Never log an object (`{DomainEvent}`), whose `ToString()` decides
-  what leaks. Trace and span ids are attached automatically inside a span; do not add them by hand.
+- **Logs go through `[LoggerMessage]` methods** in the feature's `*Log` class (`SessionsLog`, `SearchLog`, `IdentityLog`,
+  `InfrastructureLog`), with PascalCase named properties that are ids, names, counts or outcomes, and the exception in
+  its own parameter. Never log an object (`{DomainEvent}`), whose `ToString()` decides what leaks; the domain event log
+  writes the event's type and Guids only. Trace and span ids are attached automatically inside a span; do not add them
+  by hand. A library exception reaches no log without its message: ServiceDefaults strips it from OTLP records
+  (`ForeignExceptionLogProcessor`) and console lines (`RedactingConsoleLoggerProvider`), ASP.NET Core's own
+  unhandled-exception line included. Outside Development the console writes JSON lines with `TraceId` and `SpanId`.
+- **The object store is reached through `IBlobStore` only,** which resolves to `TracedBlobStore` over `S3BlobStore`
+  (`AddObjectStore`): one Client span per call, `S3.{Operation}`, with `aws.s3.bucket`, `aws.s3.key` and
+  `protostar.bytes` or `protostar.item.count`. Keys are recorded because they are made of ids; a key that ever
+  includes a name a user typed must stop being recorded.
 - **Leave the redaction alone:** ServiceDefaults replaces every query value on server and client spans with `Redacted`
   (`Extensions.RedactQuery`; the instrumentations redact only signature keys). No
   `OTEL_DOTNET_EXPERIMENTAL_*_DISABLE_URL_QUERY_REDACTION`, no `EnableSensitiveDataLogging`, no Npgsql
   `Include Error Detail`, no MCP opt-in content attributes.
 - **Checks** (they land with stories 11.1 to 11.4): `TelemetryArchitectureTests` fails on a service method an endpoint
   or tool calls without a span (a method that delegates to another starts its own), a domain event handler or
-  background pass without one, an attribute key that is not a `ProtostarAttributes` constant, or a
-  `LoggerExtensions.Log*` call (11.3); the canary scenario in `Telemetry.feature` fails when any exported attribute or
-  log holds content or a token.
+  background pass without one, an attribute key that is not a `ProtostarAttributes` constant, a
+  `LoggerExtensions.Log*` call (11.3), or object store code outside `TracedBlobStore` (an AWS SDK call outside
+  `S3BlobStore`, any other code reaching `S3BlobStore`, a `TracedBlobStore` method without a span) (11.2); the canary scenario in
+  `Telemetry.feature` fails when any exported attribute or log holds content or a token.
 
 ## API capabilities
 

@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Protostar.Registry.Api.Infrastructure;
@@ -19,9 +20,15 @@ public interface IBlobStore
     /// <summary>Copies the blob at <paramref name="key"/> into <paramref name="destination"/>.</summary>
     Task CopyToAsync(string key, Stream destination, CancellationToken cancellationToken);
 
-    /// <summary>Lists the blobs whose keys start with <paramref name="prefix"/>, one page at a time, in key order.</summary>
-    /// <remarks>Pages are bounded by the store (at most 1,000 keys for S3), so a caller never holds the whole listing.</remarks>
-    IAsyncEnumerable<IReadOnlyList<StoredBlob>> ListAsync(string prefix, CancellationToken cancellationToken);
+    /// <summary>Lists one page of the blobs whose keys start with <paramref name="prefix"/>, in key order: one request to the store.</summary>
+    /// <remarks>
+    /// Pages are bounded by the store (at most 1,000 keys for S3). Callers use <see cref="BlobStoreListing.ListAsync"/>, which
+    /// asks for page after page; each page is its own call, so <see cref="TracedBlobStore"/> makes it its own span.
+    /// </remarks>
+    /// <param name="prefix">The key prefix.</param>
+    /// <param name="continuationToken">The previous page's <see cref="BlobPage.ContinuationToken"/>, or <c>null</c> for the first page.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    Task<BlobPage> ListPageAsync(string prefix, string? continuationToken, CancellationToken cancellationToken);
 
     /// <summary>Deletes the blob at <paramref name="key"/>. Deleting a blob that is already gone succeeds.</summary>
     Task DeleteAsync(string key, CancellationToken cancellationToken);
@@ -31,6 +38,48 @@ public interface IBlobStore
 /// <param name="Key">The blob's key.</param>
 /// <param name="LastModified">When the store says the blob was written, by the store's clock.</param>
 public sealed record StoredBlob(string Key, DateTimeOffset LastModified);
+
+/// <summary>One page of a listing.</summary>
+/// <param name="Blobs">The page's blobs, in key order; may be empty.</param>
+/// <param name="ContinuationToken">What to pass for the next page, or <c>null</c> when this was the last.</param>
+public sealed record BlobPage(IReadOnlyList<StoredBlob> Blobs, string? ContinuationToken);
+
+/// <summary>Lists a whole prefix through <see cref="IBlobStore.ListPageAsync"/>.</summary>
+public static class BlobStoreListing
+{
+    /// <summary>Lists the blobs whose keys start with <paramref name="prefix"/>, one page at a time, in key order.</summary>
+    /// <remarks>Each page is one <see cref="IBlobStore.ListPageAsync"/> call, so a caller never holds the whole listing. Empty pages are skipped.</remarks>
+    public static async IAsyncEnumerable<IReadOnlyList<StoredBlob>> ListAsync(
+        this IBlobStore store, string prefix, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        string? continuation = null;
+        do
+        {
+            var page = await store.ListPageAsync(prefix, continuation, cancellationToken);
+            if (page.Blobs.Count > 0)
+                yield return page.Blobs;
+            continuation = page.ContinuationToken;
+        }
+        while (continuation is not null);
+    }
+}
+
+/// <summary>Registers the object store: <see cref="S3BlobStore"/> behind <see cref="TracedBlobStore"/>.</summary>
+public static class ObjectStoreRegistration
+{
+    /// <summary>Registers <see cref="IBlobStore"/> as <see cref="TracedBlobStore"/> over <see cref="S3BlobStore"/>.</summary>
+    /// <remarks>
+    /// <see cref="S3BlobStore"/> is not an <see cref="IBlobStore"/> service of its own, so nothing can resolve the store without
+    /// its spans; <c>TelemetryArchitectureTests</c> refuses any other code that reaches it or the AWS SDK.
+    /// </remarks>
+    public static IServiceCollection AddObjectStore(this IServiceCollection services)
+    {
+        services.AddSingleton<S3BlobStore>();
+        services.AddSingleton<IBlobStore>(provider => new TracedBlobStore(
+            provider.GetRequiredService<S3BlobStore>(), provider.GetRequiredService<IOptions<ObjectStoreOptions>>()));
+        return services;
+    }
+}
 
 /// <summary>Where the S3-compatible object store is and how to sign in to it (configuration section <c>ObjectStore</c>).</summary>
 public sealed class ObjectStoreOptions
@@ -84,6 +133,7 @@ public sealed class ObjectStoreOptions
 /// <remarks>
 /// Uses path-style addressing and sends checksums only when the operation requires them, which is what
 /// S3-compatible servers other than AWS expect. The bucket is created on first use if it does not exist.
+/// Only <see cref="TracedBlobStore"/> calls it (<see cref="ObjectStoreRegistration.AddObjectStore"/>), so every call is a span.
 /// </remarks>
 public sealed class S3BlobStore : IBlobStore, IDisposable
 {
@@ -134,26 +184,17 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
     }
 
     /// <inheritdoc />
-    public async IAsyncEnumerable<IReadOnlyList<StoredBlob>> ListAsync(
-        string prefix, [EnumeratorCancellation] CancellationToken cancellationToken)
+    public async Task<BlobPage> ListPageAsync(string prefix, string? continuationToken, CancellationToken cancellationToken)
     {
         await EnsureBucketAsync(cancellationToken);
-        var request = new ListObjectsV2Request { BucketName = _bucket, Prefix = prefix };
-        while (true)
-        {
-            var response = await _s3.ListObjectsV2Async(request, cancellationToken);
+        var response = await _s3.ListObjectsV2Async(
+            new ListObjectsV2Request { BucketName = _bucket, Prefix = prefix, ContinuationToken = continuationToken }, cancellationToken);
 
-            // The SDK leaves S3Objects null, not empty, when a page has no keys.
-            var page = (response.S3Objects ?? [])
-                .Select(o => new StoredBlob(o.Key, new DateTimeOffset(o.LastModified!.Value.ToUniversalTime(), TimeSpan.Zero)))
-                .ToList();
-            if (page.Count > 0)
-                yield return page;
-
-            if (response.IsTruncated != true)
-                yield break;
-            request.ContinuationToken = response.NextContinuationToken;
-        }
+        // The SDK leaves S3Objects null, not empty, when a page has no keys.
+        var blobs = (response.S3Objects ?? [])
+            .Select(o => new StoredBlob(o.Key, new DateTimeOffset(o.LastModified!.Value.ToUniversalTime(), TimeSpan.Zero)))
+            .ToList();
+        return new BlobPage(blobs, response.IsTruncated == true ? response.NextContinuationToken : null);
     }
 
     /// <inheritdoc />

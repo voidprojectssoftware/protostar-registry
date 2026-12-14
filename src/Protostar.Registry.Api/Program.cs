@@ -162,7 +162,7 @@ builder.Services.AddScoped<ConfigurationWriteService>();
 builder.Services.AddScoped<ConfigurationDeleteService>();
 
 // Sessions: transcript bookkeeping in Postgres, transcript bytes in any S3-compatible object store
-// (RustFS under Aspire, which sets ObjectStore__* for the API).
+// (RustFS under Aspire, which sets ObjectStore__* for the API), every call a span (TracedBlobStore).
 builder.Services.AddOptions<ObjectStoreOptions>()
     .Bind(builder.Configuration.GetSection(ObjectStoreOptions.Section))
     .Validate(o => !string.IsNullOrWhiteSpace(o.AccessKey) && !string.IsNullOrWhiteSpace(o.SecretKey),
@@ -170,7 +170,7 @@ builder.Services.AddOptions<ObjectStoreOptions>()
     .Validate(o => o.OrphanSweepInterval > TimeSpan.Zero && o.OrphanSweepGrace >= TimeSpan.Zero,
         "ObjectStore:OrphanSweepInterval must be positive and ObjectStore:OrphanSweepGrace must not be negative.")
     .ValidateOnStart();
-builder.Services.AddSingleton<IBlobStore, S3BlobStore>();
+builder.Services.AddObjectStore();
 builder.Services.AddScoped<TranscriptService>();
 builder.Services.AddScoped<SessionHistoryService>();
 builder.Services.AddScoped<SessionDeleteService>();
@@ -257,7 +257,7 @@ var app = builder.Build();
 
 if (!migrationModeRead)
 {
-    app.Logger.LogCritical("{Error}", migrationModeError);
+    app.Logger.InvalidMigrationMode(migrationModeError!);
     return 1;
 }
 

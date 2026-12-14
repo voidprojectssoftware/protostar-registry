@@ -143,6 +143,14 @@ EF Core's `EnableSensitiveDataLogging`, or the MCP SDK's opt-in content attribut
   it choked on. The helper that records a failure (`ProtostarTelemetry.RecordFailure(activity, exception)`) writes
   `exception.type` and `exception.stacktrace` always, and `exception.message` only when the exception's type is in a
   `Protostar.*` namespace, whose messages we write and review.
+- **The same rule holds for log records** (decided in 11.3). Every exception a log line carries, ours, EF's or ASP.NET
+  Core's own unhandled-exception line at the request boundary, reaches the OTLP exporter as `exception.type` and an
+  `exception.stacktrace` without messages (ServiceDefaults' `ForeignExceptionLogProcessor`, which runs before the
+  exporter) and the console as the same text (`RedactingConsoleLoggerProvider`), unless every exception in it is ours.
+  ASP.NET Core's line is kept rather than replaced by exception handler middleware: it is the one Error record at the
+  boundary, inside the request's span, so it carries the trace and span ids; only the library's message goes. The cost
+  is an operator reading a 500 sees `Amazon.S3.AmazonS3Exception` and its stack, not "Access Denied"; the span's
+  `error.type` and the store's own logs say the rest.
 
 **Logs.** Through `ILogger` only, with `[LoggerMessage]` source-generated methods, message templates with PascalCase
 named properties, and the exception in its dedicated parameter, as the OpenTelemetry .NET guidance asks ([otel-net-logs]).
