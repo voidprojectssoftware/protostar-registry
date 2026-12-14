@@ -1,10 +1,8 @@
 using System.ComponentModel;
 using System.Security.Claims;
-using OpenIddict.Abstractions;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Skills;
-using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Protostar.Registry.Api.Search;
 
@@ -57,19 +55,10 @@ public static class SearchEndpoints
         [Description("Only this project: its id, or text its name contains, for example `protostar`.")] string? project = null,
         [Description("The most hits to return, 1 to 100.")] int limit = 20)
     {
-        if (!Guid.TryParse(user.GetClaim(Claims.Subject), out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        // Parsed here rather than bound as the enum, which binds case-sensitively and so would refuse `session`.
-        SearchSource? source = null;
-        if (kind is not null)
-        {
-            if (!Enum.TryParse<SearchSource>(kind, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
-                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "kind must be session, memory or agent.");
-            source = parsed;
-        }
-
-        var result = await service.SearchAsync(ownerId, new SearchQuery(q, source, project, limit), cancellationToken);
+        var result = await service.SearchAsync(caller, new SearchQuery(q, kind, project, limit), cancellationToken);
         return result.Hits is { } hits
             ? Results.Ok(hits)
             : Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Problem);

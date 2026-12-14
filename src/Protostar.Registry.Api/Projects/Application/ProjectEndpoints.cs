@@ -1,9 +1,7 @@
 using System.Security.Claims;
-using OpenIddict.Abstractions;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Skills;
-using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Protostar.Registry.Api.Projects;
 
@@ -44,54 +42,38 @@ public static class ProjectEndpoints
 
     private static async Task<IResult> ResolveAsync(ProjectFolderRequest request, ClaimsPrincipal user, ProjectService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
-        if (Invalid(request.MachineId, request.Facts) is { } problem)
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: problem);
 
-        var view = await service.ShowAsync(ownerId, ProjectIdentity.From(request.MachineId, request.Facts), cancellationToken);
-        return Results.Ok(ProjectViewResponse.From(view));
+        var (view, problem) = await service.ShowAsync(caller, request, cancellationToken);
+        return view is null ? Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: problem) : Results.Ok(ProjectViewResponse.From(view));
     }
 
     private static async Task<IResult> LinkAsync(LinkFolderRequest request, ClaimsPrincipal user, ProjectService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
-        if (Invalid(request.MachineId, request.Facts) is { } problem)
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: problem);
-        if (string.IsNullOrWhiteSpace(request.Project))
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Name the project to link to, by id or name.");
 
-        var result = await service.LinkAsync(ownerId, ProjectIdentity.From(request.MachineId, request.Facts), request.Project.Trim(), cancellationToken);
+        var result = await service.LinkAsync(caller, request, cancellationToken);
         return ToResult(result);
     }
 
     private static async Task<IResult> UnlinkAsync(ProjectFolderRequest request, ClaimsPrincipal user, ProjectService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
-        if (Invalid(request.MachineId, request.Facts) is { } problem)
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: problem);
 
-        var result = await service.UnlinkAsync(ownerId, ProjectIdentity.From(request.MachineId, request.Facts), cancellationToken);
+        var result = await service.UnlinkAsync(caller, request, cancellationToken);
         return ToResult(result);
     }
 
     private static IResult ToResult(ProjectLinkResult result) => result.Failure switch
     {
         null => Results.Ok(ProjectLinkResponse.From(result)),
+        ProjectLinkFailure.Invalid => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Error),
         ProjectLinkFailure.SkillNameClash or ProjectLinkFailure.AgentNameClash => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Error),
         _ => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Error),
     };
-
-    // A body that leaves out a part binds it as null or empty; say which part, rather than fail on it further in.
-    private static string? Invalid(Guid machineId, ProjectFacts? facts) =>
-        facts is null ? "facts is required: what the client found out about the folder."
-        : machineId == Guid.Empty ? "machineId is required: the id of the machine the folder is on."
-        : facts.Problem("facts");
-
-    private static bool TryGetOwner(ClaimsPrincipal user, out Guid ownerId) =>
-        Guid.TryParse(user.GetClaim(Claims.Subject), out ownerId);
 }
 
 /// <summary>A folder on a machine, described by the client's facts.</summary>

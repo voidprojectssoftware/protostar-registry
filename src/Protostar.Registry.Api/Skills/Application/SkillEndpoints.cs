@@ -1,12 +1,8 @@
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
-using System.Globalization;
 using System.Security.Claims;
-using System.Text.Json;
 using Protostar.Registry.Api.Projects;
 using Microsoft.AspNetCore.Mvc;
-using OpenIddict.Abstractions;
-using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Protostar.Registry.Api.Skills;
 
@@ -165,10 +161,10 @@ public static class SkillEndpoints
         SkillChangeService changes,
         CancellationToken cancellationToken)
     {
-        if (!TryGetCreator(user, out var creatorId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.RenameAsync(creatorId, projectId, name, request.NewName ?? "", cancellationToken);
+        var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken);
         return result.Error is null ? Results.Ok(new SkillRenameResponse(name, result.Name!, projectId)) : ChangeFailure(result);
     }
 
@@ -180,10 +176,10 @@ public static class SkillEndpoints
         SkillChangeService changes,
         CancellationToken cancellationToken)
     {
-        if (!TryGetCreator(user, out var creatorId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.DeleteAsync(creatorId, projectId, name, cancellationToken);
+        var result = await changes.DeleteAsync(caller, projectId, name, cancellationToken);
         return result.Error is null ? Results.NoContent() : ChangeFailure(result);
     }
 
@@ -204,12 +200,12 @@ public static class SkillEndpoints
         SkillQueryService queries,
         CancellationToken cancellationToken)
     {
-        if (!TryGetCreator(user, out var creatorId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
         var filter = new SkillListFilter(includeProjects ?? false, projectId);
-        var skills = await queries.ListAsync(creatorId, filter, cancellationToken);
-        var removed = await queries.ListRemovedAsync(creatorId, filter, cancellationToken);
+        var skills = await queries.ListAsync(caller, filter, cancellationToken);
+        var removed = await queries.ListRemovedAsync(caller, filter, cancellationToken);
         return Results.Ok(new SkillListResponse(
             skills.Select(s => new SkillListItem(
                 s.Name, s.Description, s.Version, s.ContentHash, s.UpdatedAt, s.FileCount, s.TotalBytes, s.ProjectId, s.ProjectName, s.FirstVersion)).ToArray(),
@@ -227,10 +223,10 @@ public static class SkillEndpoints
         SkillQueryService queries,
         CancellationToken cancellationToken)
     {
-        if (!TryGetCreator(user, out var creatorId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var content = await queries.GetContentAsync(creatorId, projectId, name, version, redacted ?? false, cancellationToken);
+        var content = await queries.GetContentAsync(caller, projectId, name, version, redacted ?? false, cancellationToken);
         if (content is null)
         {
             var skill = projectId is { } p ? $"skill '{name}' in project {p}" : $"global skill '{name}'";
@@ -264,32 +260,11 @@ public static class SkillEndpoints
         SkillPushService pushService,
         CancellationToken cancellationToken)
     {
-        if (!TryGetCreator(user, out var creatorId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        // Bound as text and parsed here: a malformed number bound as int? fails inside the framework as an unhandled
-        // exception (an Error log for a client mistake) instead of this 400.
-        int? based = null;
-        if (Blank(baseVersion) is { } text)
-        {
-            if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
-                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "baseVersion must be 0 or a version number.");
-            based = number;
-        }
-
-        if (!TryReadMachine(machineId, out var pushedFrom))
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: MachineIdProblem);
-
-        ProjectFolderRequest? folder = null;
-        if (Blank(project) is { } json && !TryReadProject(json, out folder))
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "The project field must be JSON: {\"machineId\": \"<guid>\", \"facts\": {...}}.");
-
         var uploads = await ReadUploadsAsync(files, cancellationToken);
-        if (uploads.Count == 0)
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "The upload contained no files.");
-
-        // A project push already names its machine in the project field, so an older client's project skills are attributed too.
-        var result = await pushService.PushAsync(creatorId, folder, Blank(name), uploads, based, pushedFrom ?? folder?.MachineId, cancellationToken);
+        var result = await pushService.PushAsync(caller, new PushFields(project, baseVersion, machineId), name, uploads, cancellationToken);
 
         return result.Status switch
         {
@@ -312,64 +287,14 @@ public static class SkillEndpoints
         SkillPushService pushService,
         CancellationToken cancellationToken)
     {
-        if (!TryGetCreator(user, out var creatorId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
-        if (!TryReadMachine(machineId, out var pushedFrom))
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: MachineIdProblem);
 
-        var uploads = await ReadUploadsAsync(files, cancellationToken);
-        if (uploads.Count == 0)
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "The upload contained no files.");
-
-        var skills = GroupBySkillDirectory(uploads);
-
-        var results = new List<SkillPushResult>(skills.Count);
-        foreach (var (skillDirectory, skillFiles) in skills)
-            results.Add(await pushService.PushAsync(creatorId, null, skillDirectory, skillFiles, baseVersion: null, pushedFrom, cancellationToken));
-
-        return Results.Ok(new SkillBulkPushResponse(results.Select(ToResponse).ToArray()));
+        var result = await pushService.PushManyAsync(caller, machineId, await ReadUploadsAsync(files, cancellationToken), cancellationToken);
+        return result.Problem is null
+            ? Results.Ok(new SkillBulkPushResponse(result.Skills.Select(ToResponse).ToArray()))
+            : Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Problem);
     }
-
-    // Splits a flat bulk upload into one bucket per skill, keyed by each file's first path segment (the
-    // skill's directory). The segment is stripped so each bucket's paths are relative to that skill's root,
-    // exactly what a single-skill push expects.
-    private static Dictionary<string, List<SkillFileUpload>> GroupBySkillDirectory(IEnumerable<SkillFileUpload> uploads)
-    {
-        var skills = new Dictionary<string, List<SkillFileUpload>>(StringComparer.Ordinal);
-        foreach (var upload in uploads)
-        {
-            var path = upload.RelativePath.Replace('\\', '/').TrimStart('/');
-            var slash = path.IndexOf('/');
-            var skillDirectory = slash < 0 ? path : path[..slash];
-            var pathWithinSkill = slash < 0 ? path : path[(slash + 1)..];
-
-            if (!skills.TryGetValue(skillDirectory, out var files))
-                skills[skillDirectory] = files = [];
-
-            files.Add(upload with { RelativePath = pathWithinSkill });
-        }
-
-        return skills;
-    }
-
-    private static readonly JsonSerializerOptions ProjectJson = new(JsonSerializerDefaults.Web);
-
-    private static bool TryReadProject(string json, out ProjectFolderRequest? project)
-    {
-        try
-        {
-            project = JsonSerializer.Deserialize<ProjectFolderRequest>(json, ProjectJson);
-            return project is { Facts: not null } && project.MachineId != Guid.Empty;
-        }
-        catch (JsonException)
-        {
-            project = null;
-            return false;
-        }
-    }
-
-    private static bool TryGetCreator(ClaimsPrincipal user, out Guid creatorId) =>
-        Guid.TryParse(user.GetClaim(Claims.Subject), out creatorId);
 
     private static async Task<List<SkillFileUpload>> ReadUploadsAsync(
         IFormFileCollection files, CancellationToken cancellationToken)
@@ -441,21 +366,6 @@ public static class SkillEndpoints
         ProjectId: result.Project?.ProjectId,
         ProjectName: result.Project?.Name);
 
-    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
-
-    private const string MachineIdProblem = "machineId must be the pushing machine's id, a GUID.";
-
-    // The optional machineId form field: absent or blank is null (an older client); anything else must be a GUID.
-    private static bool TryReadMachine(string? value, out Guid? machineId)
-    {
-        machineId = null;
-        if (Blank(value) is not { } text)
-            return true;
-        if (!Guid.TryParse(text, out var id) || id == Guid.Empty)
-            return false;
-        machineId = id;
-        return true;
-    }
 }
 
 /// <summary>Problem <c>type</c> URIs that identify a skills refusal independently of its title.</summary>

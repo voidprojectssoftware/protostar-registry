@@ -1,9 +1,7 @@
 using System.ComponentModel;
 using System.Security.Claims;
-using OpenIddict.Abstractions;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Skills;
-using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Protostar.Registry.Api.Identity;
 
@@ -63,56 +61,51 @@ public static class AccessTokenEndpoints
     private static async Task<IResult> CreateAsync(
         CreateAccessTokenRequest request, ClaimsPrincipal user, AccessTokenService service, HttpResponse response, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId) || !await service.OwnerExistsAsync(ownerId, cancellationToken))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        // Bounded before it becomes a TimeSpan, which overflows on a large number of seconds.
-        var lifetime = request.ExpiresInSeconds is { } seconds
-            ? TimeSpan.FromSeconds(Math.Clamp(seconds, 0, (long)AccessToken.MaxLifetime.TotalSeconds + 1))
-            : AccessToken.DefaultLifetime;
-        if ((AccessToken.NameProblem(request.Name) ?? AccessToken.LifetimeProblem(lifetime)) is { } problem)
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: problem);
-
-        if (await service.CreateAsync(ownerId, request.Name!, request.ReadOnly, lifetime, cancellationToken) is not { } created)
+        var result = await service.CreateAsync(caller, request, cancellationToken);
+        switch (result.Failure)
         {
-            return Results.Problem(
-                statusCode: StatusCodes.Status409Conflict,
-                type: AccessTokenProblemTypes.NameTaken,
-                title: $"You already have an access token named '{request.Name}'. Revoke it first, or choose another name.");
+            case AccessTokenCreateFailure.UnknownOwner:
+                return Results.Unauthorized();
+            case AccessTokenCreateFailure.Invalid:
+                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Problem);
+            case AccessTokenCreateFailure.NameTaken:
+                return Results.Problem(statusCode: StatusCodes.Status409Conflict, type: AccessTokenProblemTypes.NameTaken, title: result.Problem);
         }
 
+        var (token, secret) = result.Created!.Value;
         response.Headers.CacheControl = "no-store";
-        return Results.Created((string?)null, new CreatedAccessTokenResponse(AccessTokenResponse.From(created.Token), created.Secret.Value));
+        return Results.Created((string?)null, new CreatedAccessTokenResponse(AccessTokenResponse.From(token), secret.Value));
     }
 
     private static async Task<IResult> ListAsync(ClaimsPrincipal user, AccessTokenService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
-        return Results.Ok((await service.ListAsync(ownerId, cancellationToken)).Select(AccessTokenResponse.From).ToArray());
+        return Results.Ok((await service.ListAsync(caller, cancellationToken)).Select(AccessTokenResponse.From).ToArray());
     }
 
     private static async Task<IResult> RevokeAsync(
         [Description("The token's id, as the list shows it.")] Guid id,
         ClaimsPrincipal user, AccessTokenService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
-        return await service.RevokeAsync(ownerId, id, cancellationToken)
+        return await service.RevokeAsync(caller, id, cancellationToken)
             ? Results.NoContent()
             : Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "You have no such access token.");
     }
 
     private static async Task<IResult> DescribeAsync(ClaimsPrincipal user, AccessTokenService service, CancellationToken cancellationToken)
     {
-        if (!Guid.TryParse(user.GetClaim(AccessTokenHandler.TokenIdClaim), out var id))
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+        if (await service.DescribeAsync(caller, cancellationToken) is not var (token, login))
             return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "This request was not sent with an access token.");
-        var (token, login) = await service.DescribeAsync(id, cancellationToken);
         return Results.Ok(new CurrentAccessTokenResponse(AccessTokenResponse.From(token), login));
     }
-
-    private static bool TryGetOwner(ClaimsPrincipal user, out Guid ownerId) =>
-        Guid.TryParse(user.GetClaim(Claims.Subject), out ownerId);
 }
 
 /// <summary>The token to create.</summary>

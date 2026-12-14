@@ -1,13 +1,9 @@
-using System.Globalization;
 using System.Security.Claims;
-using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
-using OpenIddict.Abstractions;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Projects;
 using Protostar.Registry.Api.Skills;
-using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Protostar.Registry.Api.Agents;
 
@@ -23,8 +19,6 @@ public static class AgentEndpoints
 {
     // The one file plus multipart framing.
     private const long UploadMaxBytes = AgentSizePolicy.MaxFileBytes + (64L * 1024);
-
-    private static readonly JsonSerializerOptions ProjectJson = new(JsonSerializerDefaults.Web);
 
     public static void MapAgentEndpoints(this WebApplication app)
     {
@@ -121,36 +115,19 @@ public static class AgentEndpoints
         AgentPushService pushService,
         CancellationToken cancellationToken)
     {
-        if (!TryGetCreator(user, out var creatorId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        // Bound as text and parsed here, as the skill push does, so a malformed number is a 400 rather than a framework error.
-        int? based = null;
-        if (Blank(baseVersion) is { } text)
+        var uploads = new List<AgentFileUpload>(files.Count);
+        foreach (var file in files)
         {
-            if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
-                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "baseVersion must be 0 or a version number.");
-            based = number;
+            using var buffer = new MemoryStream();
+            await using (var stream = file.OpenReadStream())
+                await stream.CopyToAsync(buffer, cancellationToken);
+            uploads.Add(new AgentFileUpload(!string.IsNullOrWhiteSpace(file.FileName) ? file.FileName : file.Name, buffer.ToArray()));
         }
 
-        if (!TryReadMachine(machineId, out var pushedFrom))
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: MachineIdProblem);
-
-        ProjectFolderRequest? folder = null;
-        if (Blank(project) is { } json && !TryReadProject(json, out folder))
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "The project field must be JSON: {\"machineId\": \"<guid>\", \"facts\": {...}}.");
-
-        if (files.Count != 1)
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"An agent push carries exactly one file part; this one had {files.Count}.");
-
-        var file = files[0];
-        using var buffer = new MemoryStream();
-        await using (var stream = file.OpenReadStream())
-            await stream.CopyToAsync(buffer, cancellationToken);
-        var path = !string.IsNullOrWhiteSpace(file.FileName) ? file.FileName : file.Name;
-
-        // A project push already names its machine in the project field, so an older client's project agents are attributed too.
-        var result = await pushService.PushAsync(creatorId, folder, path, buffer.ToArray(), based, pushedFrom ?? folder?.MachineId, cancellationToken);
+        var result = await pushService.PushAsync(caller, new PushFields(project, baseVersion, machineId), uploads, cancellationToken);
         return result.Status switch
         {
             AgentPushStatus.Created => Results.Created($"/v1/agents/{Uri.EscapeDataString(result.Name!)}", ToResponse(result)),
@@ -166,12 +143,12 @@ public static class AgentEndpoints
         AgentQueryService queries,
         CancellationToken cancellationToken)
     {
-        if (!TryGetCreator(user, out var creatorId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
         var filter = new AgentListFilter(includeProjects ?? false, projectId);
-        var agents = await queries.ListAsync(creatorId, filter, cancellationToken);
-        var removed = await queries.ListRemovedAsync(creatorId, filter, cancellationToken);
+        var agents = await queries.ListAsync(caller, filter, cancellationToken);
+        var removed = await queries.ListRemovedAsync(caller, filter, cancellationToken);
         return Results.Ok(new AgentListResponse(
             agents.Select(a => new AgentListItem(
                 a.Name, a.Description, a.Path, a.Version, a.ContentHash, a.UpdatedAt, a.Size, a.ProjectId, a.ProjectName, a.FirstVersion)).ToArray(),
@@ -188,10 +165,10 @@ public static class AgentEndpoints
         AgentQueryService queries,
         CancellationToken cancellationToken)
     {
-        if (!TryGetCreator(user, out var creatorId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var content = await queries.GetContentAsync(creatorId, projectId, name, version, redacted ?? false, cancellationToken);
+        var content = await queries.GetContentAsync(caller, projectId, name, version, redacted ?? false, cancellationToken);
         if (content is null)
         {
             var agent = projectId is { } p ? $"agent '{name}' in project {p}" : $"personal agent '{name}'";
@@ -207,20 +184,20 @@ public static class AgentEndpoints
     private static async Task<IResult> RenameAsync(
         string name, [FromQuery] Guid? projectId, AgentRenameRequest request, ClaimsPrincipal user, AgentChangeService changes, CancellationToken cancellationToken)
     {
-        if (!TryGetCreator(user, out var creatorId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.RenameAsync(creatorId, projectId, name, request.NewName ?? "", cancellationToken);
+        var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken);
         return result.Error is null ? Results.Ok(new AgentRenameResponse(name, result.Name!, projectId)) : ChangeFailure(result);
     }
 
     private static async Task<IResult> DeleteAsync(
         string name, [FromQuery] Guid? projectId, ClaimsPrincipal user, AgentChangeService changes, CancellationToken cancellationToken)
     {
-        if (!TryGetCreator(user, out var creatorId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.DeleteAsync(creatorId, projectId, name, cancellationToken);
+        var result = await changes.DeleteAsync(caller, projectId, name, cancellationToken);
         return result.Error is null ? Results.NoContent() : ChangeFailure(result);
     }
 
@@ -271,39 +248,6 @@ public static class AgentEndpoints
     private static AgentPushResponse ToResponse(AgentPushResult result) => new(
         result.Status.ToString().ToLowerInvariant(), result.Name, result.Version, result.AgentId, result.VersionId, result.Path,
         result.Project?.ProjectId, result.Project?.Name);
-
-    private static bool TryReadProject(string json, out ProjectFolderRequest? project)
-    {
-        try
-        {
-            project = JsonSerializer.Deserialize<ProjectFolderRequest>(json, ProjectJson);
-            return project is { Facts: not null } && project.MachineId != Guid.Empty;
-        }
-        catch (JsonException)
-        {
-            project = null;
-            return false;
-        }
-    }
-
-    private static bool TryGetCreator(ClaimsPrincipal user, out Guid creatorId) =>
-        Guid.TryParse(user.GetClaim(Claims.Subject), out creatorId);
-
-    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
-
-    private const string MachineIdProblem = "machineId must be the pushing machine's id, a GUID.";
-
-    // The optional machineId form field: absent or blank is null (an older client); anything else must be a GUID.
-    private static bool TryReadMachine(string? value, out Guid? machineId)
-    {
-        machineId = null;
-        if (Blank(value) is not { } text)
-            return true;
-        if (!Guid.TryParse(text, out var id) || id == Guid.Empty)
-            return false;
-        machineId = id;
-        return true;
-    }
 }
 
 /// <summary>Problem <c>type</c> URIs that identify an agent push refusal; clients branch on these, never on the title.</summary>

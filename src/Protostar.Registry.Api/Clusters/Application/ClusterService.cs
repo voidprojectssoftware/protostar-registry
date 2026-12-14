@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Clusters;
@@ -19,22 +20,24 @@ public sealed class ClusterService
     public ClusterService(RegistryDbContext db) => _db = db;
 
     /// <summary>The owner's clusters with their members, by name.</summary>
-    public async Task<IReadOnlyList<ClusterView>> ListAsync(Guid ownerId, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ClusterView>> ListAsync(RegistryCaller caller, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         var clusters = await _db.Clusters.AsNoTracking().Include(c => c.Members).Where(c => c.OwnerId == ownerId).ToListAsync(cancellationToken);
         var items = await ItemsAsync(ownerId, cancellationToken);
         return clusters.OrderBy(c => c.Name, StringComparer.Ordinal).Select(c => ClusterView.Of(c, items)).ToList();
     }
 
     /// <summary>One cluster with its members.</summary>
-    public async Task<ClusterResult> GetAsync(Guid ownerId, string name, CancellationToken cancellationToken) =>
-        await _db.Clusters.AsNoTracking().Include(c => c.Members).SingleOrDefaultAsync(c => c.OwnerId == ownerId && c.Name == name, cancellationToken) is { } cluster
-            ? ClusterResult.Ok(ClusterView.Of(cluster, await ItemsAsync(ownerId, cancellationToken)))
+    public async Task<ClusterResult> GetAsync(RegistryCaller caller, string name, CancellationToken cancellationToken) =>
+        await _db.Clusters.AsNoTracking().Include(c => c.Members).SingleOrDefaultAsync(c => c.OwnerId == caller.UserId && c.Name == name, cancellationToken) is { } cluster
+            ? ClusterResult.Ok(ClusterView.Of(cluster, await ItemsAsync(caller.UserId, cancellationToken)))
             : ClusterResult.NotFound(name);
 
     /// <summary>Creates an empty cluster.</summary>
-    public async Task<ClusterResult> CreateAsync(Guid ownerId, string? name, CancellationToken cancellationToken)
+    public async Task<ClusterResult> CreateAsync(RegistryCaller caller, string? name, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (Cluster.NameProblem(name) is { } problem)
             return ClusterResult.Fail(ClusterError.Invalid, problem);
         // A sign-in outlives a database that was reset.
@@ -46,8 +49,9 @@ public sealed class ClusterService
     }
 
     /// <summary>Renames a cluster. Its members stay.</summary>
-    public async Task<ClusterResult> RenameAsync(Guid ownerId, string name, string? newName, CancellationToken cancellationToken)
+    public async Task<ClusterResult> RenameAsync(RegistryCaller caller, string name, string? newName, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (Cluster.NameProblem(newName) is { } problem)
             return ClusterResult.Fail(ClusterError.Invalid, problem);
         if (await LoadAsync(ownerId, name, cancellationToken) is not { } cluster)
@@ -57,14 +61,21 @@ public sealed class ClusterService
         return await SaveNameAsync(cluster, cancellationToken) ?? ClusterResult.Ok(ClusterView.Of(cluster, await ItemsAsync(ownerId, cancellationToken)));
     }
 
-    /// <summary>Deletes a cluster and none of its members. Returns whether there was one.</summary>
-    public async Task<bool> DeleteAsync(Guid ownerId, string name, CancellationToken cancellationToken) =>
-        await _db.Clusters.Where(c => c.OwnerId == ownerId && c.Name == name).ExecuteDeleteAsync(cancellationToken) > 0;
+    /// <summary>Deletes a cluster and none of its members.</summary>
+    /// <remarks>On success the result has no error and no cluster.</remarks>
+    public async Task<ClusterResult> DeleteAsync(RegistryCaller caller, string name, CancellationToken cancellationToken) =>
+        await _db.Clusters.Where(c => c.OwnerId == caller.UserId && c.Name == name).ExecuteDeleteAsync(cancellationToken) > 0
+            ? ClusterResult.Deleted()
+            : ClusterResult.NotFound(name);
 
-    /// <summary>Adds every item <paramref name="references"/> names, or none when one of them cannot be added.</summary>
+    /// <summary>Adds every item <paramref name="requested"/> names, or none when one of them cannot be added.</summary>
     /// <remarks>An item that is a member already is reported as unchanged.</remarks>
-    public Task<ClusterResult> AddAsync(Guid ownerId, string name, IReadOnlyList<ClusterItemReference> references, CancellationToken cancellationToken) =>
-        ChangeMembersAsync(ownerId, name, async (cluster, items) =>
+    public Task<ClusterResult> AddAsync(RegistryCaller caller, string name, IReadOnlyList<ClusterItemRequest?>? requested, CancellationToken cancellationToken)
+    {
+        if (References(requested) is not { } references)
+            return Task.FromResult(NoItems);
+        var ownerId = caller.UserId;
+        return ChangeMembersAsync(ownerId, name, async (cluster, items) =>
         {
             var chosen = new List<ClusterItem>();
             foreach (var reference in references)
@@ -78,14 +89,18 @@ public sealed class ClusterService
             var added = chosen.DistinctBy(i => i.Id).ToLookup(i => cluster.Add(i.Kind, i.Id));
             return ClusterResult.Ok(ClusterView.Of(cluster, items), [.. added[true]], [.. added[false].Select(i => new ClusterItemReference(i.Kind, i.Name))]);
         }, cancellationToken);
+    }
 
-    /// <summary>Removes every item <paramref name="references"/> names, or none when one of them is ambiguous.</summary>
+    /// <summary>Removes every item <paramref name="requested"/> names, or none when one of them is ambiguous.</summary>
     /// <remarks>
     /// Names are looked up among the members only. One that names no member is reported as unchanged, whether or not such
     /// an item exists: a deleted item left the cluster by itself.
     /// </remarks>
-    public Task<ClusterResult> RemoveAsync(Guid ownerId, string name, IReadOnlyList<ClusterItemReference> references, CancellationToken cancellationToken) =>
-        ChangeMembersAsync(ownerId, name, (cluster, items) =>
+    public Task<ClusterResult> RemoveAsync(RegistryCaller caller, string name, IReadOnlyList<ClusterItemRequest?>? requested, CancellationToken cancellationToken)
+    {
+        if (References(requested) is not { } references)
+            return Task.FromResult(NoItems);
+        return ChangeMembersAsync(caller.UserId, name, (cluster, items) =>
         {
             var members = items.Where(i => cluster.Contains(i.Id)).ToList();
             var (removed, unchanged) = (new List<ClusterItem>(), new List<ClusterItemReference>());
@@ -102,6 +117,15 @@ public sealed class ClusterService
 
             return Task.FromResult(ClusterResult.Ok(ClusterView.Of(cluster, items), removed, unchanged));
         }, cancellationToken);
+    }
+
+    private static readonly ClusterResult NoItems = ClusterResult.Fail(ClusterError.Invalid, "Name at least one item, each with a name.");
+
+    // A change names at least one item, and every item has a name; otherwise nothing is looked up.
+    private static List<ClusterItemReference>? References(IReadOnlyList<ClusterItemRequest?>? requested) =>
+        requested is { Count: > 0 } items && items.All(i => !string.IsNullOrWhiteSpace(i?.Name))
+            ? items.Select(i => new ClusterItemReference(i!.Kind, i.Name!)).ToList()
+            : null;
 
     /// <summary>Runs <paramref name="change"/> on the loaded cluster and the owner's items, and saves it unless it failed.</summary>
     private async Task<ClusterResult> ChangeMembersAsync(
@@ -257,6 +281,8 @@ public sealed record ClusterResult(
 
     internal static ClusterResult Fail(ClusterError error, string message, ClusterItemReference? item = null, IReadOnlyList<ClusterCandidate>? candidates = null) =>
         new(null, [], [], error, message, item, candidates ?? []);
+
+    internal static ClusterResult Deleted() => new(null, [], [], null, null, null, []);
 
     internal static ClusterResult NotFound(string name) => Fail(ClusterError.NotFound, $"You have no cluster named '{name}'.");
 

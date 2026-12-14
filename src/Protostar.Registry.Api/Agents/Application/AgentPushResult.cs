@@ -44,6 +44,9 @@ public enum AgentPushError
     /// <summary>The project facts sent with a project agent are malformed.</summary>
     InvalidProject,
 
+    /// <summary>A push field (<see cref="PushFields"/>) is malformed.</summary>
+    InvalidFields,
+
     /// <summary>The push was based on an older version than the current one; <see cref="AgentPushResult.CurrentVersion"/> says which is current.</summary>
     StaleVersion,
 

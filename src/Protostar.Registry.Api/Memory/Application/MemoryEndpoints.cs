@@ -1,12 +1,10 @@
 using System.ComponentModel;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
-using OpenIddict.Abstractions;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Sessions;
 using Protostar.Registry.Api.Skills;
-using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Protostar.Registry.Api.Memory;
 
@@ -170,10 +168,10 @@ public static class MemoryEndpoints
         [Description("The project, as `GET /v1/memory` or `POST /v1/projects/resolve` gives it.")] Guid projectId,
         MemoryWriteRequest request, ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await service.WriteAsync(ownerId, projectId, request, cancellationToken);
+        var result = await service.WriteAsync(caller, projectId, request, cancellationToken);
         return result.Failure switch
         {
             MemoryFailure.None => Results.Ok(MemoryWriteResponse.From(result.Value!)),
@@ -196,10 +194,10 @@ public static class MemoryEndpoints
         [Description("`true` to erase every version for good; `false` (the default) to keep them.")] bool? allVersions,
         ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await service.DeleteAsync(ownerId, projectId, path, allVersions ?? false, cancellationToken);
+        var result = await service.DeleteAsync(caller, projectId, path, allVersions ?? false, cancellationToken);
         return result.Failure switch
         {
             MemoryFailure.None => Results.Ok(MemoryDeleteResponse.From(result.Value!)),
@@ -211,10 +209,10 @@ public static class MemoryEndpoints
 
     private static async Task<IResult> PushAsync(MemoryPushRequest request, ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await service.PushAsync(ownerId, request, cancellationToken);
+        var result = await service.PushAsync(caller, request, cancellationToken);
         return result.Failure switch
         {
             MemoryFailure.None => Results.Ok(MemoryPushResponse.From(result.Value!)),
@@ -228,10 +226,10 @@ public static class MemoryEndpoints
         [Description("The project, as `POST /v1/projects/resolve` gave it for the checkout.")] Guid projectId,
         MemoryPulledRequest request, ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await service.RecordPulledAsync(ownerId, projectId, request, cancellationToken);
+        var result = await service.RecordPulledAsync(caller, projectId, request, cancellationToken);
         return result.Failure switch
         {
             MemoryFailure.None => Results.Ok(MemoryPulledResponse.From(result.Value!)),
@@ -243,10 +241,10 @@ public static class MemoryEndpoints
 
     private static async Task<IResult> ListProjectsAsync(ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var projects = await service.ListProjectsAsync(ownerId, cancellationToken);
+        var projects = await service.ListProjectsAsync(caller, cancellationToken);
         return Results.Ok(projects.Select(MemoryProjectResponse.From).ToArray());
     }
 
@@ -254,10 +252,10 @@ public static class MemoryEndpoints
         [Description("The project, as `GET /v1/memory` or `protostar project` shows it.")] Guid projectId,
         ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var files = await service.ListFilesAsync(ownerId, projectId, cancellationToken);
+        var files = await service.ListFilesAsync(caller, projectId, cancellationToken);
         return files is null
             ? Results.Problem(statusCode: StatusCodes.Status404NotFound, title: $"No project {projectId}.", type: MemoryProblemTypes.UnknownProject)
             : Results.Ok(MemoryProjectFilesResponse.From(files));
@@ -270,10 +268,10 @@ public static class MemoryEndpoints
         [Description("`true` to redact known secrets from each file's content, as search does; `false` (the default) for the stored bytes.")] bool? redacted,
         ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(user, out var ownerId))
+        if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await service.GetContentAsync(ownerId, projectId, path, version, redacted ?? false, cancellationToken);
+        var result = await service.GetContentAsync(caller, projectId, path, version, redacted ?? false, cancellationToken);
         return result.Failure switch
         {
             MemoryFailure.None => Results.Ok(MemoryProjectContentResponse.From(result.Value!)),
@@ -282,9 +280,6 @@ public static class MemoryEndpoints
             _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
         };
     }
-
-    private static bool TryGetOwner(ClaimsPrincipal user, out Guid ownerId) =>
-        Guid.TryParse(user.GetClaim(Claims.Subject), out ownerId);
 }
 
 /// <summary>Problem <c>type</c> URIs of the memory API (the registry#41 convention: clients branch on these, not on titles).</summary>

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Search;
 
@@ -21,9 +22,10 @@ public sealed class SkillQueryService
 
     public SkillQueryService(RegistryDbContext db) => _db = db;
 
-    /// <summary>The skills <paramref name="creatorId"/> has pushed that <paramref name="filter"/> selects, with their current versions, ordered by name.</summary>
-    public async Task<IReadOnlyList<SkillSummary>> ListAsync(Guid creatorId, SkillListFilter filter, CancellationToken cancellationToken)
+    /// <summary>The skills <paramref name="caller"/> has pushed that <paramref name="filter"/> selects, with their current versions, ordered by name.</summary>
+    public async Task<IReadOnlyList<SkillSummary>> ListAsync(RegistryCaller caller, SkillListFilter filter, CancellationToken cancellationToken)
     {
+        var creatorId = caller.UserId;
         var query = _db.Skills.AsNoTracking().Where(s => s.CreatorId == creatorId && s.CurrentVersion != null);
         query = filter switch
         {
@@ -55,10 +57,11 @@ public sealed class SkillQueryService
             .ToList();
     }
 
-    /// <summary>The names <paramref name="creatorId"/> deleted or renamed away that <paramref name="filter"/> selects, ordered by name.</summary>
+    /// <summary>The names <paramref name="caller"/> deleted or renamed away that <paramref name="filter"/> selects, ordered by name.</summary>
     /// <remarks>Listed with the skills so a client can tell a copy of a removed skill from a skill the registry never had, at no extra request.</remarks>
-    public async Task<IReadOnlyList<SkillRemoval>> ListRemovedAsync(Guid creatorId, SkillListFilter filter, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<SkillRemoval>> ListRemovedAsync(RegistryCaller caller, SkillListFilter filter, CancellationToken cancellationToken)
     {
+        var creatorId = caller.UserId;
         var query = _db.SkillTombstones.AsNoTracking().Where(t => t.CreatorId == creatorId);
         query = filter switch
         {
@@ -75,7 +78,7 @@ public sealed class SkillQueryService
     /// One version of the skill named <paramref name="name"/> with every file's bytes, or <c>null</c> when
     /// the caller has no such skill or the skill has no such version.
     /// </summary>
-    /// <param name="creatorId">The caller; only their skills are visible.</param>
+    /// <param name="caller">The caller; only their skills are visible.</param>
     /// <param name="projectId">The skill's project; <c>null</c> for the global skill of that name.</param>
     /// <param name="name">The skill's exact name, as <see cref="ListAsync"/> reports it.</param>
     /// <param name="version">The version number to fetch; <c>null</c> for the current version.</param>
@@ -87,8 +90,9 @@ public sealed class SkillQueryService
     /// </param>
     /// <param name="cancellationToken">Cancels the query.</param>
     public async Task<SkillVersionContent?> GetContentAsync(
-        Guid creatorId, Guid? projectId, string name, int? version, bool redacted, CancellationToken cancellationToken)
+        RegistryCaller caller, Guid? projectId, string name, int? version, bool redacted, CancellationToken cancellationToken)
     {
+        var creatorId = caller.UserId;
         var skill = await _db.Skills
             .AsNoTracking()
             .Where(s => s.CreatorId == creatorId && s.ProjectId == projectId && s.Name == name)

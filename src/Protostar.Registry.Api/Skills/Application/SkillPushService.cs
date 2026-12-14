@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Protostar.Registry.Api.Common;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Projects;
 
@@ -41,6 +42,71 @@ public sealed class SkillPushService
         _projects = projects;
     }
 
+    /// <summary>Pushes one skill for <paramref name="caller"/>, its optional fields as the client sent them.</summary>
+    /// <param name="caller">Who pushes; the skill's creator.</param>
+    /// <param name="fields">The push's project, base version and machine.</param>
+    /// <param name="name">The name to use when the SKILL.md declares none.</param>
+    /// <param name="uploads">The skill's files, relative to its root.</param>
+    /// <param name="cancellationToken">Cancels the push.</param>
+    public async Task<SkillPushResult> PushAsync(
+        RegistryCaller caller, PushFields fields, string? name, IReadOnlyList<SkillFileUpload> uploads, CancellationToken cancellationToken)
+    {
+        var fallbackName = string.IsNullOrWhiteSpace(name) ? null : name;
+        var (read, problem) = fields.Read();
+        if (read is null)
+            return SkillPushResult.Failed(fallbackName, SkillPushError.InvalidFields, problem!);
+        if (uploads.Count == 0)
+            return SkillPushResult.Failed(fallbackName, SkillPushError.InvalidFields, NoFiles);
+
+        return await PushAsync(caller.UserId, read.Project, fallbackName, uploads, read.BaseVersion, read.PushedFrom, cancellationToken);
+    }
+
+    /// <summary>Pushes several global skills at once, grouped by each file's first path segment, which also names its skill.</summary>
+    /// <remarks>
+    /// Each file's path is <c>&lt;skill directory&gt;/&lt;path within the skill&gt;</c>. One bad skill does not fail the others;
+    /// a malformed <paramref name="machineId"/> or an empty upload fails the whole request, reported in
+    /// <see cref="SkillBulkPushResult.Problem"/>.
+    /// </remarks>
+    public async Task<SkillBulkPushResult> PushManyAsync(
+        RegistryCaller caller, string? machineId, IReadOnlyList<SkillFileUpload> uploads, CancellationToken cancellationToken)
+    {
+        var (read, problem) = new PushFields(null, null, machineId).Read();
+        if (read is null)
+            return new SkillBulkPushResult(problem, []);
+        if (uploads.Count == 0)
+            return new SkillBulkPushResult(NoFiles, []);
+
+        var skills = GroupBySkillDirectory(uploads);
+        var results = new List<SkillPushResult>(skills.Count);
+        foreach (var (skillDirectory, skillFiles) in skills)
+            results.Add(await PushAsync(caller.UserId, null, skillDirectory, skillFiles, baseVersion: null, read.PushedFrom, cancellationToken));
+        return new SkillBulkPushResult(null, results);
+    }
+
+    private const string NoFiles = "The upload contained no files.";
+
+    // Splits a flat bulk upload into one bucket per skill, keyed by each file's first path segment (the
+    // skill's directory). The segment is stripped so each bucket's paths are relative to that skill's root,
+    // exactly what a single-skill push expects.
+    private static Dictionary<string, List<SkillFileUpload>> GroupBySkillDirectory(IEnumerable<SkillFileUpload> uploads)
+    {
+        var skills = new Dictionary<string, List<SkillFileUpload>>(StringComparer.Ordinal);
+        foreach (var upload in uploads)
+        {
+            var path = upload.RelativePath.Replace('\\', '/').TrimStart('/');
+            var slash = path.IndexOf('/');
+            var skillDirectory = slash < 0 ? path : path[..slash];
+            var pathWithinSkill = slash < 0 ? path : path[(slash + 1)..];
+
+            if (!skills.TryGetValue(skillDirectory, out var files))
+                skills[skillDirectory] = files = [];
+
+            files.Add(upload with { RelativePath = pathWithinSkill });
+        }
+
+        return skills;
+    }
+
     /// <summary>
     /// Pushes one skill for <paramref name="creatorId"/> (the authenticated caller).
     /// <paramref name="fallbackName"/> names the skill when its SKILL.md omits a name (the bulk endpoint
@@ -54,7 +120,7 @@ public sealed class SkillPushService
     /// <param name="baseVersion">The version the pusher's copy was based on (0 for none); <c>null</c> when it does not say.</param>
     /// <param name="pushedFrom">The machine the push came from, kept on a new version; <c>null</c> when the client does not say.</param>
     /// <param name="cancellationToken">Cancels the push.</param>
-    public async Task<SkillPushResult> PushAsync(
+    private async Task<SkillPushResult> PushAsync(
         Guid creatorId,
         ProjectFolderRequest? project,
         string? fallbackName,

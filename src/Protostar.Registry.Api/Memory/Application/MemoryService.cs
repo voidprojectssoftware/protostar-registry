@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Protostar.Registry.Api.Common;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Projects;
 using Protostar.Registry.Api.Search;
@@ -49,8 +50,9 @@ public sealed class MemoryService
     /// All files are saved in one transaction. Two pushes creating the same file or version at once collide on a
     /// unique index; the loser forgets its changes and applies them again over the winner's.
     /// </remarks>
-    public async Task<MemoryResult<MemoryPushResult>> PushAsync(Guid ownerId, MemoryPushRequest request, CancellationToken cancellationToken)
+    public async Task<MemoryResult<MemoryPushResult>> PushAsync(RegistryCaller caller, MemoryPushRequest request, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (request.Project is null)
             return MemoryResult<MemoryPushResult>.Invalid("project is required: the facts of the folder the memory belongs to.");
         if (request.Project.Problem() is { } badFacts)
@@ -110,8 +112,9 @@ public sealed class MemoryService
     /// number, which the unique index refuses for one; that one is applied again over the winner and is then refused
     /// as stale, so one wins and the other is told to pull.
     /// </remarks>
-    public async Task<MemoryResult<MemoryWriteResult>> WriteAsync(Guid ownerId, Guid projectId, MemoryWriteRequest request, CancellationToken cancellationToken)
+    public async Task<MemoryResult<MemoryWriteResult>> WriteAsync(RegistryCaller caller, Guid projectId, MemoryWriteRequest request, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (request.Path is null || request.Path.Length > MemoryLimits.MaxPathLength || !RelativePath.TryCreate(request.Path, out var path))
             return MemoryResult<MemoryWriteResult>.Invalid($"'{request.Path}' is not a valid relative path of at most {MemoryLimits.MaxPathLength} characters.");
         if (request.Content is null)
@@ -178,8 +181,9 @@ public sealed class MemoryService
     /// entries in the same save as its versions, so nothing of the erased content is left in the database once it
     /// answers. Deleting a file that already is changes nothing and answers <c>unchanged</c>.
     /// </remarks>
-    public async Task<MemoryResult<MemoryDeleteResult>> DeleteAsync(Guid ownerId, Guid projectId, string? path, bool allVersions, CancellationToken cancellationToken)
+    public async Task<MemoryResult<MemoryDeleteResult>> DeleteAsync(RegistryCaller caller, Guid projectId, string? path, bool allVersions, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (path is null || path.Length > MemoryLimits.MaxPathLength || !RelativePath.TryCreate(path, out var valid))
             return MemoryResult<MemoryDeleteResult>.Invalid($"'{path}' is not a valid relative path of at most {MemoryLimits.MaxPathLength} characters.");
 
@@ -224,8 +228,9 @@ public sealed class MemoryService
     /// A concurrent push or pull that adds the same copy first collides on the copy's unique index; the loser applies
     /// again over it.
     /// </remarks>
-    public async Task<MemoryResult<MemoryPulledResult>> RecordPulledAsync(Guid ownerId, Guid projectId, MemoryPulledRequest request, CancellationToken cancellationToken)
+    public async Task<MemoryResult<MemoryPulledResult>> RecordPulledAsync(RegistryCaller caller, Guid projectId, MemoryPulledRequest request, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         if (request.Project is null)
             return MemoryResult<MemoryPulledResult>.Invalid("project is required: the facts of the checkout the files were written to.");
         if (request.Project.Problem() is { } badFacts)
@@ -322,8 +327,9 @@ public sealed class MemoryService
     }
 
     /// <summary>The owner's projects that have memory, with counts, most recently changed first.</summary>
-    public async Task<IReadOnlyList<MemoryProjectSummary>> ListProjectsAsync(Guid ownerId, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<MemoryProjectSummary>> ListProjectsAsync(RegistryCaller caller, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         var groups = await _db.MemoryFiles.AsNoTracking()
             .Where(f => f.OwnerId == ownerId)
             .GroupBy(f => f.ProjectId)
@@ -355,8 +361,9 @@ public sealed class MemoryService
     }
 
     /// <summary>Every memory file of one of the owner's projects, with its versions and copies but no content; <c>null</c> when the project is not the owner's.</summary>
-    public async Task<MemoryProjectFiles?> ListFilesAsync(Guid ownerId, Guid projectId, CancellationToken cancellationToken)
+    public async Task<MemoryProjectFiles?> ListFilesAsync(RegistryCaller caller, Guid projectId, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         var name = await _db.Projects.AsNoTracking()
             .Where(p => p.OwnerId == ownerId && p.Id == projectId)
             .Select(p => p.Name)
@@ -411,8 +418,9 @@ public sealed class MemoryService
     /// </para>
     /// </remarks>
     public async Task<MemoryResult<MemoryProjectContent>> GetContentAsync(
-        Guid ownerId, Guid projectId, string? path, int? version, bool redacted, CancellationToken cancellationToken)
+        RegistryCaller caller, Guid projectId, string? path, int? version, bool redacted, CancellationToken cancellationToken)
     {
+        var ownerId = caller.UserId;
         RelativePath? wanted = null;
         if (path is not null)
         {

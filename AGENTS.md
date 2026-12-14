@@ -128,7 +128,11 @@ Skills/
   in its feature folder (e.g. `SkillConfiguration`, `UserConfiguration`); `RegistryDbContext` only applies
   them via `ApplyConfigurationsFromAssembly`. Value-object columns are mapped with `HasConversion` there.
 - **Endpoints are thin.** An endpoint maps the request to a service call and shapes the response; it
-  contains no logic.
+  contains no logic. HTTP is one face of the registry and MCP tools are the next (ADR 0007), so every rule, including
+  reading and refusing a malformed argument, sits in the application service where both get it. A handler builds a
+  `RegistryCaller` with `RegistryCaller.From(user)` and passes it to the service; services take the caller, never a
+  claim. `EndpointArchitectureTests` fails when an endpoint class calls a domain type's behavior, reaches
+  `RegistryDbContext`, or reads claims itself.
 - **A read endpoint is marked.** An endpoint that changes nothing calls `.AllowReadOnlyTokens()`; one without the mark
   refuses read-only access tokens (ADR 0006). Decide by what it does, not by its HTTP method, and add it to the table
   in `AccessTokens.feature`, which fails until every mapped endpoint is classified.
