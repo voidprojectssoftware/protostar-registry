@@ -1,0 +1,76 @@
+Feature: Signing in to the MCP endpoint with the browser
+  As a developer
+  I want to add my registry to an MCP client such as Claude Code and sign in with the browser
+  So that I do not have to make and paste a token for each machine
+
+  The registry is the authorization server and /mcp the protected resource, as the MCP authorization specification
+  (2026-07-28) has it (ADR 0007, registry#128). A client is told where to sign in by the 401, signs in with the seeded
+  public client protostar-mcp (PKCE, loopback redirect), and sends resource=<registry>/mcp, which becomes its token's
+  audience. Only such a token, or a registry access token, is accepted at /mcp, and a token for /mcp is accepted nowhere
+  else. Reading is the default scope; a write asks the client to step up to registry.
+
+  Rule: the endpoint tells a client how to sign in
+
+    Scenario: A request without a token is told where to sign in and what to ask for
+      Given a running registry
+      When a client calls the MCP endpoint without a token
+      Then it is answered 401 with a challenge naming the protected resource metadata and the scope "registry:read"
+      And the protected resource metadata names the MCP endpoint as the resource and the registry as its authorization server
+      And the authorization server metadata, at both well-known paths, offers PKCE with S256 and the scopes "registry, registry:read"
+
+  Rule: an MCP client signs in through the browser
+
+    Scenario: The SDK's own OAuth client signs in as protostar-mcp and lists the tools
+      Given a running registry
+      When "alice" adds the MCP endpoint to her client with no token and signs in with the browser
+      Then the agent sees exactly the tools "search, list_sessions, get_session, get_session_skills, get_session_agents, get_memory, get_agent"
+      And the client's token was issued for the MCP endpoint with the scope "registry:read"
+
+    Scenario: The signed-in client reads only its own user's history
+      Given a running registry
+      And the user "alice" is signed in
+      And alice has backed up memory "MEMORY.md" in the project "demo" saying "remember the deploy key rotation"
+      When "bob" adds the MCP endpoint to his client with no token and signs in with the browser
+      Then search for "deploy" finds nothing
+      When "alice" adds the MCP endpoint to her client with no token and signs in with the browser
+      Then get_memory for "demo" reads "MEMORY.md" with its content
+
+  Rule: only tokens issued for /mcp are accepted there, and nowhere else
+
+    Scenario: A CLI sign-in is refused at /mcp and still works on the HTTP API
+      Given a running registry
+      And the user "alice" is signed in
+      Then a request to the MCP endpoint with alice's signed-in client token is answered 401 with error "invalid_token"
+      And alice's signed-in client token still lists her clusters on the HTTP API
+
+    Scenario: A token issued for /mcp is refused by the HTTP API
+      Given a running registry
+      When "alice" adds the MCP endpoint to her client with no token and signs in with the browser
+      Then the client's token is answered 401 by the HTTP API
+
+    Scenario: A sign-in for any other resource is refused
+      Given a running registry
+      Then a browser sign-in for protostar-mcp with resource "https://elsewhere.example/mcp" is refused with "invalid_target"
+
+  Rule: a write asks for more scope
+
+    Scenario: A read-only sign-in calling a write tool is asked for registry, and a read-write one is let in
+      Given a running registry with a write tool that counts its calls
+      And "alice" has signed in to the MCP endpoint for protostar-mcp with the scope "registry:read"
+      When the sign-in calls the write tool
+      Then it is answered 403 with error "insufficient_scope" and scope "registry"
+      And the write tool has run 0 times
+      When the sign-in calls the read tool "list_sessions"
+      Then the call is answered 200
+      Given "alice" has signed in to the MCP endpoint for protostar-mcp with the scope "registry"
+      When the sign-in calls the write tool
+      Then the call is answered 200
+      And the write tool has run 1 time
+
+    Scenario: A read-only access token calling a write tool is refused as a tool result, since it cannot step up
+      Given a running registry with a write tool that counts its calls
+      And the user "alice" is signed in
+      And alice has created the read-only access token "viewer"
+      When the access token "viewer" calls the write tool over HTTP
+      Then the call is answered 200
+      And the write tool has run 0 times

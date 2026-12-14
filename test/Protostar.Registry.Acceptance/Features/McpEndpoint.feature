@@ -124,7 +124,8 @@ Feature: My agents reach the registry's own MCP endpoint
     And a request to the MCP endpoint without a token and the origin "https://evil.example" is answered 403
     And a request to the MCP endpoint with the token "agent" and the registry's own origin is not refused
 
-  Scenario: Only a registry access token is accepted, for now
+  # A browser sign-in is accepted when it was issued for /mcp (McpSignIn.feature); a CLI sign-in is not.
+  Scenario: A sign-in not issued for the MCP endpoint is refused, as is no token
     Given a running registry
     And the user "alice" is signed in
     Then a request to the MCP endpoint with alice's signed-in client token is answered 401

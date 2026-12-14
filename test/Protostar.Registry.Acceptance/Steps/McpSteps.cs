@@ -81,6 +81,19 @@ public sealed class McpSteps : IAsyncDisposable
         _tools = await _client.ListToolsAsync();
     }
 
+    /// <summary>The access tokens the browser sign-ins of this scenario issued, latest last.</summary>
+    public List<string> IssuedTokens { get; } = [];
+
+    [When("{string} adds the MCP endpoint to her/his client with no token and signs in with the browser")]
+    public async Task WhenTheClientSignsIn(string login)
+    {
+        if (_client is not null)
+            await _client.DisposeAsync();
+        using var browser = await _scenario.CreateBrowserAsync(login);
+        _client = await RegistryMcp.ConnectWithBrowserSignInAsync(_scenario, browser, IssuedTokens);
+        _tools = await _client.ListToolsAsync();
+    }
+
     [Then("the agent sees exactly the tools {string}")]
     public void ThenTheAgentSeesExactly(string names) =>
         Assert.Equal(names.Split(", ").Order(StringComparer.Ordinal), _tools.Select(t => t.Name).Order(StringComparer.Ordinal));

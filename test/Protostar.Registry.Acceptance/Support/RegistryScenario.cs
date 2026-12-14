@@ -171,14 +171,33 @@ public sealed class RegistryScenario
     /// <summary>Signs <paramref name="login"/> in through the OAuth flow the CLI uses and returns them with their access token.</summary>
     public async Task<RegistryUser> SignInAsync(string login)
     {
-        using var browser = Factory.CreateClient(new WebApplicationFactoryClientOptions
+        var accessToken = await IssueTokenAsync(login, "protostar-cli", "openid profile registry");
+        var http = CreateAnonymousClient();
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        var user = new RegistryUser(login, http);
+        _users[login] = user;
+        return user;
+    }
+
+    /// <summary>A browser (cookies, no automatic redirects) in which <paramref name="login"/> has signed in to the registry.</summary>
+    /// <remarks>The sign-in is the test-only GitHub stand-in; the browser then goes through <c>/connect/authorize</c> as a real one does.</remarks>
+    public async Task<HttpClient> CreateBrowserAsync(string login)
+    {
+        var browser = Factory.CreateClient(new WebApplicationFactoryClientOptions
         {
             BaseAddress = BaseAddress,
             AllowAutoRedirect = false,
             HandleCookies = true,
         });
-
         (await browser.GetAsync($"{AcceptanceSignIn.Path}?login={Uri.EscapeDataString(login)}")).EnsureSuccessStatusCode();
+        return browser;
+    }
+
+    /// <summary>Signs <paramref name="login"/> in with the browser for <paramref name="clientId"/> (code flow with PKCE) and returns the access token.</summary>
+    /// <param name="resource">The <c>resource</c> (RFC 8707) to send to both endpoints, or <c>null</c> for none, as the CLI signs in.</param>
+    public async Task<string> IssueTokenAsync(string login, string clientId, string scope, string? resource = null)
+    {
+        using var browser = await CreateBrowserAsync(login);
 
         const string redirectUri = "http://127.0.0.1/callback";
         var verifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -186,36 +205,34 @@ public sealed class RegistryScenario
         var authorize = QueryHelpers.AddQueryString("/connect/authorize", new Dictionary<string, string?>
         {
             ["response_type"] = "code",
-            ["client_id"] = "protostar-cli",
+            ["client_id"] = clientId,
             ["redirect_uri"] = redirectUri,
-            ["scope"] = "openid profile registry",
+            ["scope"] = scope,
             ["state"] = "acceptance",
             ["code_challenge"] = challenge,
             ["code_challenge_method"] = "S256",
-        });
+        }.Concat(resource is null ? [] : [new KeyValuePair<string, string?>("resource", resource)]));
 
         var redirect = await browser.GetAsync(authorize);
         Assert.Equal(HttpStatusCode.Redirect, redirect.StatusCode);
         var callback = redirect.Headers.Location!;
         Assert.StartsWith(redirectUri, callback.ToString());
         var code = QueryHelpers.ParseQuery(callback.Query)["code"].ToString();
+        Assert.False(string.IsNullOrEmpty(code), $"The authorize request was refused: {callback.Query}");
 
-        var exchange = await browser.PostAsync("/connect/token", new FormUrlEncodedContent(new Dictionary<string, string>
+        var form = new Dictionary<string, string>
         {
             ["grant_type"] = "authorization_code",
-            ["client_id"] = "protostar-cli",
+            ["client_id"] = clientId,
             ["code"] = code,
             ["redirect_uri"] = redirectUri,
             ["code_verifier"] = verifier,
-        }));
+        };
+        if (resource is not null)
+            form["resource"] = resource;
+        var exchange = await browser.PostAsync("/connect/token", new FormUrlEncodedContent(form));
         exchange.EnsureSuccessStatusCode();
-        var accessToken = (await exchange.Content.ReadFromJsonAsync<JsonObject>())!["access_token"]!.GetValue<string>();
-
-        var http = CreateAnonymousClient();
-        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-        var user = new RegistryUser(login, http);
-        _users[login] = user;
-        return user;
+        return (await exchange.Content.ReadFromJsonAsync<JsonObject>())!["access_token"]!.GetValue<string>();
     }
 
     /// <summary>A user signed in earlier in this scenario.</summary>
