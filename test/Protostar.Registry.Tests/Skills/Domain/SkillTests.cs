@@ -673,4 +673,61 @@ public sealed class SkillTests
         Assert.NotEqual(removed.Id, taking.Id);
         Assert.NotEqual(tombstone.Id, taking.Id);
     }
+
+    // ----- NameManifest (registry#181) -----
+
+    private static SkillFileContent File(string path, string text) =>
+        SkillFileContent.Create(RelativePath.FromTrusted(path), Encoding.UTF8.GetBytes(text));
+
+    [Fact]
+    public void NameManifest_after_a_rename_stores_the_next_version_with_only_the_name_line_changed()
+    {
+        var skill = NewSkill(out var creator, "old-name");
+        skill.PushVersion(creator, SkillManifest.Empty,
+            [File("SKILL.md", "---\r\nname: old-name\r\ndescription: Tidies.\r\n---\r\nBody\r\n"), File("ref/notes.md", "keep me")], Now);
+        skill.Rename(creator, "new-name", ["old-name"]);
+
+        var outcome = skill.NameManifest(creator, Now, null, null);
+
+        Assert.NotNull(outcome);
+        Assert.False(outcome!.IsUnchanged);
+        Assert.Equal(2, outcome.Version.VersionNumber);
+        Assert.Same(outcome.Version, skill.CurrentVersion);
+        var files = outcome.Version.Files.ToDictionary(f => f.RelativePath.Value, f => Encoding.UTF8.GetString(f.Content));
+        Assert.Equal("---\r\nname: new-name\r\ndescription: Tidies.\r\n---\r\nBody\r\n", files["SKILL.md"]);
+        Assert.Equal("keep me", files["ref/notes.md"]);
+        Assert.Equal("Tidies.", outcome.Version.Description);
+    }
+
+    [Fact]
+    public void NameManifest_changes_nothing_when_SKILL_md_already_says_the_name_or_declares_none()
+    {
+        var says = NewSkill(out var creator, "tidy");
+        Push(says, creator, "---\nname: tidy\n---\n");
+        var silent = NewSkill(out var other, "quiet");
+        Push(silent, other, "no front matter here");
+
+        Assert.Null(says.NameManifest(creator, Now, null, null));
+        Assert.Null(silent.NameManifest(other, Now, null, null));
+        Assert.Equal(1, says.CurrentVersion!.VersionNumber);
+        Assert.Equal(1, silent.CurrentVersion!.VersionNumber);
+    }
+
+    [Fact]
+    public void NameManifest_of_a_skill_with_no_version_changes_nothing()
+    {
+        var skill = NewSkill(out var creator);
+
+        Assert.Null(skill.NameManifest(creator, Now, null, null));
+    }
+
+    [Fact]
+    public void NameManifest_by_someone_other_than_the_creator_is_refused()
+    {
+        var skill = NewSkill(out var creator, "old-name");
+        Push(skill, creator, "---\nname: old-name\n---\n");
+        skill.Rename(creator, "new-name", []);
+
+        Assert.Throws<SkillCreatorViolationException>(() => skill.NameManifest(Guid.NewGuid(), Now, null, null));
+    }
 }

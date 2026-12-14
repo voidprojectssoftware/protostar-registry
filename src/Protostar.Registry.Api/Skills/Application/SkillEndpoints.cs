@@ -342,7 +342,7 @@ public static class SkillEndpoints
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var find = await queries.FindAsync(caller, name, project, global ?? false, cancellationToken);
+        var find = await queries.FindAsync(caller, null, name, project, global ?? false, cancellationToken);
         return find.Outcome switch
         {
             SkillFindOutcome.Found => Results.Ok(SkillResponse.From(find.Skill!, null)),

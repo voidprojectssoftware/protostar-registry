@@ -181,4 +181,43 @@ public sealed class AgentTests
         Assert.NotEqual(removed.Id, taking.Id);
         Assert.NotEqual(tombstone.Id, taking.Id);
     }
+
+    // ----- NameFile (registry#181) -----
+
+    [Fact]
+    public void NameFile_after_a_rename_stores_the_next_version_with_only_the_name_line_changed_and_the_same_path()
+    {
+        var agent = NewAgent(out var creator);
+        Push(agent, creator, "---\nname: reviewer\ndescription: Reviews code.\n---\nBe thorough.\n");
+        agent.Rename(creator, "critic", ["reviewer"]);
+
+        var outcome = agent.NameFile(creator, Now, null, null);
+
+        Assert.NotNull(outcome);
+        Assert.Equal(2, outcome!.Version.VersionNumber);
+        Assert.Same(outcome.Version, agent.CurrentVersion);
+        Assert.Equal("---\nname: critic\ndescription: Reviews code.\n---\nBe thorough.\n", Encoding.UTF8.GetString(outcome.Version.Content));
+        Assert.Equal("review/reviewer.md", outcome.Version.Path.Value);
+        Assert.Equal("Reviews code.", outcome.Version.Description);
+    }
+
+    [Fact]
+    public void NameFile_changes_nothing_when_the_file_already_says_the_name()
+    {
+        var agent = NewAgent(out var creator);
+        Push(agent, creator, "---\nname: reviewer\ndescription: Reviews code.\n---\n");
+
+        Assert.Null(agent.NameFile(creator, Now, null, null));
+        Assert.Equal(1, agent.CurrentVersion!.VersionNumber);
+    }
+
+    [Fact]
+    public void NameFile_by_someone_other_than_the_creator_is_refused()
+    {
+        var agent = NewAgent(out var creator);
+        Push(agent, creator, "---\nname: reviewer\ndescription: Reviews code.\n---\n");
+        agent.Rename(creator, "critic", []);
+
+        Assert.Throws<AgentCreatorViolationException>(() => agent.NameFile(Guid.NewGuid(), Now, null, null));
+    }
 }

@@ -32,9 +32,10 @@ Feature: An agent manages my skills, agents and memory through MCP
     Then the change is "versioned" at version 2
     And alice's agent "reviewer" over HTTP holds "Review briefly." at version 2
     When the agent renames the custom agent "reviewer" to "critic"
-    Then get_agent "critic" reads "Review briefly." at version 2
-    When the agent edits the custom agent "critic" on version 2, replacing "briefly" with "kindly"
-    Then alice's agent "critic" over HTTP holds "name: critic" at version 3
+    Then get_agent "critic" reads "Review briefly." at version 3
+    And alice's agent "critic" over HTTP holds "name: critic" at version 3
+    When the agent edits the custom agent "critic" on version 3, replacing "briefly" with "kindly"
+    Then alice's agent "critic" over HTTP holds "Review kindly." at version 4
 
   Scenario: An agent creates, edits, reads and lists memory, and the HTTP API serves the same file
     Given alice has backed up memory "MEMORY.md" in the project "demo" saying "remember the deploy key rotation"
@@ -84,7 +85,7 @@ Feature: An agent manages my skills, agents and memory through MCP
     And the answer carries that id
     When the agent renames the custom agent by that id to "critic"
     Then the answer carries that id
-    And get_agent by that id reads "critic" at version 2 with that id
+    And get_agent by that id reads "critic" at version 3 with that id
     When the agent reads the custom agent by that id and the name "critic" together
     Then the call is refused with problem "invalid-argument"
 

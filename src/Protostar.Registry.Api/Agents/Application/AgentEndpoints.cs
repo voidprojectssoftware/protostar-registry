@@ -435,7 +435,7 @@ public static class AgentEndpoints
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var find = await queries.FindAsync(caller, name, project, personal ?? false, cancellationToken);
+        var find = await queries.FindAsync(caller, null, name, project, personal ?? false, cancellationToken);
         return find.Outcome switch
         {
             AgentReadOutcome.Found => Results.Ok(AgentResponse.From(find.Agent!, null)),
