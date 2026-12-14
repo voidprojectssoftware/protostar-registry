@@ -105,6 +105,9 @@ public sealed class McpClusterSteps
         Assert.Equal(http["candidates"]!.ToJsonString(), agent["candidates"]!.ToJsonString());
     }
 
+    [Then("the agent's refusal names the configuration {string} the cluster carries")]
+    public void ThenRefusalNamesCarried(string name) => Assert.Equal(name, RegistryMcp.Json(_last!)["configuration"]!["name"]!.GetValue<string>());
+
     // ── projects and machines ─────────────────────────────────────────────────────
 
     [Given("alice has backed up a session in the repo folder {string} and one in the plain folder {string}")]
@@ -269,7 +272,7 @@ public sealed class McpClusterSteps
             : new Dictionary<string, string> { ["name"] = item })];
 
     private static string Members(JsonNode cluster) =>
-        string.Join(", ", new[] { "skill", "agent", "project" }.SelectMany(kind =>
+        string.Join(", ", new[] { "skill", "agent", "project", "configuration" }.SelectMany(kind =>
             cluster[$"{kind}s"]!.AsArray().Select(m => $"{kind}:{m!["name"]!.GetValue<string>()}")));
 
     // An item as the CLI writes it; a kind left out is absent from a tool result and null in the HTTP API's problem.

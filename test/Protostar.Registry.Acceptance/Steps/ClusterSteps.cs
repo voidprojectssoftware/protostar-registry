@@ -127,6 +127,37 @@ public sealed class ClusterSteps
     public async Task DeleteItem(string kind, string name) =>
         Assert.Equal(HttpStatusCode.NoContent, (await Alice.Http.DeleteAsync($"/v1/{kind}s/{name}")).StatusCode);
 
+    [Given("alice has the configurations {string} and {string}")]
+    public async Task GivenConfigurations(string first, string second)
+    {
+        foreach (var (name, model) in new[] { (first, "opus"), (second, "sonnet") })
+            await CreatedAsync(Alice.Http.PostAsJsonAsync("/v1/configurations", new { name, baseVersion = 0, document = MachineSnapshotSteps.Document(model) }));
+    }
+
+    [When("two machines add the configurations {string} and {string} to {string} at the same time, {int} times over")]
+    public async Task AddConfigurationsAtTheSameTime(string first, string second, string cluster, int rounds)
+    {
+        var statuses = new List<HttpStatusCode>();
+        for (var round = 0; round < rounds; round++)
+        {
+            statuses.AddRange(await Task.WhenAll(
+                ConfigurationStatusAsync($"/v1/clusters/{cluster}/members", first),
+                ConfigurationStatusAsync($"/v1/clusters/{cluster}/members", second)));
+            var carried = (await Alice.GetJsonAsync($"/v1/clusters/{cluster}"))["configurations"]!.AsArray();
+            Assert.Single(carried);
+            await ConfigurationStatusAsync($"/v1/clusters/{cluster}/members/remove", carried[0]!["name"]!.GetValue<string>());
+        }
+
+        _statuses = [.. statuses];
+    }
+
+    [Then("each time one request succeeded and the other was refused with 409")]
+    public void ThenOneWonEachTime() =>
+        Assert.All(_statuses.Chunk(2), pair => Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Conflict], pair.Order()));
+
+    [Then("the refusal names the configuration {string} the cluster carries")]
+    public void ThenTheRefusalNamesTheCarried(string name) => Assert.Equal(name, _answer["configuration"]!["name"]!.GetValue<string>());
+
     [When("alice pushes a new skill {string} and a new agent {string}")]
     public async Task PushAgain(string skill, string agent)
     {
@@ -250,6 +281,9 @@ public sealed class ClusterSteps
     private async Task<HttpStatusCode> StatusAsync(string path, IEnumerable<string> skills) =>
         (await Alice.Http.PostAsJsonAsync(path, new { items = skills.Select(name => new { kind = "skill", name }) })).StatusCode;
 
+    private async Task<HttpStatusCode> ConfigurationStatusAsync(string path, string name) =>
+        (await Alice.Http.PostAsJsonAsync(path, new { items = new[] { new { kind = "configuration", name } } })).StatusCode;
+
     private Task<HttpResponseMessage> RenameAsync(string resource, string name, string newName) =>
         Alice.Http.PostAsJsonAsync($"/v1/{resource}/{name}/rename", new { newName });
 
@@ -268,7 +302,7 @@ public sealed class ClusterSteps
             : new { name = item });
 
     private static string Members(JsonNode cluster) =>
-        string.Join(", ", new[] { "skill", "agent", "project" }.SelectMany(kind =>
+        string.Join(", ", new[] { "skill", "agent", "project", "configuration" }.SelectMany(kind =>
             cluster[$"{kind}s"]!.AsArray().Select(m => $"{kind}:{m!["name"]!.GetValue<string>()}")));
 
     private static string Written(JsonNode item) =>

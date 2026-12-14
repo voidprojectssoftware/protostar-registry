@@ -12,15 +12,16 @@ namespace Protostar.Registry.Api.Clusters;
 public sealed class ClusterTools
 {
     private const string ClusterShape =
-        "A cluster is id, name, createdAt, and its members as skills, agents and projects, each with id and current name. A project stands " +
-        "for everything in it: its skills, agents and memory.";
+        "A cluster is id, name, createdAt, and its members as skills, agents, projects and configurations, each with id and current name. " +
+        "A project stands for everything in it: its skills, agents and memory. A cluster carries at most one configuration, which a machine " +
+        "that syncs the cluster applies after a preview.";
 
     private readonly ClusterService _clusters;
 
     public ClusterTools(ClusterService clusters) => _clusters = clusters;
 
     [McpServerTool(Name = "list_clusters", Title = "List clusters", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("List the developer's clusters by name: named groups of personal skills, personal agents and projects, which a machine can " +
+    [Description("List the developer's clusters by name: named groups of personal skills, personal agents, projects and one configuration, which a machine can " +
         "sync on its own. " + ClusterShape)]
     public async Task<CallToolResult> ListClustersAsync(RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken = default) =>
         ToolResult.Ok(ToolResult.Fitted("clusters", [.. (await _clusters.ListAsync(McpEndpoint.Caller(context), cancellationToken)).Select(Record)]));
@@ -51,9 +52,10 @@ public sealed class ClusterTools
         Answer(await _clusters.RenameAsync(McpEndpoint.Caller(context), name, new_name, cancellationToken));
 
     [McpServerTool(Name = "add_to_cluster", Title = "Add items to a cluster", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Add personal skills, personal agents or projects to one of the developer's clusters. Every item is added or none is. An " +
-        "item already in it is reported in unchanged. A project's own skill or agent cannot be added: add its project, which the refusal " +
-        "offers. A name that fits more than one item, or none, is refused with the candidates it may mean, each with kind, id, name and " +
+    [Description("Add personal skills, personal agents, projects or a configuration to one of the developer's clusters. Every item is added or " +
+        "none is. An item already in it is reported in unchanged. A project's own skill or agent cannot be added: add its project, which the " +
+        "refusal offers. A cluster carries one configuration: adding another is refused (cluster-configuration-taken) naming the one it " +
+        "carries as configuration; remove that first to replace it. A name that fits more than one item, or none, is refused with the candidates it may mean, each with kind, id, name and " +
         "nameIsUnique (when false, name it by its id). Answers the cluster afterwards, changed and unchanged.")]
     public async Task<CallToolResult> AddToClusterAsync(
         RequestContext<CallToolRequestParams> context,
@@ -117,6 +119,8 @@ public sealed class ClusterTools
                 ["candidates"] = ToolResult.Node(result.Candidates.Select(c => new ClusterCandidateResponse(c.Item.Kind, c.Item.Id, c.Item.Name, c.NameIsUnique)).ToList()),
             }
             : null;
+        if (extra is not null && result.Carried is { } carried)
+            extra["configuration"] = ToolResult.Node(new ClusterMemberResponse(carried.Id, carried.Name));
         return result.Error switch
         {
             ClusterError.NotFound => ToolResult.Problem(ClusterProblemTypes.UnknownCluster, message, StatusCodes.Status404NotFound),
@@ -124,6 +128,7 @@ public sealed class ClusterTools
             ClusterError.ItemAmbiguous => ToolResult.Problem(ClusterProblemTypes.ItemAmbiguous, message, StatusCodes.Status409Conflict, extra),
             ClusterError.ItemInProject => ToolResult.Problem(ClusterProblemTypes.ItemInProject, message, StatusCodes.Status409Conflict, extra),
             ClusterError.ItemNotFound => ToolResult.Problem(ClusterProblemTypes.UnknownItem, message, StatusCodes.Status404NotFound, extra),
+            ClusterError.ConfigurationTaken => ToolResult.Problem(ClusterProblemTypes.ConfigurationTaken, message, StatusCodes.Status409Conflict, extra),
             ClusterError.UnknownOwner => ToolResult.Problem(McpProblemTypes.SignInRequired, message, StatusCodes.Status401Unauthorized),
             _ => ToolResult.Invalid(message),
         };

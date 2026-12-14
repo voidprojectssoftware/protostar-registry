@@ -50,6 +50,36 @@ Feature: A cluster groups skills, agents and projects
     Then the cluster "laptop" holds one project
     And the project in "laptop" is the one the full clone belongs to
 
+  # A cluster carries one configuration, which protostar sync applies (ADR 0004, protostar-cli#215; owner, 2026-12-13).
+  Scenario: A cluster carries one configuration, and a second is refused naming the first
+    Given alice has the configurations "global" and "work"
+    When alice adds "configuration:global, notes" to "laptop"
+    Then the cluster "laptop" holds "skill:notes, configuration:global"
+    When alice adds "configuration:work" to "laptop"
+    Then the request is refused with 409 as "cluster-configuration-taken", offering ""
+    And the refusal names the configuration "global" the cluster carries
+    And the cluster "laptop" holds "skill:notes, configuration:global"
+    When alice adds "configuration:global, configuration:work" to "laptop"
+    Then the request is refused with 409 as "cluster-configuration-taken", offering ""
+    When alice removes "configuration:global" from "laptop"
+    And alice adds "work" to "laptop"
+    Then the cluster "laptop" holds "skill:notes, configuration:work"
+
+  Scenario: A renamed configuration stays in its cluster, and a deleted one leaves
+    Given alice has the configurations "global" and "work"
+    And alice adds "global" to "laptop"
+    When alice renames the configuration "global" to "base"
+    Then the cluster "laptop" holds "configuration:base"
+    When alice deletes the configuration "base"
+    Then the cluster "laptop" holds ""
+    When alice adds "work" to "laptop"
+    Then the cluster "laptop" holds "configuration:work"
+
+  Scenario: Two machines adding different configurations at once leave the cluster with one
+    Given alice has the configurations "global" and "work"
+    When two machines add the configurations "global" and "work" to "laptop" at the same time, 10 times over
+    Then each time one request succeeded and the other was refused with 409
+
   Scenario: Renaming a cluster keeps its members
     Given alice adds "notes" to "laptop"
     And alice has created the cluster "desktop"

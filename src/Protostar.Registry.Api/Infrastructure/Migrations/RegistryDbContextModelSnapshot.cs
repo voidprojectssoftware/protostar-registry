@@ -406,6 +406,9 @@ namespace Protostar.Registry.Api.Migrations
                     b.Property<Guid?>("AgentId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("ConfigurationId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("ProjectId")
                         .HasColumnType("uuid");
 
@@ -416,13 +419,20 @@ namespace Protostar.Registry.Api.Migrations
 
                     b.HasIndex("AgentId");
 
+                    b.HasIndex("ClusterId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ClusterMembers_OneConfiguration")
+                        .HasFilter("\"ConfigurationId\" IS NOT NULL");
+
+                    b.HasIndex("ConfigurationId");
+
                     b.HasIndex("ProjectId");
 
                     b.HasIndex("SkillId");
 
                     b.ToTable("ClusterMembers", null, t =>
                         {
-                            t.HasCheckConstraint("CK_ClusterMembers_OneItem", "num_nonnulls(\"SkillId\", \"AgentId\", \"ProjectId\") = 1 AND \"ItemId\" = COALESCE(\"SkillId\", \"AgentId\", \"ProjectId\")");
+                            t.HasCheckConstraint("CK_ClusterMembers_OneItem", "num_nonnulls(\"SkillId\", \"AgentId\", \"ProjectId\", \"ConfigurationId\") = 1 AND \"ItemId\" = COALESCE(\"SkillId\", \"AgentId\", \"ProjectId\", \"ConfigurationId\")");
                         });
                 });
 
@@ -1546,6 +1556,11 @@ namespace Protostar.Registry.Api.Migrations
                         .HasForeignKey("ClusterId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("Protostar.Registry.Api.Configurations.Configuration", null)
+                        .WithMany()
+                        .HasForeignKey("ConfigurationId")
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.HasOne("Protostar.Registry.Api.Projects.Project", null)
                         .WithMany()

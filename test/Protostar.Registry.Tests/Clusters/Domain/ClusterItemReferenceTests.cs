@@ -31,15 +31,19 @@ public sealed class ClusterItemReferenceTests
 
         Assert.False(reference.Matches(Item(ClusterItemKind.Skill, "demo")));
         Assert.False(reference.Matches(Item(ClusterItemKind.Agent, "demo")));
+        Assert.False(reference.Matches(Item(ClusterItemKind.Configuration, "demo")));
         Assert.True(reference.Matches(Item(ClusterItemKind.Project, "demo")));
     }
 
     [Fact]
-    public void Only_a_project_answers_to_its_id()
+    public void Only_a_project_and_a_configuration_answer_to_their_id()
     {
         var (project, skill) = (Item(ClusterItemKind.Project, "demo"), Item(ClusterItemKind.Skill, "demo"));
+        var (configuration, agent) = (Item(ClusterItemKind.Configuration, "demo"), Item(ClusterItemKind.Agent, "demo"));
 
         Assert.True(new ClusterItemReference(null, project.Id.ToString()).Matches(project));
+        Assert.True(new ClusterItemReference(null, configuration.Id.ToString()).Matches(configuration));
+        Assert.False(new ClusterItemReference(null, agent.Id.ToString()).Matches(agent));
         Assert.False(new ClusterItemReference(null, skill.Id.ToString()).Matches(skill));
     }
 }

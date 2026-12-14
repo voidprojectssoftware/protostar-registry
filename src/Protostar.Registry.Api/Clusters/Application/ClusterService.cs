@@ -200,8 +200,19 @@ public sealed class ClusterService
                     chosen.Add(matches[0]);
                 }
 
-                var added = chosen.DistinctBy(i => i.Id).ToLookup(i => cluster.Add(i.Kind, i.Id));
-                return ClusterResult.Ok(ClusterView.Of(cluster, items), [.. added[true]], [.. added[false].Select(i => new ClusterItemReference(i.Kind, i.Name))]);
+                var (added, unchanged) = (new List<ClusterItem>(), new List<ClusterItemReference>());
+                foreach (var item in chosen.DistinctBy(i => i.Id))
+                {
+                    // Nothing is saved on a refusal, so a configuration added earlier in this request is not kept either.
+                    if (cluster.ConfigurationTaken(item.Kind, item.Id) is { } heldId)
+                        return ConfigurationTaken(cluster.Name, item, items.Single(i => i.Id == heldId));
+                    if (cluster.Add(item.Kind, item.Id))
+                        added.Add(item);
+                    else
+                        unchanged.Add(new ClusterItemReference(item.Kind, item.Name));
+                }
+
+                return ClusterResult.Ok(ClusterView.Of(cluster, items), added, unchanged);
             }, cancellationToken));
         }
         catch (Exception exception)
@@ -250,7 +261,7 @@ public sealed class ClusterService
     }
 
     /// <summary>Adds the items an agent named, each with its kind in words; as <see cref="AddAsync(RegistryCaller, string, IReadOnlyList{ClusterItemRequest?}?, CancellationToken)"/>.</summary>
-    /// <remarks>A kind other than <c>skill</c>, <c>agent</c> or <c>project</c> (any case) is refused before anything is looked up.</remarks>
+    /// <remarks>A kind other than <c>skill</c>, <c>agent</c>, <c>project</c> or <c>configuration</c> (any case) is refused before anything is looked up.</remarks>
     public async Task<ClusterResult> AddAsync(RegistryCaller caller, string? name, IReadOnlyList<ClusterItemText?>? items, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<ClusterService>();
@@ -306,6 +317,14 @@ public sealed class ClusterService
         return step;
     }
 
+    // A second configuration, refused naming the one the cluster carries (which may have been named earlier in the same request).
+    private static ClusterResult ConfigurationTaken(string cluster, ClusterItem adding, ClusterItem held) =>
+        ClusterResult.Fail(
+            ClusterError.ConfigurationTaken,
+            $"The cluster '{cluster}' carries the configuration '{held.Name}', and a cluster carries only one. Remove '{held.Name}' from it first to carry '{adding.Name}' instead.",
+            new ClusterItemReference(adding.Kind, adding.Name),
+            carried: held);
+
     private static readonly ClusterResult NoItems = ClusterResult.Fail(ClusterError.Invalid, "Name at least one item, each with a name.");
 
     // A cluster name and items in words, read as a request; the refusal when the cluster is unnamed or a kind is not one.
@@ -321,7 +340,7 @@ public sealed class ClusterService
             {
                 var known = Enum.GetValues<ClusterItemKind>().Where(k => k.ToString().Equals(item.Kind.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
                 if (known.Count != 1)
-                    return ClusterResult.Fail(ClusterError.Invalid, $"'{item.Kind}' is not a kind: give skill, agent or project, or leave it out.");
+                    return ClusterResult.Fail(ClusterError.Invalid, $"'{item.Kind}' is not a kind: give skill, agent, project or configuration, or leave it out.");
                 kind = known[0];
             }
 
@@ -407,7 +426,8 @@ public sealed class ClusterService
             ClusterItemKind.Skill => "personal skill",
             ClusterItemKind.Agent => "personal agent",
             ClusterItemKind.Project => "project",
-            _ => "personal skill, personal agent or project",
+            ClusterItemKind.Configuration => "configuration",
+            _ => "personal skill, personal agent, project or configuration",
         };
         // A project's origin is often a whole remote URL, so someone who typed part of it, or of the name, is told the name.
         var close = kind is null or ClusterItemKind.Project
@@ -428,16 +448,18 @@ public sealed class ClusterService
             .Select(a => new ClusterItem(ClusterItemKind.Agent, a.Id, a.Name)).ToListAsync(cancellationToken);
         var projects = await _db.Projects.Where(p => p.OwnerId == ownerId)
             .Select(p => new ClusterItem(ClusterItemKind.Project, p.Id, p.Name, p.Origin)).ToListAsync(cancellationToken);
-        return [.. skills.Concat(agents).Concat(projects).OrderBy(i => i.Kind).ThenBy(i => i.Name, StringComparer.Ordinal).ThenBy(i => i.Id)];
+        var configurations = await _db.Configurations.Where(c => c.CreatorId == ownerId)
+            .Select(c => new ClusterItem(ClusterItemKind.Configuration, c.Id, c.Name)).ToListAsync(cancellationToken);
+        return [.. skills.Concat(agents).Concat(projects).Concat(configurations).OrderBy(i => i.Kind).ThenBy(i => i.Name, StringComparer.Ordinal).ThenBy(i => i.Id)];
     }
 }
 
 /// <summary>An item as an agent names it to add or remove: a name, and its kind in words.</summary>
-/// <param name="Name">A personal skill's or agent's exact name, or a project's name ignoring case, or its id.</param>
-/// <param name="Kind"><c>skill</c>, <c>agent</c> or <c>project</c> in any case; <c>null</c> when only one item has the name.</param>
+/// <param name="Name">A personal skill's, agent's or configuration's exact name, a project's name ignoring case, or a project's or configuration's id.</param>
+/// <param name="Kind"><c>skill</c>, <c>agent</c>, <c>project</c> or <c>configuration</c> in any case; <c>null</c> when only one item has the name.</param>
 public sealed record ClusterItemText(
-    [property: System.ComponentModel.Description("A personal skill's or agent's exact name, a project's name (any case), or a project's id.")] string? Name,
-    [property: System.ComponentModel.Description("skill, agent or project. Needed only when the name fits more than one item.")] string? Kind = null);
+    [property: System.ComponentModel.Description("A personal skill's, agent's or configuration's exact name, a project's name (any case), or a project's or configuration's id.")] string? Name,
+    [property: System.ComponentModel.Description("skill, agent, project or configuration. Needed only when the name fits more than one item.")] string? Kind = null);
 
 /// <summary>A cluster and its members under their current names.</summary>
 public sealed record ClusterView(Guid Id, string Name, DateTimeOffset CreatedAt, IReadOnlyList<ClusterItem> Members)
@@ -470,6 +492,9 @@ public enum ClusterError
 
     /// <summary>The name is a project's skill or agent, which is a member only through its project.</summary>
     ItemInProject,
+
+    /// <summary>The item is a configuration, and the cluster carries another one.</summary>
+    ConfigurationTaken,
 }
 
 /// <summary>An item a failed request may have meant.</summary>
@@ -489,15 +514,17 @@ public sealed record ClusterCandidate(ClusterItem Item, bool NameIsUnique)
 /// <param name="Message">The failure in words.</param>
 /// <param name="Item">For an item's failure, the item as the request named it.</param>
 /// <param name="Candidates">For an item's failure, what may have been meant.</param>
+/// <param name="Carried">For <see cref="ClusterError.ConfigurationTaken"/>, the configuration the cluster carries.</param>
 public sealed record ClusterResult(
     ClusterView? Cluster, IReadOnlyList<ClusterItem> Changed, IReadOnlyList<ClusterItemReference> Unchanged,
-    ClusterError? Error, string? Message, ClusterItemReference? Item, IReadOnlyList<ClusterCandidate> Candidates)
+    ClusterError? Error, string? Message, ClusterItemReference? Item, IReadOnlyList<ClusterCandidate> Candidates, ClusterItem? Carried = null)
 {
     internal static ClusterResult Ok(ClusterView cluster, IReadOnlyList<ClusterItem>? changed = null, IReadOnlyList<ClusterItemReference>? unchanged = null) =>
         new(cluster, changed ?? [], unchanged ?? [], null, null, null, []);
 
-    internal static ClusterResult Fail(ClusterError error, string message, ClusterItemReference? item = null, IReadOnlyList<ClusterCandidate>? candidates = null) =>
-        new(null, [], [], error, message, item, candidates ?? []);
+    internal static ClusterResult Fail(
+        ClusterError error, string message, ClusterItemReference? item = null, IReadOnlyList<ClusterCandidate>? candidates = null, ClusterItem? carried = null) =>
+        new(null, [], [], error, message, item, candidates ?? [], carried);
 
     internal static ClusterResult Deleted() => new(null, [], [], null, null, null, []);
 
