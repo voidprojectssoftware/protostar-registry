@@ -70,10 +70,16 @@ public static class WriteResult
         _ => ToolResult.Invalid(message),
     };
 
-    private static JsonObject Projects(IReadOnlyList<ProjectChoice> projects) => new()
+    /// <summary>The projects a refused project argument could mean: <c>projects</c> as the tools always gave them, and <c>candidates</c> as <c>POST /v1/projects/lookup</c> does.</summary>
+    public static JsonObject Projects(IReadOnlyList<ProjectChoice> projects) => new()
     {
         ["projects"] = new JsonArray([.. projects.Select(p => (JsonNode)new JsonObject { ["projectId"] = p.ProjectId, ["project"] = p.Name })]),
+        ["candidates"] = Candidates(projects),
     };
+
+    /// <summary>Projects as <c>POST /v1/projects/lookup</c> lists its <c>candidates</c>: <c>{id, name, origin}</c>.</summary>
+    public static JsonArray Candidates(IEnumerable<ProjectChoice> projects) =>
+        new([.. projects.Select(p => (JsonNode)new JsonObject { ["id"] = p.ProjectId, ["name"] = p.Name, ["origin"] = p.Origin })]);
 
     /// <summary>The refusal of a project argument that named none of the caller's projects, or several, with the projects to choose from.</summary>
     public static CallToolResult ProjectRefusal(ProjectFind find) => find.Outcome switch

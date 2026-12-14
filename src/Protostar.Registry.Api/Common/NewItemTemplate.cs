@@ -12,4 +12,12 @@ public static class NewItemTemplate
 {
     /// <summary>The template for an item named <paramref name="name"/>, which the caller has already checked is a valid name.</summary>
     public static string Markdown(string name) => $"---\nname: {FrontMatter.YamlScalar(name)}\ndescription: \n---\n\n";
+
+    /// <summary>The text a new memory note starts from, whatever its path (registry#133): an empty note.</summary>
+    /// <remarks>
+    /// A memory note has no front matter of its own to name it: its path names it, and <c>MEMORY.md</c> lists it. The CLI's
+    /// <c>memories create</c> opened the editor on an empty file (CLI ADR 0002: "or an empty note"); the registry serves the
+    /// same, so every client starts from the same note and a change to it is made once, here.
+    /// </remarks>
+    public static string MemoryNote() => string.Empty;
 }

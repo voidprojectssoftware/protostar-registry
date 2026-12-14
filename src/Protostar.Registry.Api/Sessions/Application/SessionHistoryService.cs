@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
+using Protostar.Registry.Api.Projects;
 
 namespace Protostar.Registry.Api.Sessions;
 
@@ -30,15 +31,17 @@ public sealed class SessionHistoryService
 
     private readonly RegistryDbContext _db;
     private readonly TranscriptService _transcripts;
+    private readonly ProjectService _projects;
 
-    public SessionHistoryService(RegistryDbContext db, TranscriptService transcripts)
+    public SessionHistoryService(RegistryDbContext db, TranscriptService transcripts, ProjectService projects)
     {
         _db = db;
         _transcripts = transcripts;
+        _projects = projects;
     }
 
     /// <summary>The caller's sessions, newest activity first, filtered as an agent asks, or why the arguments were refused.</summary>
-    /// <param name="project">A project id, or text in its name.</param>
+    /// <param name="project">A project by <see cref="ProjectReference"/>'s rule; one it does not name refuses with <see cref="TranscriptResult{T}.ProjectRefused"/>.</param>
     /// <param name="machine">A machine id, as text.</param>
     /// <param name="since">Only sessions active on or after this ISO 8601 date or time.</param>
     /// <param name="limit">1 to <see cref="MaxListLimit"/>.</param>
@@ -75,6 +78,15 @@ public sealed class SessionHistoryService
         }
         if (limit is < 1 or > MaxListLimit)
             return TranscriptResult<IReadOnlyList<TranscriptView>>.Invalid($"limit must be 1 to {MaxListLimit}.");
+
+        // One project by the registry's rule (registry#133): text several projects share is refused with them, never a union.
+        if (!string.IsNullOrWhiteSpace(project))
+        {
+            var find = await _projects.FindAsync(caller, project, cancellationToken);
+            if (find.Outcome != ProjectFindOutcome.Found)
+                return TranscriptResult<IReadOnlyList<TranscriptView>>.Invalid(find.Message!) with { ProjectRefused = find };
+            project = find.Project!.ProjectId.ToString();
+        }
 
         return await _transcripts.ListAsync(
             caller, new TranscriptListRequest(TranscriptKind.Session, null, machineId, project, since, null, limit, null), cancellationToken);

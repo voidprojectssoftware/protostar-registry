@@ -17,12 +17,14 @@ public sealed class MemoryTools
     private readonly MemoryService _memory;
     private readonly MemoryWriteService _writes;
     private readonly MemoryDeleteService _deletes;
+    private readonly MemoryAnswerService _answers;
 
-    public MemoryTools(MemoryService memory, MemoryWriteService writes, MemoryDeleteService deletes)
+    public MemoryTools(MemoryService memory, MemoryWriteService writes, MemoryDeleteService deletes, MemoryAnswerService answers)
     {
         _memory = memory;
         _writes = writes;
         _deletes = deletes;
+        _answers = answers;
     }
 
     [McpServerTool(Name = "list_memory", Title = "List memory", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
@@ -42,6 +44,18 @@ public sealed class MemoryTools
             ["projectId"] = p.Summary.ProjectId, ["project"] = p.Summary.ProjectName, ["standIn"] = p.Summary.StandIn ? true : null,
             ["files"] = new JsonArray([.. p.Files.Files.Select(FileRecord)]),
         })]));
+    }
+
+    [McpServerTool(Name = "get_memory_template", Title = "Start a new memory note", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("The text a new memory note starts from, as path and text, before create_memory saves it. Changes nothing; a path in use is refused by create_memory.")]
+    public CallToolResult GetMemoryTemplate(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The new note's path in the project's memory folder, with / separators, for example notes/deploy.md.")] string path)
+    {
+        var template = _answers.Template(McpEndpoint.Caller(context), path);
+        return template.Text is { } text
+            ? ToolResult.Ok(new JsonObject { ["path"] = template.Path, ["text"] = text })
+            : ToolResult.Invalid(template.Problem!);
     }
 
     [McpServerTool(Name = "create_memory", Title = "Create a memory file", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
@@ -183,6 +197,7 @@ public sealed class MemoryTools
     private static JsonObject Projects(IReadOnlyList<MemoryProjectSummary> projects) => new()
     {
         ["projects"] = new JsonArray([.. projects.Select(p => (JsonNode)new JsonObject { ["projectId"] = p.ProjectId, ["project"] = p.ProjectName, ["files"] = p.Files })]),
+        ["candidates"] = WriteResult.Candidates(projects.Select(p => new Projects.ProjectChoice(p.ProjectId, p.ProjectName, p.ProjectOrigin))),
     };
 
     // The files with their text, in the registry's order (by path), until the next would not fit in `budget`; the rest are

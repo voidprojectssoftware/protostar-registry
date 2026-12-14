@@ -59,6 +59,51 @@ public sealed class ClusterService
         }
     }
 
+    /// <summary>Every item one cluster covers, by id: its personal skills and agents, the skills and agents of its projects, its projects and its configuration.</summary>
+    /// <remarks>
+    /// <see cref="ClusterCoverage"/> decides; this loads the owner's skills and agents and names the projects (registry#133). A machine's own
+    /// choices, such as items it leaves alone, are the machine's and not part of the answer.
+    /// </remarks>
+    public async Task<ClusterCoverageResult> CoverageAsync(RegistryCaller caller, string name, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ClusterService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Cluster, name: name).Caller(caller);
+        try
+        {
+            var ownerId = caller.UserId;
+            if (await _db.Clusters.AsNoTracking().Include(c => c.Members).SingleOrDefaultAsync(c => c.OwnerId == ownerId && c.Name == name, cancellationToken) is not { } cluster)
+            {
+                var missing = ClusterResult.NotFound(name);
+                activity.Refused(missing.Error!.Value);
+                return new ClusterCoverageResult(null, missing);
+            }
+
+            var skills = await _db.Skills.AsNoTracking().Where(s => s.CreatorId == ownerId)
+                .Select(s => new CoverableItem(ClusterItemKind.Skill, s.Id, s.Name, s.ProjectId)).ToListAsync(cancellationToken);
+            var agents = await _db.Agents.AsNoTracking().Where(a => a.CreatorId == ownerId)
+                .Select(a => new CoverableItem(ClusterItemKind.Agent, a.Id, a.Name, a.ProjectId)).ToListAsync(cancellationToken);
+            var members = ClusterView.Of(cluster, await ItemsAsync(ownerId, cancellationToken)).Members;
+            var projectNames = await _db.Projects.AsNoTracking().Where(p => p.OwnerId == ownerId).ToDictionaryAsync(p => p.Id, p => p.Name, cancellationToken);
+            var covered = ClusterCoverage.Of(cluster, skills.Concat(agents))
+                .OrderBy(c => c.Item.ProjectId is null ? "" : projectNames.GetValueOrDefault(c.Item.ProjectId.Value) ?? "", StringComparer.Ordinal)
+                .ThenBy(c => c.Item.Name, StringComparer.Ordinal).ThenBy(c => c.Item.Id)
+                .Select(c => new ClusterCoveredItem(c.Item.Kind, c.Item.Id, c.Item.Name, c.Item.ProjectId,
+                    c.Item.ProjectId is { } project ? projectNames.GetValueOrDefault(project) : null, c.Via))
+                .ToList();
+            var view = new ClusterCoverageView(
+                cluster.Id, cluster.Name,
+                [.. covered.Where(c => c.Kind == ClusterItemKind.Skill)], [.. covered.Where(c => c.Kind == ClusterItemKind.Agent)],
+                [.. members.Where(m => m.Kind == ClusterItemKind.Project)], members.FirstOrDefault(m => m.Kind == ClusterItemKind.Configuration));
+            activity.ResourceId(cluster.Id).Items(covered.Count).Outcome(ProtostarOutcome.Ok);
+            return new ClusterCoverageResult(view, null);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
     /// <summary>Creates an empty cluster.</summary>
     public async Task<ClusterResult> CreateAsync(RegistryCaller caller, string? name, CancellationToken cancellationToken)
     {
@@ -559,3 +604,26 @@ public sealed record ClusterDeletePreview(Guid Id, string Name, string Confirm, 
             var n => $"Its {n} members stay in the registry, untouched.",
         });
 }
+
+/// <summary>One skill or agent a cluster covers.</summary>
+/// <param name="Kind">Skill or agent.</param>
+/// <param name="Id">The item's id (ADR 0009).</param>
+/// <param name="Name">Its current name.</param>
+/// <param name="ProjectId">Its project; <c>null</c> for a personal one.</param>
+/// <param name="Project">That project's short name.</param>
+/// <param name="Via">Why the cluster covers it: as a member itself, or through its project.</param>
+public sealed record ClusterCoveredItem(ClusterItemKind Kind, Guid Id, string Name, Guid? ProjectId, string? Project, CoverageReason Via);
+
+/// <summary>What a cluster covers, by id.</summary>
+/// <param name="Id">The cluster's id.</param>
+/// <param name="Name">The cluster's name.</param>
+/// <param name="Skills">Every skill it covers, personal ones first, then by project and name.</param>
+/// <param name="Agents">Every agent it covers, in the same order.</param>
+/// <param name="Projects">Its member projects, whose memory and sessions it covers too.</param>
+/// <param name="Configuration">The configuration it carries, if any.</param>
+public sealed record ClusterCoverageView(
+    Guid Id, string Name, IReadOnlyList<ClusterCoveredItem> Skills, IReadOnlyList<ClusterCoveredItem> Agents, IReadOnlyList<ClusterItem> Projects,
+    ClusterItem? Configuration);
+
+/// <summary>A cluster's coverage, or why there is none.</summary>
+public sealed record ClusterCoverageResult(ClusterCoverageView? Coverage, ClusterResult? Refused);

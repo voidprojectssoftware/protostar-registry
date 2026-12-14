@@ -191,6 +191,7 @@ builder.Services.AddScoped<TranscriptProjects>();
 builder.Services.AddScoped<MemoryService>();
 builder.Services.AddScoped<MemoryWriteService>();
 builder.Services.AddScoped<MemoryDeleteService>();
+builder.Services.AddScoped<MemoryAnswerService>();
 builder.Services.AddScoped<IFolderFilings, TranscriptFolderFilings>();
 builder.Services.AddScoped<IFolderMemory, MemoryFollowsLinkedFolder>();
 builder.Services.AddScoped<IDomainEventHandler<ProjectRemoteAttached>, RefileShallowClones>();
@@ -360,7 +361,7 @@ app.MapRegistryMcp();
 
 // API-contract version surface. The CLI checks `apiMajors` on connect to decide compatibility, and `capabilities` before
 // using a feature added within the major.
-app.MapGet("/v1/meta", () => new ApiMeta("protostar-registry", ApiInfo.Version, ApiInfo.ApiMajors, ApiCapabilities.All))
+app.MapGet("/v1/meta", () => new ApiMeta("protostar-registry", ApiInfo.Version, ApiInfo.ApiMajors, ApiCapabilities.All, ApiLimits.Current))
     .WithName("GetMeta")
     .WithTags(ApiTags.Meta)
     .WithSummary("Registry identity and API-compatibility surface")

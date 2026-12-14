@@ -58,13 +58,15 @@ public sealed class SessionTools
         "omitted says how many were left out: narrow it with project, machine or since.")]
     public async Task<CallToolResult> ListSessionsAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("Only sessions in this project: its name or id, or text in its name or origin (for example the repo name).")] string? project = null,
+        [Description("Only sessions in this project: its name or id, or text in its name or origin (for example the repo name). Text that fits several projects is refused with them as candidates.")] string? project = null,
         [Description("Only sessions from this machine id (a UUID, as machineId shows it).")] string? machine = null,
         [Description("Only sessions active on or after this date or time, ISO 8601 (for example 2026-11-01).")] string? since = null,
         [Description("How many sessions, 1 to 100. Defaults to 25.")] int limit = 25,
         CancellationToken cancellationToken = default)
     {
         var listed = await _history.ListAsync(McpEndpoint.Caller(context), project, machine, since, limit, cancellationToken);
+        if (listed.ProjectRefused is { } refused)
+            return WriteResult.ProjectRefusal(refused);
         return listed.Value is { } sessions
             ? ToolResult.Ok(ToolResult.Fitted("sessions", [.. sessions.Select(Record)]))
             : ToolResult.Invalid(listed.Message!);

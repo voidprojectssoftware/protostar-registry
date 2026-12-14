@@ -86,12 +86,26 @@ public sealed class CapabilitySteps
             ["rename-rewrites-name"] = UseRenameRewritesNameAsync,
             ["name-lookup"] = UseNameLookupAsync,
             ["create-templates"] = UseCreateTemplatesAsync,
+            ["memory-base-relations"] = UseMemoryBaseRelationsAsync,
+            ["project-lookup"] = UseProjectLookupAsync,
+            ["meta-limits"] = UseMetaLimitsAsync,
+            ["memory-template"] = UseMemoryTemplateAsync,
+            ["cluster-coverage"] = UseClusterCoverageAsync,
         };
     }
 
     private IReadOnlyList<string> Capabilities =>
         (_meta ?? throw new InvalidOperationException("The meta has not been read in this scenario."))["capabilities"]!
             .AsArray().Select(c => c!.GetValue<string>()).ToList();
+
+    [Then("the meta's limits are")]
+    public void ThenTheMetasLimitsAre(DataTable table)
+    {
+        var limits = (_meta ?? throw new InvalidOperationException("The meta has not been read in this scenario."))["limits"]!.AsObject();
+        Assert.Equal(
+            table.Rows.Select(r => (r["limit"], long.Parse(r["value"]))).ToList(),
+            limits.Select(l => (l.Key, l.Value!.GetValue<long>())).ToList());
+    }
 
     [When("a client asks the registry for its meta")]
     public async Task WhenAClientAsksForTheMeta()
@@ -648,6 +662,51 @@ public sealed class CapabilitySteps
     {
         var template = await AssertStatusAsync(user.Http.GetAsync("/v1/agents/template?name=probe"), HttpStatusCode.OK);
         Assert.Equal("---\nname: probe\ndescription: \n---\n\n", template["content"]!.GetValue<string>());
+    }
+
+    private static async Task UseMemoryBaseRelationsAsync(RegistryUser user)
+    {
+        var projectId = await user.PushMemoryAsync(RegistryUser.GitFolder("/home/alice/src/demo", RegistryUser.NewCommit()), "MEMORY.md", "v1");
+        await AssertStatusAsync(user.WriteMemoryAsync(projectId, "MEMORY.md", "v2", baseVersion: 1), HttpStatusCode.OK);
+        var answer = await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/memories/relations", new
+        {
+            projectId, files = new object[] { new { path = "MEMORY.md", baseVersion = 1 }, new { path = "none.md", baseVersion = 1 } },
+        }), HttpStatusCode.OK);
+        Assert.Equal(("buildsOn", 2, "notInRegistry"), (
+            answer["files"]![0]!["relation"]!.GetValue<string>(), answer["files"]![0]!["currentVersion"]!.GetValue<int>(),
+            answer["files"]![1]!["relation"]!.GetValue<string>()));
+    }
+
+    private static async Task UseProjectLookupAsync(RegistryUser user)
+    {
+        var projectId = await user.PushMemoryAsync(RegistryUser.GitFolder("/home/alice/src/demo", RegistryUser.NewCommit()), "MEMORY.md", "v1");
+        var found = await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/projects/lookup", new { project = "DEM" }), HttpStatusCode.OK);
+        Assert.Equal(projectId, found["id"]!.GetValue<Guid>());
+        var unknown = await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/projects/lookup", new { project = "nothing" }), HttpStatusCode.NotFound);
+        Assert.Equal(projectId, Assert.Single(unknown["candidates"]!.AsArray())!["id"]!.GetValue<Guid>());
+    }
+
+    private static async Task UseMetaLimitsAsync(RegistryUser user)
+    {
+        var limits = (await user.GetJsonAsync("/v1/meta"))["limits"]!;
+        Assert.Equal((262144, 100, 4), (
+            limits["memoryFileBytes"]!.GetValue<int>(), limits["memoryFilesPerRequest"]!.GetValue<int>(), limits["transcriptKeyPrefixMinLength"]!.GetValue<int>()));
+    }
+
+    private static async Task UseMemoryTemplateAsync(RegistryUser user)
+    {
+        var template = await AssertStatusAsync(user.Http.GetAsync("/v1/memories/template?path=notes/deploy.md"), HttpStatusCode.OK);
+        Assert.Equal(("notes/deploy.md", ""), (template["path"]!.GetValue<string>(), template["text"]!.GetValue<string>()));
+        await AssertStatusAsync(user.Http.GetAsync("/v1/memories/template?path=../out.md"), HttpStatusCode.BadRequest);
+    }
+
+    private static async Task UseClusterCoverageAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSkillAsync("probe"), HttpStatusCode.Created);
+        await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/clusters", new { name = "probe" }), HttpStatusCode.Created);
+        await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/clusters/probe/members", new { items = new[] { new { name = "probe", kind = "skill" } } }), HttpStatusCode.OK);
+        var skill = Assert.Single((await user.GetJsonAsync("/v1/clusters/probe/coverage"))["skills"]!.AsArray())!;
+        Assert.Equal(("probe", "member"), (skill["name"]!.GetValue<string>(), skill["via"]!.GetValue<string>()));
     }
 
     private static async Task UseVersionProvenanceAsync(RegistryUser user)

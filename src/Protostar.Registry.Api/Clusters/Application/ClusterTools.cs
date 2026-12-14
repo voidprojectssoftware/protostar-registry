@@ -34,6 +34,19 @@ public sealed class ClusterTools
         CancellationToken cancellationToken = default) =>
         Answer(await _clusters.GetAsync(McpEndpoint.Caller(context), name, cancellationToken));
 
+    [McpServerTool(Name = "get_cluster_coverage", Title = "What a cluster covers", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Every item one of the developer's clusters covers, by id: skills and agents (each id, name, projectId, project and via: member for a " +
+        "personal one in the cluster itself, project for every skill and agent of a member project), projects (whose memory and sessions it covers " +
+        "too) and configuration. Read it to know what a machine keeping to the cluster syncs.")]
+    public async Task<CallToolResult> GetClusterCoverageAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The cluster's name.")] string name,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _clusters.CoverageAsync(McpEndpoint.Caller(context), name, cancellationToken);
+        return result.Coverage is { } coverage ? ToolResult.Ok(ToolResult.Node(ClusterCoverageResponse.From(coverage)).AsObject()) : Refusal(result.Refused!);
+    }
+
     [McpServerTool(Name = "create_cluster", Title = "Create a cluster", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Create an empty cluster; fill it with add_to_cluster. Refused when the developer already has a cluster of that name.")]
     public async Task<CallToolResult> CreateClusterAsync(

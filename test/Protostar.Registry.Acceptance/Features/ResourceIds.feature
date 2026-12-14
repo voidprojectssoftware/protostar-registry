@@ -17,6 +17,7 @@ Feature: Every resource the API returns carries its id
       | AgentRemovedVersionItem        | a version number and hash inside a removed name                                                  |
       | ApiMeta                        | about the registry itself                                                                        |
       | AgentTemplateResponse          | the text a new agent starts from, stored nowhere until a create makes the agent                  |
+      | ApiLimits                      | about the registry itself: the bounds it enforces                                                |
       | ClusterChangeResponse          | envelope: the cluster (with its id) and the names changed                                        |
       | ClusterItemName                | a name inside a cluster change                                                                   |
       | ConfigurationDiffResponse      | a computed comparison, stored nowhere                                                            |
@@ -34,7 +35,9 @@ Feature: Every resource the API returns carries its id
       | MemoryProjectFilesResponse     | envelope: a project's memory files (each with its id), named by projectId                        |
       | MemoryProjectResponse          | a summary of a project's memory, named by projectId                                              |
       | MemoryPulledResponse           | envelope: the outcome of a pull, file by file                                                    |
+      | MemoryTemplateResponse         | the text a new memory note starts from, stored nowhere until a create makes the file             |
       | MemoryPushResponse             | envelope: the outcome of a push, file by file                                                    |
+      | MemoryRelations                | envelope: one answer per copy asked about, named by projectId                                    |
       | MemoryVersionBase              | a version number inside a memory file                                                            |
       | MemoryVersionView              | a version inside a memory file, named by its number                                              |
       | Provenance                     | where one version came from, part of that version; names its machine as machineId                |

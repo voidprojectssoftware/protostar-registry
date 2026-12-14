@@ -83,6 +83,18 @@ public static class ClusterEndpoints
                 "when you have none of that name.")
             .Produces<ClusterDeletePreview>()
             .ProducesProblem(StatusCodes.Status404NotFound);
+        clusters.MapGet("/{name}/coverage", CoverageAsync)
+            .AllowReadOnlyTokens()
+            .WithName("GetClusterCoverage")
+            .WithSummary("Every item a cluster covers, by id")
+            .WithDescription(
+                "What the cluster covers (capability `cluster-coverage`, registry#133): `skills` and `agents`, each `{id, name, projectId, project, via}`, " +
+                "where `via` is `member` for a personal skill or agent in the cluster itself and `project` for every skill and agent of a member project " +
+                "(including ones made after it joined); `projects`, whose memory and sessions it covers too; and `configuration`, the one it carries or " +
+                "null. A machine's own choices, such as items it leaves alone, are not part of it. " +
+                $"`404` with problem type `{ClusterProblemTypes.UnknownCluster}` when you have none of that name.")
+            .Produces<ClusterCoverageResponse>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
         clusters.MapPost("/{name}/members", AddAsync)
             .WithName("AddClusterMembers")
             .WithSummary("Add items to a cluster")
@@ -111,6 +123,15 @@ public static class ClusterEndpoints
         RegistryCaller.From(user) is { } caller
             ? ToResult(await service.GetAsync(caller, name, cancellationToken))
             : Results.Unauthorized();
+
+    private static async Task<IResult> CoverageAsync(
+        [Description("The cluster's name.")] string name, ClaimsPrincipal user, ClusterService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+        var result = await service.CoverageAsync(caller, name, cancellationToken);
+        return result.Coverage is { } coverage ? Results.Ok(ClusterCoverageResponse.From(coverage)) : ToResult(result.Refused!);
+    }
 
     private static async Task<IResult> CreateAsync(CreateClusterRequest request, ClaimsPrincipal user, ClusterService service, CancellationToken cancellationToken)
     {
@@ -282,3 +303,31 @@ public sealed record ClusterItemName(ClusterItemKind? Kind, string Name);
 /// <param name="Name">Its name.</param>
 /// <param name="NameIsUnique">Whether its kind and name are enough to name it. When not, name the project by its id.</param>
 public sealed record ClusterCandidateResponse(ClusterItemKind Kind, Guid Id, string Name, bool NameIsUnique);
+
+/// <summary>What a cluster covers, by id (capability <c>cluster-coverage</c>).</summary>
+/// <param name="Id">The cluster's id.</param>
+/// <param name="Name">The cluster's name.</param>
+/// <param name="Skills">Every skill it covers.</param>
+/// <param name="Agents">Every agent it covers.</param>
+/// <param name="Projects">Its member projects.</param>
+/// <param name="Configuration">The configuration it carries; null when none.</param>
+public sealed record ClusterCoverageResponse(
+    Guid Id, string Name, IReadOnlyList<ClusterCoveredResponse> Skills, IReadOnlyList<ClusterCoveredResponse> Agents,
+    IReadOnlyList<ClusterMemberResponse> Projects, ClusterMemberResponse? Configuration)
+{
+    internal static ClusterCoverageResponse From(ClusterCoverageView coverage) => new(
+        coverage.Id, coverage.Name, [.. coverage.Skills.Select(ClusterCoveredResponse.From)], [.. coverage.Agents.Select(ClusterCoveredResponse.From)],
+        [.. coverage.Projects.Select(p => new ClusterMemberResponse(p.Id, p.Name))],
+        coverage.Configuration is { } configuration ? new ClusterMemberResponse(configuration.Id, configuration.Name) : null);
+}
+
+/// <summary>A skill or agent a cluster covers.</summary>
+/// <param name="Id">The skill's or agent's id.</param>
+/// <param name="Name">Its current name.</param>
+/// <param name="ProjectId">Its project; null for a personal one.</param>
+/// <param name="Project">That project's short name.</param>
+/// <param name="Via">`member` (in the cluster itself) or `project` (through a member project).</param>
+public sealed record ClusterCoveredResponse(Guid Id, string Name, Guid? ProjectId, string? Project, CoverageReason Via)
+{
+    internal static ClusterCoveredResponse From(ClusterCoveredItem item) => new(item.Id, item.Name, item.ProjectId, item.Project, item.Via);
+}
