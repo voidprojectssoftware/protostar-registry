@@ -75,10 +75,6 @@ public sealed class VersionHistorySteps
         Assert.True(renamed["nameRewritten"]!.GetValue<bool>());
     }
 
-    [When("alice deletes the agent {string}")]
-    public async Task WhenAliceDeletesTheAgent(string name) =>
-        Assert.Equal(HttpStatusCode.NoContent, (await Alice.Http.DeleteAsync($"/v1/agents/{name}")).StatusCode);
-
     [When("{word} lists the versions of the skill {string}")]
     public Task WhenListsTheSkillVersions(string login, string name) => ListAsync(login, $"/v1/skills/{name}/versions");
 

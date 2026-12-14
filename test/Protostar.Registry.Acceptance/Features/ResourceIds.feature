@@ -61,4 +61,5 @@ Feature: Every resource the API returns carries its id
       | TranscriptDetailResponse       | envelope: the transcript and its subagents, each with its id                                     |
       | TranscriptSkillResponse        | a use of a skill in a transcript, naming the skill as skillId                                    |
       | UserInfoResponse               | OpenID Connect userinfo, shaped by the standard (sub is the user's id)                           |
+      | VersionEventItem               | a rename or delete on one version of a history; not a resource                                   |
       | VersionHistoryItem             | one version in a history, named by its number within its item; not a resource                   |
