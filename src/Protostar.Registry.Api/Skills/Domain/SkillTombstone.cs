@@ -1,3 +1,5 @@
+using Protostar.Registry.Api.Common;
+
 namespace Protostar.Registry.Api.Skills;
 
 /// <summary>What the registry remembers of a skill name that was deleted or renamed away: its scope, last version and new name.</summary>
@@ -16,7 +18,7 @@ namespace Protostar.Registry.Api.Skills;
 /// never the new skill's current version, and such a push is refused as stale.
 /// </para>
 /// </remarks>
-public sealed class SkillTombstone
+public sealed class SkillTombstone : ITombstone
 {
     private SkillTombstone()
     {
@@ -91,7 +93,7 @@ public sealed class SkillTombstone
 
     /// <summary>True when a push of this name based on <paramref name="baseVersion"/> came from a copy of the removed skill.</summary>
     /// <param name="baseVersion">The version the pushed copy last synced; 0 when it never synced one, <c>null</c> when the pusher does not say.</param>
-    public bool Refuses(int? baseVersion) => baseVersion is { } based && based >= 1 && based <= LastVersion;
+    public bool Refuses(int? baseVersion) => Tombstones.Refuses(LastVersion, baseVersion);
 
     /// <summary>The skill this name was renamed to has been renamed again, to <paramref name="newName"/>.</summary>
     public void FollowRename(string newName) => RenamedTo = newName;

@@ -250,7 +250,7 @@ public sealed class SkillPushService
             .Select(s => new { SkillId = s.Id, s.CurrentVersion!.Id, s.CurrentVersion.VersionNumber, s.CurrentVersion.ContentHash })
             .FirstAsync(cancellationToken);
 
-        if (winner.ContentHash == lost.ContentHash)
+        if (VersionLine.AfterLostRace(winner.VersionNumber, winner.ContentHash, lost.ContentHash).Outcome == VersionOutcome.Unchanged)
             return SkillPushResult.Unchanged(name, winner.VersionNumber, winner.SkillId, winner.Id, fileCount, resolution);
 
         var based = baseVersion ?? lost.VersionNumber - 1;

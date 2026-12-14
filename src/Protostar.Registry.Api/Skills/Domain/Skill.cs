@@ -104,7 +104,7 @@ public sealed class Skill : AggregateRoot, IMovesWithFolder
             ProjectId = projectId,
             Name = name,
             CreatedAt = now,
-            _firstVersionNumber = (replacing?.LastVersion ?? 0) + 1,
+            _firstVersionNumber = Tombstones.FirstNumberAfter(replacing?.LastVersion),
         };
     }
 
@@ -177,7 +177,8 @@ public sealed class Skill : AggregateRoot, IMovesWithFolder
     /// </param>
     /// <param name="pushedFrom">The machine the push came from, kept on a new version as <see cref="SkillVersion.PushedFromMachineId"/>; <c>null</c> when the client does not say.</param>
     /// <remarks>
-    /// A push that names a base must be based on the current version, or it would stack an edit made from an
+    /// Unchanged, stale or the next number is decided by <see cref="VersionLine.Decide"/>, shared with agents. A push
+    /// that names a base must be based on the current version, or it would stack an edit made from an
     /// older version on top of a newer one and hide the newer one in history. The unchanged check comes first:
     /// content identical to the current version is never a conflict, whatever its base. A skill with no version
     /// yet (a new skill, or one deleted and pushed again) accepts any base, since there is nothing to overwrite.
@@ -203,14 +204,13 @@ public sealed class Skill : AggregateRoot, IMovesWithFolder
             throw new SkillSizeExceededException(reason);
 
         var contentHash = Sha256Hash.OfFiles(files);
-        if (CurrentVersion is { } current && current.ContentHash == contentHash)
-            return SkillVersionPushOutcome.Unchanged(current);
+        var decision = VersionLine.Decide(CurrentVersion?.VersionNumber, CurrentVersion?.ContentHash, contentHash, baseVersion, _firstVersionNumber);
+        if (decision.Outcome == VersionOutcome.Unchanged)
+            return SkillVersionPushOutcome.Unchanged(CurrentVersion!);
+        if (decision.Outcome == VersionOutcome.Stale)
+            throw new SkillVersionStaleException(baseVersion!.Value, decision.Number);
 
-        if (baseVersion is { } based && CurrentVersion is { } latest && based != latest.VersionNumber)
-            throw new SkillVersionStaleException(based, latest.VersionNumber);
-
-        // CurrentVersion is always the highest-numbered version, so next = current + 1 (or the first number when new).
-        var versionNumber = CurrentVersion is { } previous ? previous.VersionNumber + 1 : _firstVersionNumber;
+        var versionNumber = decision.Number;
         var version = SkillVersion.Create(Id, versionNumber, manifest, files, contentHash, pushedBy, pushedFrom, now);
 
         _versions.Add(version);

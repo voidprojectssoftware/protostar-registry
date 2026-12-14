@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 
@@ -55,9 +56,7 @@ public sealed class SkillChangeService
         }
 
         var tombstones = await TombstonesAsync(creatorId, projectId, cancellationToken);
-        _db.SkillTombstones.RemoveRange(tombstones.Where(t => t.Name == newName));
-        foreach (var renamedHere in tombstones.Where(t => t.RenamedTo == name && t.Name != newName))
-            renamedHere.FollowRename(newName);
+        _db.SkillTombstones.RemoveRange(Tombstones.Renamed(tombstones, name, newName));
         var versions = await VersionsAsync(skill, cancellationToken);
         _db.SkillTombstones.Add(SkillTombstone.Renamed(skill, name, LastVersion(versions), DateTimeOffset.UtcNow, versions));
 
@@ -88,8 +87,7 @@ public sealed class SkillChangeService
             return SkillChangeResult.Fail(SkillChangeError.NotFound, Missing(projectId, name));
 
         skill.EnsureCanDelete(creatorId);
-        foreach (var renamedHere in (await TombstonesAsync(creatorId, projectId, cancellationToken)).Where(t => t.RenamedTo == name))
-            renamedHere.TargetDeleted();
+        Tombstones.Deleted(await TombstonesAsync(creatorId, projectId, cancellationToken), name);
         var versions = await VersionsAsync(skill, cancellationToken);
         _db.SkillTombstones.Add(SkillTombstone.Deleted(skill, LastVersion(versions), DateTimeOffset.UtcNow, versions));
         _db.Skills.Remove(skill);

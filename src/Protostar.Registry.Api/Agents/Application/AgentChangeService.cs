@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 
@@ -55,9 +56,7 @@ public sealed class AgentChangeService
         }
 
         var tombstones = await TombstonesAsync(creatorId, projectId, cancellationToken);
-        _db.AgentTombstones.RemoveRange(tombstones.Where(t => t.Name == newName));
-        foreach (var renamedHere in tombstones.Where(t => t.RenamedTo == name && t.Name != newName))
-            renamedHere.FollowRename(newName);
+        _db.AgentTombstones.RemoveRange(Tombstones.Renamed(tombstones, name, newName));
         var versions = await VersionsAsync(agent, cancellationToken);
         _db.AgentTombstones.Add(AgentTombstone.Renamed(agent, name, LastVersion(versions), DateTimeOffset.UtcNow, versions));
 
@@ -88,8 +87,7 @@ public sealed class AgentChangeService
             return AgentChangeResult.Fail(AgentChangeError.NotFound, Missing(projectId, name));
 
         agent.EnsureCanDelete(creatorId);
-        foreach (var renamedHere in (await TombstonesAsync(creatorId, projectId, cancellationToken)).Where(t => t.RenamedTo == name))
-            renamedHere.TargetDeleted();
+        Tombstones.Deleted(await TombstonesAsync(creatorId, projectId, cancellationToken), name);
         var versions = await VersionsAsync(agent, cancellationToken);
         _db.AgentTombstones.Add(AgentTombstone.Deleted(agent, LastVersion(versions), DateTimeOffset.UtcNow, versions));
         _db.Agents.Remove(agent);
