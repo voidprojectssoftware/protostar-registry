@@ -81,7 +81,7 @@ public sealed class McpDeleteSteps
     [Then("the preview's confirm is {string}")]
     public void ThenConfirmIs(string confirm) => Assert.Equal(confirm, Answer["confirm"]!.GetValue<string>());
 
-    [Then("the session preview names its title {string}, its machine, {int} subagent and its size, and confirm is its whole id")]
+    [Then("the session preview names its title {string}, its machine, {int} subagent and its size, and confirm is its whole key")]
     public async Task ThenSessionPreview(string title, int subagents)
     {
         var preview = Answer;
@@ -93,7 +93,8 @@ public sealed class McpDeleteSteps
         Assert.Equal(subagents, preview["subagents"]!.GetValue<int>());
         var size = session["transcript"]!["length"]!.GetValue<long>() + session["subagents"]!.AsArray().Sum(s => s!["length"]!.GetValue<long>());
         Assert.Equal(size, preview["bytes"]!.GetValue<long>());
-        Assert.Equal(key, preview["confirm"]!.GetValue<string>());
+        Assert.Equal((key, key), (preview["confirm"]!.GetValue<string>(), preview["key"]!.GetValue<string>()));
+        Assert.Equal(session["transcript"]!["id"]!.GetValue<Guid>(), preview["id"]!.GetValue<Guid>());
         Assert.NotNull(preview["startedAt"]);
     }
 
@@ -134,6 +135,25 @@ public sealed class McpDeleteSteps
     [When("the agent deletes the skill {string} confirming {string}")]
     public Task WhenDeleteSkill(string name, string confirm) => CallAsync("delete_skill", new() { ["name"] = name, ["confirm"] = confirm });
 
+    [When("the agent previews deleting the skill {string} by its id")]
+    public async Task WhenPreviewSkillById(string name) => await CallAsync("preview_delete_skill", new() { ["id"] = (await SkillIdAsync(name)).ToString() });
+
+    [When("the agent deletes the skill {string} by its id confirming {string}")]
+    public async Task WhenDeleteSkillById(string name, string confirm) =>
+        await CallAsync("delete_skill", new() { ["id"] = (await SkillIdAsync(name)).ToString(), ["confirm"] = confirm });
+
+    [Then("the preview carries the skill {string}'s id")]
+    public async Task ThenThePreviewCarriesTheId(string name) => Assert.Equal(await SkillIdAsync(name), Answer["id"]!.GetValue<Guid>());
+
+    private async Task<Guid> SkillIdAsync(string name)
+    {
+        _skillIds.TryGetValue(name, out var id);
+        if (id == Guid.Empty)
+            _skillIds[name] = id = (await Alice.GetJsonAsync("/v1/skills")).AsObject()["skills"]!.AsArray()
+                .Single(s => s!["name"]!.GetValue<string>() == name)!["id"]!.GetValue<Guid>();
+        return id;
+    }
+
     [When("the agent deletes the custom agent {string} confirming {string}")]
     public Task WhenDeleteAgent(string name, string confirm) => CallAsync("delete_agent", new() { ["name"] = name, ["confirm"] = confirm });
 
@@ -144,14 +164,14 @@ public sealed class McpDeleteSteps
         return CallAsync("delete_session", new() { ["id"] = key, ["confirm"] = key[..^1] });
     }
 
-    [When("the agent deletes the {string} session confirming its whole id")]
+    [When("the agent deletes the {string} session confirming its whole key")]
     public Task WhenDeleteSession(string topic)
     {
         var key = _sessions.Key(topic);
         return CallAsync("delete_session", new() { ["id"] = key[..8], ["confirm"] = key });
     }
 
-    [When("the agent deletes the subagent of the {string} session confirming its whole id")]
+    [When("the agent deletes the subagent of the {string} session confirming its whole key")]
     public Task WhenDeleteSubagent(string topic) =>
         CallAsync("delete_session", new() { ["id"] = _sessions.SubagentKey, ["confirm"] = _sessions.SubagentKey });
 
@@ -240,6 +260,8 @@ public sealed class McpDeleteSteps
 
         return node;
     }
+
+    private readonly Dictionary<string, Guid> _skillIds = [];
 
     private async Task CallAsync(string tool, Dictionary<string, object?> arguments) => _last = await Client.CallToolAsync(tool, arguments);
 }

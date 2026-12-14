@@ -59,6 +59,35 @@ Feature: An agent manages my skills, agents and memory through MCP
     When the agent reads memory by that id and the project "demo" together
     Then the call is refused with problem "invalid-argument"
 
+  Scenario: An agent reads, edits and renames a skill by the id list_skills gives it, and the rename keeps the id
+    When alice's agent connects to the MCP endpoint with the token "agent"
+    And the agent creates the skill "deploy-notes" saying "Ship on Fridays."
+    Then the answer carries an id
+    And list_skills gives "deploy-notes" that id
+    And get_skill by that id reads "deploy-notes" at version 1 with that id
+    When the agent edits the skill by that id on version 1, replacing "Fridays" with "Tuesdays"
+    Then the change is "versioned" at version 2
+    And the answer carries that id
+    When the agent renames the skill by that id to "release-notes"
+    Then the answer carries that id
+    And get_skill by that id reads "release-notes" at version 3 with that id
+    When the agent reads the skill by that id and the name "release-notes" together
+    Then the call is refused with problem "invalid-argument"
+
+  Scenario: An agent reads, edits and renames a custom agent by the id list_agents gives it, and the rename keeps the id
+    When alice's agent connects to the MCP endpoint with the token "agent"
+    And the agent creates the custom agent "reviewer" saying "Review carefully."
+    Then the answer carries an id
+    And list_agents gives "reviewer" that id
+    When the agent edits the custom agent by that id on version 1, replacing "carefully" with "briefly"
+    Then the change is "versioned" at version 2
+    And the answer carries that id
+    When the agent renames the custom agent by that id to "critic"
+    Then the answer carries that id
+    And get_agent by that id reads "critic" at version 2 with that id
+    When the agent reads the custom agent by that id and the name "critic" together
+    Then the call is refused with problem "invalid-argument"
+
   Rule: an agent edits without ever seeing a secret
 
     Scenario: An edit elsewhere keeps a token the agent only saw redacted, and an edit over it is refused

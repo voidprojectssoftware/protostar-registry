@@ -419,7 +419,73 @@ public sealed class MemoryFile : AggregateRoot
     {
         if (other.Id == Id || other.OwnerId != OwnerId || other.Path != Path)
             throw new InvalidOperationException($"Only another file at {Path.Value} of the same owner can be taken into this one.");
+        return TakeIn(other, now);
+    }
 
+    /// <summary>Moves the file by hand to <paramref name="path"/> in <paramref name="projectId"/>, keeping its id, versions and numbers (registry#161).</summary>
+    /// <exception cref="MemoryFileErasedException">The file was erased: it has no content to move.</exception>
+    /// <remarks>
+    /// <para>
+    /// Unlike <see cref="MoveTo"/>, which follows a folder, this moves the file away from the folders that held it: they stay in
+    /// the project the file leaves. So its copies are dropped: a copy names a checkout of the file's project, and one left behind
+    /// would claim a checkout the new project does not have, and would pin the version every other machine takes for as long as
+    /// it stayed the most recently changed. The version that was current becomes the written version, at the time it became
+    /// current, so <see cref="Current"/> answers it until a checkout of the new project sends or pulls the file.
+    /// </para>
+    /// <para>
+    /// A file deleted on every machine stays deleted (<see cref="DeletedAt"/>), and the machines that held it in the old project
+    /// stop finding it there: it moved, it was not deleted.
+    /// </para>
+    /// </remarks>
+    public void MoveByHand(Guid projectId, RelativePath path, DateTimeOffset now)
+    {
+        LeaveCheckouts();
+        ProjectId = projectId;
+        Path = path;
+        UpdatedAt = now;
+        RaiseDomainEvent(new MemoryFileChanged(OwnerId, Id));
+    }
+
+    /// <summary>Takes in <paramref name="moving"/>, a file moved by hand to this file's project and path, so nothing it held is lost (registry#161).</summary>
+    /// <returns>Each of <paramref name="moving"/>'s version numbers, with the number its content has in this file now.</returns>
+    /// <exception cref="InvalidOperationException">The two files are of different owners, or are one file.</exception>
+    /// <exception cref="MemoryFileErasedException">Either file was erased: this one would take nothing in, and the other has nothing.</exception>
+    /// <remarks>
+    /// As <see cref="Absorb"/>, after <paramref name="moving"/> leaves its checkouts as <see cref="MoveByHand"/> describes. Its
+    /// current version then takes part in <see cref="Current"/> at the time it became current: when it is newer than every copy
+    /// here, it is current, and the machines of this project get it as a parallel edit (a conflict copy beside theirs, or a line
+    /// merge of <c>MEMORY.md</c>); otherwise it is kept as history only.
+    /// </remarks>
+    public IReadOnlyDictionary<int, int> TakeInMoved(MemoryFile moving, DateTimeOffset now)
+    {
+        if (moving.Id == Id || moving.OwnerId != OwnerId)
+            throw new InvalidOperationException("Only another file of the same owner can be taken into this one.");
+        if (IsErased)
+            throw new MemoryFileErasedException($"{Path.Value} was erased with every version, so it takes nothing in.");
+
+        moving.LeaveCheckouts();
+        return TakeIn(moving, now);
+    }
+
+    // The checkouts that held the file stay where they are: their copies go, and the current version is kept as the written one.
+    private void LeaveCheckouts()
+    {
+        if (IsErased)
+            throw new MemoryFileErasedException($"{Path.Value} was erased with every version, so there is nothing of it to move.");
+
+        var (version, deletedEverywhere) = CurrentOfCopies();
+        var present = _copies.Where(c => c.DeletedAt is null).MaxBy(c => c.UpdatedAt);
+        var since = version == WrittenVersion && WrittenAt is { } written && (present is null || present.UpdatedAt < written)
+            ? written
+            : (present ?? _copies.MaxBy(c => c.UpdatedAt))?.UpdatedAt ?? UpdatedAt;
+        if (deletedEverywhere)
+            DeletedAt ??= since;
+        _copies.Clear();
+        (WrittenVersion, WrittenAt) = (version, since);
+    }
+
+    private IReadOnlyDictionary<int, int> TakeIn(MemoryFile other, DateTimeOffset now)
+    {
         foreach (var hash in other.ErasedHashes.Where(h => !ErasedHashes.Contains(h)))
             ErasedHashes.Add(hash);
         foreach (var absorbed in other.AbsorbedIds.Prepend(other.Id).Where(i => !AbsorbedIds.Contains(i)))

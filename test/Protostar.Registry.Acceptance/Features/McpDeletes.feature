@@ -4,7 +4,7 @@ Feature: An agent deletes one item it names in full, after a preview says what g
   So that "delete the old skill" through an agent removes that one item, and I know what went before it does
 
   The owner answered ADR 0007 question 2: agents can delete through MCP too. Each delete tool takes one item and a required
-  confirm equal to its full name (with its project for a project's item), the memory file's path, or the session's whole id;
+  confirm equal to its full name (with its project for a project's item), the memory file's path, or the session's whole key;
   a prefix is refused, as the CLI's --yes with a short id is (CLI ADR 0002). Each has a preview tool that changes nothing,
   and the preview comes from the same service as the HTTP preview the CLI's question reads, so both say the same (registry#134).
   The delete itself is the HTTP delete's, so what it leaves behind (a reserved name, a deleted session's marker, an erased
@@ -33,7 +33,7 @@ Feature: An agent deletes one item it names in full, after a preview says what g
       Given alice has backed up a session about "andromeda" with a subagent
       When alice's agent connects to the MCP endpoint with the token "agent"
       And the agent previews deleting the "andromeda" session by the start of its id
-      Then the session preview names its title "Look into the andromeda survey.", its machine, 1 subagent and its size, and confirm is its whole id
+      Then the session preview names its title "Look into the andromeda survey.", its machine, 1 subagent and its size, and confirm is its whole key
       And the preview is what the HTTP API's preview of the "andromeda" session answers
       And alice can still read the "andromeda" session
 
@@ -48,6 +48,17 @@ Feature: An agent deletes one item it names in full, after a preview says what g
       Then the agent answers deleted, with 1 version gone
       And alice has no skill "notes" over HTTP, and lists it as deleted
       And pushing a copy of the skill "notes" over HTTP is refused with problem "skill-deleted"
+
+    Scenario: A skill named by its id is previewed and deleted, still confirmed with its full name
+      When alice's agent connects to the MCP endpoint with the token "agent"
+      And the agent previews deleting the skill "notes" by its id
+      Then the preview's confirm is "notes"
+      And the preview carries the skill "notes"'s id
+      When the agent deletes the skill "notes" by its id confirming "note"
+      Then the agent's call is refused with problem "delete-not-confirmed"
+      When the agent deletes the skill "notes" by its id confirming "notes"
+      Then the agent answers deleted, with 1 version gone
+      And alice has no skill "notes" over HTTP, and lists it as deleted
 
     Scenario: A project's skill is confirmed with its project's name
       Given alice's project has the skill "deploy"
@@ -67,13 +78,13 @@ Feature: An agent deletes one item it names in full, after a preview says what g
       Then the agent answers deleted, with 1 version gone
       And pushing a copy of the agent "reviewer" over HTTP is refused with problem "agent-deleted"
 
-    Scenario: A session is deleted with its whole id, never its start, and is refused when uploaded again
+    Scenario: A session is deleted with its whole key, never its start, and is refused when uploaded again
       Given alice has backed up a session about "andromeda" with a subagent
       When alice's agent connects to the MCP endpoint with the token "agent"
       And the agent deletes the "andromeda" session confirming the start of its id
       Then the agent's call is refused with problem "delete-not-confirmed"
       And alice can still read the "andromeda" session
-      When the agent deletes the "andromeda" session confirming its whole id
+      When the agent deletes the "andromeda" session confirming its whole key
       Then the agent answers deleted, with 1 subagent gone
       And reading the "andromeda" session is refused with 404
       And registering the "andromeda" session again is refused as deleted
@@ -81,7 +92,7 @@ Feature: An agent deletes one item it names in full, after a preview says what g
     Scenario: A subagent is not deleted on its own
       Given alice has backed up a session about "andromeda" with a subagent
       When alice's agent connects to the MCP endpoint with the token "agent"
-      And the agent deletes the subagent of the "andromeda" session confirming its whole id
+      And the agent deletes the subagent of the "andromeda" session confirming its whole key
       Then the agent's call is refused with problem "invalid-argument"
       And alice can still read the "andromeda" session
 
@@ -143,7 +154,7 @@ Feature: An agent deletes one item it names in full, after a preview says what g
       Then the agent's call is refused with problem "unknown-skill"
       When the agent deletes the skill "notes" confirming "notes"
       Then the agent's call is refused with problem "unknown-skill"
-      When the agent deletes the "andromeda" session confirming its whole id
+      When the agent deletes the "andromeda" session confirming its whole key
       Then the agent's call is refused with problem "unknown-transcript"
       And alice still has the skill "notes" over HTTP
       And alice can still read the "andromeda" session

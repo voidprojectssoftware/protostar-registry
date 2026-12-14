@@ -4,6 +4,7 @@ using Protostar.Registry.Api.Infrastructure;
 using System.Security.Claims;
 using Protostar.Registry.Api.Projects;
 using Microsoft.AspNetCore.Mvc;
+using System.ComponentModel;
 
 namespace Protostar.Registry.Api.Skills;
 
@@ -35,6 +36,11 @@ public static class SkillEndpoints
     // stay under the ~128 MB multipart length limit, so this body-size limit is the binding constraint.
     private const long SingleUploadMaxBytes = SkillSizePolicy.MaxVersionBytes + (1L * 1024 * 1024);
     private const long BulkUploadMaxBytes = 100L * 1024 * 1024;
+
+    // The routes that name one skill by name predate ADR 0009, under which one resource is /v1/<resources>/{id}.
+    private const string ByNameDeprecation =
+        "One skill is addressed by its id (ADR 0009): `GET /v1/skills/{id}` (with `content=true` for its files), " +
+        "`POST /v1/skills/{id}/rename` and `DELETE /v1/skills/{id}`; the list gives every skill's `id`. This route keeps working until a new API major.";
 
     public static void MapSkillEndpoints(this WebApplication app)
     {
@@ -111,7 +117,45 @@ public static class SkillEndpoints
             .Produces<SkillListResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized);
 
+        group.MapGet("/{id:guid}", GetByIdAsync)
+            .AllowReadOnlyTokens()
+            .WithName("GetSkill")
+            .WithSummary("Read one skill by its id")
+            .WithDescription(
+                "One of the caller's skills by its id, described by its current version as the list describes it. With `content=true`, " +
+                "also `content`: the current version's files, as `GET /v1/skills/{name}/files` returns them; with `version`, that " +
+                "version's; with `redacted=true`, redacted. Every skill has an id that never changes while it exists (ADR 0009): a rename " +
+                "and a move to another project (a folder linked or unlinked) keep it. A deleted skill's id finds nothing, and a new skill " +
+                "that takes a removed name gets an id of its own. A `404` with problem `type` " +
+                $"`{SkillProblemTypes.UnknownSkill}` means no skill of yours has that id, or it has no such version.")
+            .Produces<SkillResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        group.MapPost("/{id:guid}/rename", RenameByIdAsync)
+            .WithName("RenameSkillById")
+            .WithSummary("Rename a skill by its id")
+            .WithDescription(
+                "As `POST /v1/skills/{name}/rename`, for the skill the id names, wherever it is: no `projectId`. The skill keeps its id. " +
+                "A value that is not one of your skills' ids is taken as a name, so a skill named like an id is still renamed by its name.")
+            .Produces<SkillRenameResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        group.MapDelete("/{id:guid}", DeleteByIdAsync)
+            .WithName("DeleteSkillById")
+            .WithSummary("Delete a skill by its id")
+            .WithDescription(
+                "As `DELETE /v1/skills/{name}`, for the skill the id names. Returns 204. A value that is not one of your skills' ids is " +
+                "taken as a name, so a skill named like an id is still deleted by its name.")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         group.MapGet("/{name}/files", GetFilesAsync)
+            .Deprecated(ByNameDeprecation)
             .AllowReadOnlyTokens()
             .WithName("GetSkillFiles")
             .WithSummary("Download a skill version")
@@ -144,6 +188,7 @@ public static class SkillEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         group.MapPost("/{name}/rename", RenameAsync)
+            .Deprecated(ByNameDeprecation)
             .WithName("RenameSkill")
             .WithSummary("Rename a skill")
             .WithDescription(
@@ -159,6 +204,7 @@ public static class SkillEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict);
 
         group.MapDelete("/{name}", DeleteAsync)
+            .Deprecated(ByNameDeprecation)
             .WithName("DeleteSkill")
             .WithSummary("Delete a skill")
             .WithDescription(
@@ -169,7 +215,18 @@ public static class SkillEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        group.MapGet("/{id:guid}/delete-preview", PreviewDeleteByIdAsync)
+            .AllowReadOnlyTokens()
+            .WithName("PreviewDeleteSkillById")
+            .WithSummary("Say what deleting a skill removes, by its id")
+            .WithDescription(
+                "As `GET /v1/skills/{name}/delete-preview`, for the skill the id names, wherever it is: what `DELETE /v1/skills/{id}` " +
+                "would remove, changing nothing. The answer carries the skill's `id`.")
+            .Produces<SkillDeletePreview>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         group.MapGet("/{name}/delete-preview", PreviewDeleteAsync)
+            .Deprecated(ByNameDeprecation)
             .AllowReadOnlyTokens()
             .WithName("PreviewDeleteSkill")
             .WithSummary("Say what deleting a skill removes")
@@ -179,6 +236,22 @@ public static class SkillEndpoints
                 "needs. Omit `projectId` for the global skill of that name.")
             .Produces<SkillDeletePreview>()
             .ProducesProblem(StatusCodes.Status404NotFound);
+    }
+
+    /// <summary>Says what deleting the caller's skill with this id removes.</summary>
+    private static async Task<IResult> PreviewDeleteByIdAsync(
+        [Description("The skill's id, as the list gives it.")] Guid id,
+        ClaimsPrincipal user,
+        SkillDeleteService deletes,
+        CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var step = await deletes.PreviewAsync(caller, id.ToString(), null, null, false, cancellationToken);
+        return DeletePreviewResults.From(
+            step, find => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: find.Message, type: SkillProblemTypes.UnknownSkill),
+            SkillProblemTypes.UnknownSkill);
     }
 
     /// <summary>Says what deleting the caller's skill removes.</summary>
@@ -192,11 +265,64 @@ public static class SkillEndpoints
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var step = await deletes.PreviewAsync(caller, name, projectId?.ToString(), global: projectId is null, cancellationToken);
+        var step = await deletes.PreviewAsync(caller, null, name, projectId?.ToString(), global: projectId is null, cancellationToken);
         return DeletePreviewResults.From(
             step, find => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: find.Message, type: SkillProblemTypes.UnknownSkill),
             SkillProblemTypes.UnknownSkill);
     }
+
+    /// <summary>Returns the caller's skill by its id, with one version's files when asked.</summary>
+    private static async Task<IResult> GetByIdAsync(
+        [Description("The skill's id, as the list, a push or a rename gives it.")] Guid id,
+        [Description("`true` to include the current version's files.")] bool? content,
+        [Description("This version's files instead; implies `content`.")] int? version,
+        [Description("`true` to redact known secrets from the files.")] bool? redacted,
+        ClaimsPrincipal user,
+        SkillQueryService queries,
+        CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var found = await queries.GetByIdAsync(caller, id, content ?? false, version, redacted ?? false, cancellationToken);
+        return found.Skill is { } skill
+            ? Results.Ok(SkillResponse.From(skill, found.Content is { } files ? FilesResponse(files) : null))
+            : Results.Problem(statusCode: StatusCodes.Status404NotFound, title: found.Missing, type: SkillProblemTypes.UnknownSkill);
+    }
+
+    /// <summary>Renames the caller's skill named by its id.</summary>
+    private static async Task<IResult> RenameByIdAsync(
+        [Description("The skill's id.")] string id,
+        [FromQuery] Guid? projectId,
+        SkillRenameRequest request,
+        ClaimsPrincipal user,
+        SkillChangeService changes,
+        CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await changes.RenameByIdAsync(caller, id, projectId, request.NewName ?? "", cancellationToken);
+        return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
+    }
+
+    /// <summary>Deletes the caller's skill named by its id.</summary>
+    private static async Task<IResult> DeleteByIdAsync(
+        [Description("The skill's id.")] string id,
+        [FromQuery] Guid? projectId,
+        ClaimsPrincipal user,
+        SkillChangeService changes,
+        CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await changes.DeleteByIdAsync(caller, id, projectId, cancellationToken);
+        return result.Error is null ? Results.NoContent() : ChangeFailure(result);
+    }
+
+    private static SkillRenameResponse RenameResponse(SkillChangeResult result) =>
+        new(result.OldName!, result.Name!, result.ProjectId, result.Id!.Value);
 
     /// <summary>Renames the caller's skill.</summary>
     private static async Task<IResult> RenameAsync(
@@ -211,7 +337,7 @@ public static class SkillEndpoints
             return Results.Unauthorized();
 
         var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken);
-        return result.Error is null ? Results.Ok(new SkillRenameResponse(name, result.Name!, projectId)) : ChangeFailure(result);
+        return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
     }
 
     /// <summary>Deletes the caller's skill and its versions.</summary>
@@ -254,7 +380,7 @@ public static class SkillEndpoints
         var removed = await queries.ListRemovedAsync(caller, filter, cancellationToken);
         return Results.Ok(new SkillListResponse(
             skills.Select(s => new SkillListItem(
-                s.Name, s.Description, s.Version, s.ContentHash, s.UpdatedAt, s.FileCount, s.TotalBytes, s.ProjectId, s.ProjectName, s.FirstVersion)).ToArray(),
+                s.Name, s.Description, s.Version, s.ContentHash, s.UpdatedAt, s.FileCount, s.TotalBytes, s.ProjectId, s.ProjectName, s.FirstVersion, s.Id)).ToArray(),
             removed.Select(r => new SkillRemovedItem(
                 r.Name, r.ProjectId, r.LastVersion, r.RenamedTo, r.RemovedAt, r.Versions.Select(v => new SkillRemovedVersionItem(v.Number, v.ContentHash)).ToArray())).ToArray()));
     }
@@ -280,15 +406,7 @@ public static class SkillEndpoints
             return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: $"You have no {what}.");
         }
 
-        return Results.Ok(new SkillFilesResponse(
-            content.Name,
-            content.ProjectId,
-            content.Version,
-            content.Description,
-            content.ContentHash,
-            content.PushedAt,
-            content.Files.Select(f => new SkillFileResponse(f.Path, f.Size, f.Sha256, f.Content, f.Binary)).ToArray(),
-            content.Redacted));
+        return Results.Ok(FilesResponse(content));
     }
 
     /// <summary>Lists the versions of the caller's skill, or of the one deleted under that name.</summary>
@@ -311,6 +429,17 @@ public static class SkillEndpoints
 
         return Results.Ok(VersionHistoryResponse.From(history));
     }
+
+    private static SkillFilesResponse FilesResponse(SkillVersionContent content) => new(
+        content.Name,
+        content.ProjectId,
+        content.Version,
+        content.Description,
+        content.ContentHash,
+        content.PushedAt,
+        content.Files.Select(f => new SkillFileResponse(f.Path, f.Size, f.Sha256, f.Content, f.Binary)).ToArray(),
+        content.Redacted,
+        content.Id);
 
     /// <summary>
     /// Pushes one skill. The file parts are relative to the skill root (so <c>SKILL.md</c> is at the
@@ -431,7 +560,8 @@ public static class SkillEndpoints
         FileCount: result.FileCount,
         Message: result.Message,
         ProjectId: result.Project?.ProjectId,
-        ProjectName: result.Project?.Name);
+        ProjectName: result.Project?.Name,
+        Id: result.SkillId);
 
 }
 
@@ -469,10 +599,13 @@ public static class SkillProblemTypes
 }
 
 /// <summary>The JSON shape returned for a single pushed skill (and each entry in a bulk push).</summary>
-/// <remarks><c>ProjectId</c> and <c>ProjectName</c> say which project a project skill was filed under; both are null for a global skill.</remarks>
+/// <remarks>
+/// <c>ProjectId</c> and <c>ProjectName</c> say which project a project skill was filed under; both are null for a global skill. <c>Id</c> is
+/// the skill's id (ADR 0009), the same as <c>SkillId</c>, which it keeps for older clients; both are null when the push failed.
+/// </remarks>
 public sealed record SkillPushResponse(
     string Status, string? Name, int? Version, Guid? SkillId, Guid? VersionId, int FileCount, string? Message,
-    Guid? ProjectId = null, string? ProjectName = null);
+    Guid? ProjectId = null, string? ProjectName = null, Guid? Id = null);
 
 /// <summary>The JSON shape returned by the bulk endpoint: one <see cref="SkillPushResponse"/> per skill.</summary>
 public sealed record SkillBulkPushResponse(IReadOnlyList<SkillPushResponse> Skills);
@@ -495,24 +628,35 @@ public sealed record SkillRemovedVersionItem(int Version, string ContentHash);
 /// <summary>One skill in <see cref="SkillListResponse"/>, described by its current version.</summary>
 /// <remarks>
 /// <c>ProjectId</c> and <c>ProjectName</c> are null for a global skill. <c>FirstVersion</c> is above 1 for a skill that
-/// reused a removed skill's name: a copy synced at a version below it is a copy of that removed skill, not of this one.
+/// reused a removed skill's name: a copy synced at a version below it is a copy of that removed skill, not of this one. <c>Id</c> is the
+/// skill's id (ADR 0009), which a rename and a move to another project keep.
 /// </remarks>
 public sealed record SkillListItem(
     string Name, string? Description, int Version, string ContentHash, DateTimeOffset UpdatedAt, int FileCount, long TotalBytes,
-    Guid? ProjectId, string? ProjectName, int FirstVersion);
+    Guid? ProjectId, string? ProjectName, int FirstVersion, Guid Id);
+
+/// <summary>One skill read by its id: as the list describes it, and one version's files when they were asked for.</summary>
+/// <remarks><c>Content</c> is null unless <c>content=true</c> or a <c>version</c> was asked for.</remarks>
+public sealed record SkillResponse(
+    Guid Id, string Name, Guid? ProjectId, string? ProjectName, string? Description, int Version, string ContentHash, DateTimeOffset UpdatedAt,
+    int FileCount, long TotalBytes, int FirstVersion, SkillFilesResponse? Content)
+{
+    internal static SkillResponse From(SkillSummary s, SkillFilesResponse? content) => new(
+        s.Id, s.Name, s.ProjectId, s.ProjectName, s.Description, s.Version, s.ContentHash, s.UpdatedAt, s.FileCount, s.TotalBytes, s.FirstVersion, content);
+}
 
 /// <summary>The JSON body of a rename.</summary>
 public sealed record SkillRenameRequest(string? NewName);
 
-/// <summary>The JSON shape returned by a rename: the skill's name before and after, and its project.</summary>
+/// <summary>The JSON shape returned by a rename: the skill's name before and after, its project, and its id, which the rename kept.</summary>
 /// <remarks><c>ProjectId</c> is null for a global skill. <c>Name</c> equals <c>OldName</c> when the rename was a no-op.</remarks>
-public sealed record SkillRenameResponse(string OldName, string Name, Guid? ProjectId);
+public sealed record SkillRenameResponse(string OldName, string Name, Guid? ProjectId, Guid Id);
 
 /// <summary>The JSON shape returned when downloading a skill version.</summary>
-/// <remarks><c>ProjectId</c> is null for a global skill.</remarks>
+/// <remarks><c>ProjectId</c> is null for a global skill. <c>Id</c> is the skill's id (ADR 0009).</remarks>
 public sealed record SkillFilesResponse(
     string Name, Guid? ProjectId, int Version, string? Description, string ContentHash, DateTimeOffset PushedAt, IReadOnlyList<SkillFileResponse> Files,
-    bool Redacted);
+    bool Redacted, Guid Id);
 
 /// <summary>One file in <see cref="SkillFilesResponse"/>; <c>Content</c> is base64 in JSON.</summary>
 /// <remarks><c>Binary</c> is true only in a redacted read, for a file that is not UTF-8 text and whose content is left out.</remarks>

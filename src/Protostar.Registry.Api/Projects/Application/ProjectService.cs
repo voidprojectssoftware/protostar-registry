@@ -414,21 +414,15 @@ public sealed class ProjectService
 
     /// <summary>The caller's project <paramref name="text"/> names exactly, as a person types one; or why there is none.</summary>
     /// <remarks>
-    /// ADR 0010's order: an id is that project; else a project's name, ignoring case; else a project's whole origin, ignoring
-    /// case, as clients older than names typed it. A name is never another project's origin, so the first that matches wins;
-    /// only an origin two projects share is refused. The project is tracked, with its keys, for the caller to change.
+    /// <see cref="ProjectsNamedExactly"/>'s rule (ADR 0010); only an origin two projects share is refused. The project is
+    /// tracked, with its keys, for the caller to change.
     /// </remarks>
     private async Task<(Project? Project, ProjectLinkResult? Refused)> NamedAsync(Guid ownerId, string? text, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(text))
             return (null, ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, "Name the project, by its name or id."));
         text = text.Trim();
-        var owned = _db.Projects.Include(p => p.Keys).Where(p => p.OwnerId == ownerId);
-        List<Project> found = Guid.TryParse(text, out var id) ? await owned.Where(p => p.Id == id).ToListAsync(cancellationToken) : [];
-        if (found.Count == 0 && ProjectName.TryCreate(text, out var name))
-            found = await owned.Where(p => p.Name == name.Value).ToListAsync(cancellationToken);
-        if (found.Count == 0)
-            found = await owned.Where(p => p.Origin.ToLower() == text.ToLower()).ToListAsync(cancellationToken);
+        var found = await ProjectsNamedExactly.FindAsync(_db.Projects.Include(p => p.Keys).Where(p => p.OwnerId == ownerId), text, cancellationToken);
 
         return found.Count switch
         {

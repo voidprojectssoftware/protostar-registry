@@ -28,30 +28,31 @@ public sealed class SessionTools
     }
 
     [McpServerTool(Name = "preview_delete_session", Title = "Preview deleting a session", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Say what delete_session would remove, changing nothing: id, harness, title, projectId, project, machineId, machineName, " +
+    [Description("Say what delete_session would remove, changing nothing: id, key, harness, title, projectId, project, machineId, machineName, " +
         "startedAt, lastActivityAt, bytes (the session's and its subagents' stored size), subagents (how many go with it), goes and stays (in " +
-        "words), and confirm, the session's whole id, which delete_session needs. Show it to the developer before deleting. A subagent is refused: " +
+        "words), and confirm, the session's whole key, which delete_session needs. Show it to the developer before deleting. A subagent is refused: " +
         "it goes with its session.")]
     public async Task<CallToolResult> PreviewDeleteSessionAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("The session's id, or enough of its start to name one session.")] string id,
+        [Description("The session's id, its key, or enough of its key's start to name one session; an id wins over a key that is the same.")] string id,
         CancellationToken cancellationToken = default) =>
         DeleteResult.Preview(await _deletes.PreviewAsync(McpEndpoint.Caller(context), id, cancellationToken), Refusal, SessionProblemTypes.UnknownTranscript);
 
     [McpServerTool(Name = "delete_session", Title = "Delete a session", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Delete one backed-up session from the registry for good, with its subagents, their search entries and their stored content. " +
         "It cannot be undone. Transcripts on machines are not deleted, and no machine backs the session up again: the registry keeps only its " +
-        "id. Call preview_delete_session first and show the developer what goes. Refused, with nothing changed, unless confirm is the " +
-        "session's whole id. Answers deleted: true with what went.")]
+        "key. Call preview_delete_session first and show the developer what goes. Refused, with nothing changed, unless confirm is the " +
+        "session's whole key. Answers deleted: true with what went.")]
     public async Task<CallToolResult> DeleteSessionAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("The session's id, or enough of its start to name one session.")] string id,
-        [Description("The session's whole id, exactly as preview_delete_session's confirm gives it. The start of it is refused.")] string confirm,
+        [Description("The session's id, its key, or enough of its key's start to name one session; an id wins over a key that is the same.")] string id,
+        [Description("The session's whole key, exactly as preview_delete_session's confirm gives it. The start of it is refused.")] string confirm,
         CancellationToken cancellationToken = default) =>
         DeleteResult.Deleted(await _deletes.DeleteAsync(McpEndpoint.Caller(context), id, confirm, cancellationToken), Refusal, SessionProblemTypes.UnknownTranscript);
 
     [McpServerTool(Name = "list_sessions", Title = "List sessions", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("List the developer's backed-up sessions from every machine, newest activity first: id (for get_session), title, firstPrompt, " +
+    [Description("List the developer's backed-up sessions from every machine, newest activity first: id (the registry's id for the session, for get_session), " +
+        "key (the harness's own key for it, which get_session also takes), title, firstPrompt, " +
         "project, machineName, gitBranch, startedAt, lastActivityAt, message counts and subagentCount. When the list is too long for one answer, " +
         "omitted says how many were left out: narrow it with project, machine or since.")]
     public async Task<CallToolResult> ListSessionsAsync(
@@ -74,7 +75,7 @@ public sealed class SessionTools
         "when nextOffset is present, call again with offset set to it. A field longer than 4,000 characters is cut, and its message has truncated: true.")]
     public async Task<CallToolResult> GetSessionAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("The session's id, or enough of its start to name one session. A subagent's full id works too.")] string id,
+        [Description("The session's id, its key, or enough of its key's start to name one session; an id wins over a key that is the same. A subagent's id or full key works too.")] string id,
         [Description("Also tool inputs and results, and subagents' conversations. Defaults to false.")] bool full = false,
         [Description("The index of the first message to return, from a previous page's nextOffset. Defaults to 0.")] int offset = 0,
         CancellationToken cancellationToken = default)
@@ -98,7 +99,7 @@ public sealed class SessionTools
         "inferred from when versions were pushed (version, versionInferred). deleted: true for a skill since deleted from the registry.")]
     public async Task<CallToolResult> GetSessionSkillsAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("The session's id, or enough of its start to name one session.")] string id,
+        [Description("The session's id, its key, or enough of its key's start to name one session; an id wins over a key that is the same.")] string id,
         CancellationToken cancellationToken = default)
     {
         var used = await _history.GetSkillsAsync(McpEndpoint.Caller(context), id, cancellationToken);
@@ -119,7 +120,7 @@ public sealed class SessionTools
         "Built-in and plugin agent types are never listed.")]
     public async Task<CallToolResult> GetSessionAgentsAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("The session's id, or enough of its start to name one session.")] string id,
+        [Description("The session's id, its key, or enough of its key's start to name one session; an id wins over a key that is the same.")] string id,
         CancellationToken cancellationToken = default)
     {
         var used = await _history.GetAgentsAsync(McpEndpoint.Caller(context), id, cancellationToken);
@@ -137,13 +138,15 @@ public sealed class SessionTools
     {
         var t = TranscriptResponse.From(view);
         return ToolResult.Node(new SessionRecord(
-            t.Key, t.Harness, t.Key, t.Kind, t.ParentKey, t.Title, t.FirstPrompt, t.ProjectId, t.Project, t.ProjectSubpath, t.WorkingDirectory,
+            t.Id, t.Harness, t.Key, t.Kind, t.ParentKey, t.Title, t.FirstPrompt, t.ProjectId, t.Project, t.ProjectSubpath, t.WorkingDirectory,
             t.GitBranch, t.MachineId, t.MachineName, t.SourcePath, t.StartedAt, t.LastActivityAt, t.UserMessages, t.AssistantMessages, t.Length,
             t.SubagentCount));
     }
 
+    // `Id` is the registry's id for the session (ADR 0009) and `Key` the harness's key for it, as in the HTTP API and the CLI's
+    // `sessions --json` record.
     private sealed record SessionRecord(
-        string Id, string Harness, string Key, TranscriptKind Kind, string? ParentKey, string? Title, string? FirstPrompt, Guid? ProjectId,
+        Guid Id, string Harness, string Key, TranscriptKind Kind, string? ParentKey, string? Title, string? FirstPrompt, Guid? ProjectId,
         string? Project, string? ProjectSubpath, string? WorkingDirectory, string? GitBranch, Guid MachineId, string? MachineName, string SourcePath,
         DateTimeOffset? StartedAt, DateTimeOffset? LastActivityAt, int UserMessages, int AssistantMessages, long Length, int SubagentCount);
 
@@ -158,7 +161,7 @@ public sealed class SessionTools
 
     private static JsonNode Candidate(TranscriptView view)
     {
-        var node = new JsonObject { ["id"] = view.Transcript.Key.Value, ["harness"] = view.Transcript.Harness.Value };
+        var node = new JsonObject { ["id"] = view.Transcript.Id, ["key"] = view.Transcript.Key.Value, ["harness"] = view.Transcript.Harness.Value };
         if (view.Title is { } title)
             node["title"] = title;
         if (view.Transcript.Summary.LastActivityAt is { } at)

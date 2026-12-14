@@ -122,15 +122,16 @@ public sealed class SkillWriteService
     /// <param name="path">The file to edit, relative to the skill's root; <c>SKILL.md</c> when blank.</param>
     /// <param name="edits">Replacements matched in the redacted view; or <c>null</c> with <paramref name="content"/>.</param>
     /// <param name="content">The file's whole new text, allowed only when nothing in it is redacted; or <c>null</c> with <paramref name="edits"/>.</param>
+    /// <param name="id">The skill's id (ADR 0009), in place of <paramref name="name"/> and its scope; <c>null</c> to find it by name.</param>
     public async Task<ResourceWrite> EditAsync(
-        RegistryCaller caller, string? name, string? project, bool global, int baseVersion, string? path,
+        RegistryCaller caller, string? id, string? name, string? project, bool global, int baseVersion, string? path,
         IReadOnlyList<TextReplacement>? edits, string? content, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<SkillWriteService>();
-        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller);
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, IdOf(id), name: name).Caller(caller);
         try
         {
-            var result = await EditSkillAsync(caller, name, project, global, baseVersion, path, edits, content, cancellationToken);
+            var result = await EditSkillAsync(caller, id, name, project, global, baseVersion, path, edits, content, cancellationToken);
             Record(activity, result);
             return result;
         }
@@ -142,13 +143,13 @@ public sealed class SkillWriteService
     }
 
     private async Task<ResourceWrite> EditSkillAsync(
-        RegistryCaller caller, string? name, string? project, bool global, int baseVersion, string? path,
+        RegistryCaller caller, string? id, string? name, string? project, bool global, int baseVersion, string? path,
         IReadOnlyList<TextReplacement>? edits, string? content, CancellationToken cancellationToken)
     {
         if ((edits is null) == (content is null))
             return ResourceWrite.Fail(WriteFailure.Invalid, "Give edits (a list of { old_text, new_text }) or content (the whole file), not both and not neither.");
 
-        var find = await _queries.FindAsync(caller, name, project, global, cancellationToken);
+        var find = await _queries.FindAsync(caller, id, name, project, global, cancellationToken);
         if (find.Skill is not { } skill)
             return NotFound(find);
         if (baseVersion != skill.Version)
@@ -189,13 +190,13 @@ public sealed class SkillWriteService
     /// A SKILL.md that declares no name is left as it is.
     /// </remarks>
     public async Task<ResourceWrite> RenameAsync(
-        RegistryCaller caller, string? name, string? project, bool global, string? newName, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool global, string? newName, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<SkillWriteService>();
-        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller);
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, IdOf(id), name: name).Caller(caller);
         try
         {
-            var result = await RenameSkillAsync(caller, name, project, global, newName, cancellationToken);
+            var result = await RenameSkillAsync(caller, id, name, project, global, newName, cancellationToken);
             Record(activity, result);
             return result;
         }
@@ -207,11 +208,11 @@ public sealed class SkillWriteService
     }
 
     private async Task<ResourceWrite> RenameSkillAsync(
-        RegistryCaller caller, string? name, string? project, bool global, string? newName, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool global, string? newName, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(newName))
             return ResourceWrite.Fail(WriteFailure.Invalid, "new_name is required.");
-        var find = await _queries.FindAsync(caller, name, project, global, cancellationToken);
+        var find = await _queries.FindAsync(caller, id, name, project, global, cancellationToken);
         if (find.Skill is not { } skill)
             return NotFound(find);
 
@@ -226,22 +227,22 @@ public sealed class SkillWriteService
         var now = renamed.Name!;
         var stored = await _queries.GetContentAsync(caller, skill.ProjectId, now, null, redacted: false, cancellationToken);
         if (now == skill.Name || stored is null)
-            return ResourceWrite.Ok(new Written(now, skill.ProjectId, skill.ProjectName, stored?.Version ?? skill.Version, now == skill.Name ? "unchanged" : "renamed"));
+            return ResourceWrite.Ok(new Written(now, skill.ProjectId, skill.ProjectName, stored?.Version ?? skill.Version, now == skill.Name ? "unchanged" : "renamed", skill.Id));
 
         var uploads = stored.Files.Select(f => NamedAs(new SkillFileUpload(f.Path, f.Content), now)).ToList();
         if (uploads.Zip(stored.Files).All(p => ReferenceEquals(p.First.Content, p.Second.Content)))
-            return ResourceWrite.Ok(new Written(now, skill.ProjectId, skill.ProjectName, stored.Version, "renamed"));
+            return ResourceWrite.Ok(new Written(now, skill.ProjectId, skill.ProjectName, stored.Version, "renamed", skill.Id));
 
         var pushed = await _push.PushToAsync(caller, skill.ProjectId, now, uploads, stored.Version, cancellationToken);
         if (pushed.Status == SkillPushStatus.Failed)
         {
-            return ResourceWrite.Ok(new Written(now, skill.ProjectId, skill.ProjectName, stored.Version, "renamed")) with
+            return ResourceWrite.Ok(new Written(now, skill.ProjectId, skill.ProjectName, stored.Version, "renamed", skill.Id)) with
             {
                 Message = $"Renamed, but its SKILL.md still names '{skill.Name}': {pushed.Message}",
             };
         }
 
-        return ResourceWrite.Ok(new Written(now, skill.ProjectId, skill.ProjectName, pushed.Version!.Value, "renamed"));
+        return ResourceWrite.Ok(new Written(now, skill.ProjectId, skill.ProjectName, pushed.Version!.Value, "renamed", skill.Id));
     }
 
     // A SKILL.md whose name: differs from the skill's name now (renamed by a client that did not push the new name) is pushed with
@@ -277,8 +278,8 @@ public sealed class SkillWriteService
 
     private static ResourceWrite Outcome(SkillPushResult pushed, Guid? projectId, string? projectName, string change) => pushed switch
     {
-        { Status: SkillPushStatus.Created } => ResourceWrite.Ok(new Written(pushed.Name!, projectId, projectName, pushed.Version!.Value, change)),
-        { Status: SkillPushStatus.Unchanged } => ResourceWrite.Ok(new Written(pushed.Name!, projectId, projectName, pushed.Version!.Value, "unchanged")),
+        { Status: SkillPushStatus.Created } => ResourceWrite.Ok(new Written(pushed.Name!, projectId, projectName, pushed.Version!.Value, change, pushed.SkillId)),
+        { Status: SkillPushStatus.Unchanged } => ResourceWrite.Ok(new Written(pushed.Name!, projectId, projectName, pushed.Version!.Value, "unchanged", pushed.SkillId)),
         { Error: SkillPushError.StaleVersion } => new ResourceWrite { Failure = WriteFailure.Stale, CurrentVersion = pushed.CurrentVersion, Message = pushed.Message },
         { Error: SkillPushError.Removed } => new ResourceWrite
         {
@@ -307,4 +308,7 @@ public sealed class SkillWriteService
             _ => ProtostarOutcome.Ok,
         });
     }
+
+    // An id argument as the span's resource id; one that is not a GUID is refused by the lookup, and tagged as nothing.
+    private static Guid? IdOf(string? id) => Guid.TryParse(id, out var parsed) ? parsed : null;
 }

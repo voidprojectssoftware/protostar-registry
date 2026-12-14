@@ -368,9 +368,9 @@ public sealed class TranscriptService
             ? []
             : await _db.Transcripts.AsNoTracking()
                 .Where(t => t.OwnerId == ownerId && keys.Contains(t.Key))
-                .Select(t => new { t.Harness, t.Key, t.Revision, t.Length })
+                .Select(t => new { t.Id, t.Harness, t.Key, t.Revision, t.Length })
                 .ToListAsync(cancellationToken);
-        var positions = stored.ToDictionary(t => (t.Harness.Value, t.Key.Value), t => (t.Revision, t.Length));
+        var positions = stored.ToDictionary(t => (t.Harness.Value, t.Key.Value), t => (t.Id, t.Revision, t.Length));
         var deleted = sessionKeys.Count == 0
             ? []
             : (await _db.DeletedTranscripts.AsNoTracking()
@@ -381,9 +381,121 @@ public sealed class TranscriptService
 
         return TranscriptResult<IReadOnlyList<TranscriptLookupResponse>>.Ok(transcripts
             .Select(t => positions.TryGetValue((t.Harness, t.Key), out var at)
-                ? new TranscriptLookupResponse(t.Harness, t.Key, true, at.Revision, at.Length)
+                ? new TranscriptLookupResponse(t.Harness, t.Key, true, at.Revision, at.Length, Id: at.Id)
                 : new TranscriptLookupResponse(t.Harness, t.Key, false, null, null, deleted.Contains((t.Harness, t.ParentKey ?? t.Key))))
             .ToList());
+    }
+
+    /// <summary>The harness and key of the caller's transcript with id <paramref name="id"/> (ADR 0009); <c>null</c> when they have none.</summary>
+    /// <remarks>
+    /// The by-id routes locate the transcript here and then take the harness-and-key path, so every rule stays in one place. The id is the
+    /// row's key: a registration from another machine, or a move of its folder to another project, keeps it.
+    /// </remarks>
+    public async Task<(string Harness, string Key)?> LocateAsync(RegistryCaller caller, Guid id, CancellationToken cancellationToken)
+    {
+        var ownerId = caller.UserId;
+        var found = await _db.Transcripts.AsNoTracking()
+            .Where(t => t.OwnerId == ownerId && t.Id == id)
+            .Select(t => new { t.Harness, t.Key })
+            .FirstOrDefaultAsync(cancellationToken);
+        return found is null ? null : (found.Harness.Value, found.Key.Value);
+    }
+
+    /// <summary>The caller's transcript with id <paramref name="id"/>, as <see cref="GetAsync"/> answers it.</summary>
+    public async Task<TranscriptResult<(TranscriptView View, IReadOnlyList<TranscriptView> Subagents)>> GetByIdAsync(
+        RegistryCaller caller, Guid id, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session, id).Caller(caller);
+        try
+        {
+            return Record(activity, await LocateAsync(caller, id, cancellationToken) is { } at
+                ? await GetAsync(caller, at.Harness, at.Key, cancellationToken)
+                : TranscriptResult<(TranscriptView, IReadOnlyList<TranscriptView>)>.NotFound(id));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    /// <summary>The skills the caller's transcript with id <paramref name="id"/> used, as <see cref="GetSkillsAsync"/> answers them.</summary>
+    public async Task<TranscriptResult<(Transcript Transcript, IReadOnlyList<SessionSkill> Skills)>> GetSkillsByIdAsync(
+        RegistryCaller caller, Guid id, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session, id).Caller(caller);
+        try
+        {
+            return Record(activity, await LocateAsync(caller, id, cancellationToken) is { } at
+                ? await GetSkillsAsync(caller, at.Harness, at.Key, cancellationToken)
+                : TranscriptResult<(Transcript, IReadOnlyList<SessionSkill>)>.NotFound(id));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    /// <summary>The custom agents the caller's transcript with id <paramref name="id"/> used, as <see cref="GetAgentsAsync"/> answers them.</summary>
+    public async Task<TranscriptResult<(Transcript Transcript, IReadOnlyList<SessionAgent> Agents)>> GetAgentsByIdAsync(
+        RegistryCaller caller, Guid id, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session, id).Caller(caller);
+        try
+        {
+            return Record(activity, await LocateAsync(caller, id, cancellationToken) is { } at
+                ? await GetAgentsAsync(caller, at.Harness, at.Key, cancellationToken)
+                : TranscriptResult<(Transcript, IReadOnlyList<SessionAgent>)>.NotFound(id));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    /// <summary>Deletes the caller's session with id <paramref name="id"/>, as <see cref="DeleteAsync"/> does; a subagent's id is refused as its key is.</summary>
+    public async Task<TranscriptResult<int>> DeleteByIdAsync(RegistryCaller caller, Guid id, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session, id).Caller(caller);
+        try
+        {
+            return Record(activity, await LocateAsync(caller, id, cancellationToken) is { } at
+                ? await DeleteAsync(caller, at.Harness, at.Key, cancellationToken)
+                : TranscriptResult<int>.NotFound(id));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    /// <summary>The caller's transcript with id <paramref name="id"/> and its current revision's chunks, as <see cref="OpenAsync"/> finds them.</summary>
+    public async Task<(Transcript Transcript, IReadOnlyList<TranscriptChunk> Chunks)?> OpenByIdAsync(
+        RegistryCaller caller, Guid id, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session, id).Caller(caller);
+        try
+        {
+            var opened = await LocateAsync(caller, id, cancellationToken) is { } at ? await OpenAsync(caller, at.Harness, at.Key, cancellationToken) : null;
+            if (opened is { } found)
+                Identify(activity, found.Transcript).Outcome(ProtostarOutcome.Ok);
+            else
+                activity.Refused(TranscriptFailure.NotFound);
+            return opened;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>The caller's machines, most recently seen first.</summary>
@@ -1059,6 +1171,7 @@ public sealed record TranscriptResult<T>(TranscriptFailure Failure, T? Value, st
     public static TranscriptResult<T> Invalid(string message) => new(TranscriptFailure.Invalid, default, message, null);
     public static TranscriptResult<T> UnknownMachine(string message) => new(TranscriptFailure.UnknownMachine, default, message, null);
     public static TranscriptResult<T> NotFound() => new(TranscriptFailure.NotFound, default, "No transcript with that harness and key.", null);
+    public static TranscriptResult<T> NotFound(Guid id) => new(TranscriptFailure.NotFound, default, $"You have no transcript {id}.", null);
     public static TranscriptResult<T> Deleted() =>
         new(TranscriptFailure.Deleted, default, "This session was deleted from the registry, so it is not backed up again.", null);
     public static TranscriptResult<T> Conflict(string message) => new(TranscriptFailure.Conflict, default, message, null);

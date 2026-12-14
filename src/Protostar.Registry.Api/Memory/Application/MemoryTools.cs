@@ -106,6 +106,36 @@ public sealed class MemoryTools
         DeleteResult.Deleted(
             await _deletes.DeleteAsync(McpEndpoint.Caller(context), project, path, all_versions, confirm, cancellationToken), WriteResult.ProjectRefusal,
             MemoryProblemTypes.UnknownFile);
+    [McpServerTool(Name = "move_memory", Title = "Move a memory file to another project", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Move one memory file, by id, to the project it is about, keeping its id and every version: for a note filed under the wrong " +
+        "project, such as one in a parent folder's memory that is about one product. Optionally give it another path. Refused when the " +
+        "project already has a file at that path (the answer names it), unless merge is true: then that file keeps both files' versions, the " +
+        "copy changed last is the live content, and this id reads it. The text is not merged: tidy it with edit_memory. Machines of the old " +
+        "project stop finding the file there on their next pull; machines of the new one get it. MEMORY.md, the index, is not changed in " +
+        "either project: edit it with edit_memory.")]
+    public async Task<CallToolResult> MoveMemoryAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The file's id, as list_memory and get_memory show it.")] string id,
+        [Description("The project to move it to: its name or id, as list_projects shows them.")] string project,
+        [Description("A new path in that project's memory folder, with / separators. The file keeps its path when left out.")] string? path = null,
+        [Description("true to merge into a file the project already has at the path, instead of refusing.")] bool merge = false,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Guid.TryParse(id?.Trim(), out var fileId))
+            return ToolResult.Invalid("id must be a memory file's id, as list_memory shows it.");
+
+        var result = await _memory.MoveAsync(McpEndpoint.Caller(context), fileId, new MemoryMoveRequest(project, path, merge), cancellationToken);
+        return result.Failure switch
+        {
+            MemoryFailure.None => ToolResult.Ok(ToolResult.Node(MemoryMoveResponse.Of(result.Value!)).AsObject()),
+            MemoryFailure.UnknownProject => ToolResult.Problem(MemoryProblemTypes.UnknownProject, result.Message!, StatusCodes.Status404NotFound),
+            MemoryFailure.UnknownFile => ToolResult.Problem(MemoryProblemTypes.UnknownFile, result.Message!, StatusCodes.Status404NotFound),
+            MemoryFailure.AmbiguousProject => ToolResult.Problem(MemoryProblemTypes.AmbiguousProject, result.Message!, StatusCodes.Status409Conflict),
+            MemoryFailure.PathTaken => ToolResult.Problem(
+                MemoryProblemTypes.PathTaken, result.Message!, StatusCodes.Status409Conflict, new JsonObject { ["id"] = result.TakenBy }),
+            _ => ToolResult.Invalid(result.Message!),
+        };
+    }
 
     private static JsonNode FileRecord(MemoryFileView file) => new JsonObject
     {

@@ -56,7 +56,7 @@ public sealed class AgentQueryService
     public async Task<IReadOnlyList<AgentSummary>> ListAsync(RegistryCaller caller, AgentListFilter filter, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<AgentQueryService>();
-        activity.Resource(ProtostarAttributes.ResourceKinds.Agent).Caller(caller).Project(filter.ProjectId);
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, filter.AgentId).Caller(caller).Project(filter.ProjectId);
         try
         {
             var result = await ListAgentsAsync(caller, filter, cancellationToken);
@@ -76,6 +76,7 @@ public sealed class AgentQueryService
         var query = _db.Agents.AsNoTracking().Where(a => a.CreatorId == creatorId && a.CurrentVersion != null);
         query = filter switch
         {
+            { AgentId: { } agentId } => query.Where(a => a.Id == agentId),
             { ProjectId: { } projectId } => query.Where(a => a.ProjectId == projectId),
             { IncludeProjects: true } => query,
             _ => query.Where(a => a.ProjectId == null),
@@ -84,6 +85,7 @@ public sealed class AgentQueryService
         var rows = await query
             .Select(a => new
             {
+                a.Id,
                 a.Name,
                 a.ProjectId,
                 ProjectName = _db.Projects.Where(p => p.Id == a.ProjectId).Select(p => p.Name).FirstOrDefault(),
@@ -98,7 +100,7 @@ public sealed class AgentQueryService
             .ToListAsync(cancellationToken);
 
         return rows
-            .Select(r => new AgentSummary(r.Name, r.Description, r.Path.Value, r.VersionNumber, r.ContentHash.Value, r.CreatedAt, r.Size, r.ProjectId, r.ProjectName, r.FirstVersion))
+            .Select(r => new AgentSummary(r.Name, r.Description, r.Path.Value, r.VersionNumber, r.ContentHash.Value, r.CreatedAt, r.Size, r.ProjectId, r.ProjectName, r.FirstVersion, r.Id))
             .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(a => a.ProjectName, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -152,7 +154,49 @@ public sealed class AgentQueryService
         var content = redacted ? Encoding.UTF8.GetBytes(SecretRedactor.Redact(Encoding.UTF8.GetString(found.Content))) : found.Content;
         return new AgentVersionContent(
             agent.Name, agent.ProjectId, found.VersionNumber, found.Description, found.Path.Value, found.ContentHash.Value, found.CreatedAt,
-            redacted, content.LongLength, content);
+            redacted, content.LongLength, content, agent.Id);
+    }
+
+    /// <summary>The caller's agent with id <paramref name="id"/>, described by its current version, and one version's file when asked for.</summary>
+    /// <param name="caller">The caller; only their agents are found.</param>
+    /// <param name="id">The agent's id (ADR 0009).</param>
+    /// <param name="content">Also return the current version's file, or <paramref name="version"/>'s.</param>
+    /// <param name="version">The version whose file to return; implies <paramref name="content"/>.</param>
+    /// <param name="redacted">Read the file redacted, as <see cref="GetContentAsync"/> does.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    public async Task<AgentById> GetByIdAsync(
+        RegistryCaller caller, Guid id, bool content, int? version, bool redacted, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AgentQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, id, version: version).Caller(caller);
+        try
+        {
+            var agents = await ListAsync(caller, new AgentListFilter(AgentId: id), cancellationToken);
+            if (agents.Count == 0)
+            {
+                activity.Refused(AgentReadOutcome.NotFound);
+                return new AgentById(null, null, $"You have no agent with id {id}.");
+            }
+
+            var agent = agents[0];
+            activity.Project(agent.ProjectId);
+            if (!content && version is null)
+            {
+                activity.ResourceVersion(agent.Version).Outcome(ProtostarOutcome.Ok);
+                return new AgentById(agent, null, null);
+            }
+
+            var file = await GetContentAsync(caller, agent.ProjectId, agent.Name, version, redacted, cancellationToken);
+            Record(activity, file);
+            return file is null
+                ? new AgentById(null, null, $"Your agent '{agent.Name}' ({id}) has no version {version}.")
+                : new AgentById(agent, file, null);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>
@@ -220,18 +264,19 @@ public sealed class AgentQueryService
     /// <param name="project">The agent's project: its name or id, or text in its name or origin; <c>null</c> when the name alone says which agent.</param>
     /// <param name="personal">Only the personal agent of that name; not given with <paramref name="project"/>.</param>
     /// <param name="version">The version to read, 1 or more; <c>null</c> for the current one.</param>
+    /// <param name="id">The agent's id (ADR 0009), in place of <paramref name="name"/> and its scope; <c>null</c> to find it by name.</param>
     /// <remarks>
     /// The registry never picks between scopes (ADR 0005): a name that is both a personal and a project agent, or in several
     /// projects, comes back with the candidates. This was the CLI's local MCP server's rule (ADR 0007, story 10.2).
     /// </remarks>
     public async Task<AgentRead> ReadAsync(
-        RegistryCaller caller, string? name, string? project, bool personal, int? version, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool personal, int? version, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<AgentQueryService>();
-        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, version: version).Caller(caller);
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, IdOf(id), version: version).Caller(caller);
         try
         {
-            var result = await ReadAgentAsync(caller, name, project, personal, version, cancellationToken);
+            var result = await ReadAgentAsync(caller, id, name, project, personal, version, cancellationToken);
             Record(activity, result);
             return result;
         }
@@ -243,11 +288,11 @@ public sealed class AgentQueryService
     }
 
     private async Task<AgentRead> ReadAgentAsync(
-        RegistryCaller caller, string? name, string? project, bool personal, int? version, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool personal, int? version, CancellationToken cancellationToken)
     {
         if (version is < 1)
             return AgentRead.Refused(AgentReadOutcome.Invalid, "version must be 1 or more.");
-        var find = await FindAsync(caller, name, project, personal, cancellationToken);
+        var find = await FindAsync(caller, id, name, project, personal, cancellationToken);
         if (find.Agent is not { } agent)
             return new AgentRead(find.Outcome, find.Message, null, null, find.Candidates);
 
@@ -265,13 +310,19 @@ public sealed class AgentQueryService
     /// The registry never picks between scopes (ADR 0005): a name that is both a personal and a project agent, or in several
     /// projects, comes back with the candidates. This was the CLI's local MCP server's rule (ADR 0007, story 10.2).
     /// </remarks>
-    public async Task<AgentFind> FindAsync(RegistryCaller caller, string? name, string? project, bool personal, CancellationToken cancellationToken)
+    public Task<AgentFind> FindAsync(RegistryCaller caller, string? name, string? project, bool personal, CancellationToken cancellationToken) =>
+        FindAsync(caller, null, name, project, personal, cancellationToken);
+
+    /// <summary>One of the caller's agents found by its id, or by name as <see cref="FindAsync(RegistryCaller, string?, string?, bool, CancellationToken)"/> finds it.</summary>
+    /// <param name="id">The agent's id (ADR 0009); <c>null</c> to find it by name. Not given with a name, project or personal.</param>
+    public async Task<AgentFind> FindAsync(
+        RegistryCaller caller, string? id, string? name, string? project, bool personal, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<AgentQueryService>();
-        activity.Resource(ProtostarAttributes.ResourceKinds.Agent).Caller(caller);
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, IdOf(id)).Caller(caller);
         try
         {
-            var result = await FindAgentAsync(caller, name, project, personal, cancellationToken);
+            var result = await FindAgentAsync(caller, id, name, project, personal, cancellationToken);
             Record(activity, result);
             return result;
         }
@@ -282,10 +333,23 @@ public sealed class AgentQueryService
         }
     }
 
-    private async Task<AgentFind> FindAgentAsync(RegistryCaller caller, string? name, string? project, bool personal, CancellationToken cancellationToken)
+    private async Task<AgentFind> FindAgentAsync(
+        RegistryCaller caller, string? id, string? name, string? project, bool personal, CancellationToken cancellationToken)
     {
+        if (!string.IsNullOrWhiteSpace(id))
+        {
+            if (!string.IsNullOrWhiteSpace(name) || !string.IsNullOrWhiteSpace(project) || personal)
+                return AgentFind.Refused(AgentReadOutcome.Invalid, "Give id, or name (with project or personal), not both: an id names one agent on its own.");
+            if (!Guid.TryParse(id.Trim(), out var agentId))
+                return AgentFind.Refused(AgentReadOutcome.Invalid, $"'{id}' is not an agent id: give the id list_agents shows.");
+            var byId = await ListAsync(caller, new AgentListFilter(AgentId: agentId), cancellationToken);
+            return byId.Count == 0
+                ? AgentFind.Refused(AgentReadOutcome.NotFound, $"You have no agent with id {agentId}. Use list_agents to see them.")
+                : new AgentFind(AgentReadOutcome.Found, null, byId[0], []);
+        }
+
         if (string.IsNullOrWhiteSpace(name))
-            return AgentFind.Refused(AgentReadOutcome.Invalid, "name is required: an agent's name from list_agents or search with kind agent.");
+            return AgentFind.Refused(AgentReadOutcome.Invalid, "id or name is required: an agent's id or name from list_agents, or its name from search with kind agent.");
         name = name.Trim();
         project = string.IsNullOrWhiteSpace(project) ? null : project.Trim();
         if (personal && project is not null)
@@ -295,7 +359,7 @@ public sealed class AgentQueryService
             .Where(a => string.Equals(a.Name, name, StringComparison.Ordinal)).ToList();
         var matches = personal ? named.Where(a => a.ProjectId is null).ToList()
             : project is null ? named
-            : Guid.TryParse(project, out var id) ? named.Where(a => a.ProjectId == id).ToList()
+            : Guid.TryParse(project, out var projectGuid) ? named.Where(a => a.ProjectId == projectGuid).ToList()
             : named.Where(a => a.ProjectName?.Contains(project, StringComparison.OrdinalIgnoreCase) == true).ToList();
         if (matches.Count == 0)
         {
@@ -354,6 +418,9 @@ public sealed class AgentQueryService
             activity.Items(result.Agents.Count).Outcome(ProtostarOutcome.Ok);
     }
 
+    // An id argument as the span's resource id; one that is not a GUID is refused by the lookup, and tagged as nothing.
+    private static Guid? IdOf(string? id) => Guid.TryParse(id, out var parsed) ? parsed : null;
+
     // Tags the span with the version read, or a refusal when there is no such agent or version.
     private static void Record(Activity? activity, AgentVersionContent? content)
     {
@@ -367,7 +434,7 @@ public sealed class AgentQueryService
     private static void Record(Activity? activity, AgentRead read)
     {
         if (read.Content is { } content)
-            activity.ResourceName(content.Name).ResourceVersion(content.Version).Project(content.ProjectId).Outcome(ProtostarOutcome.Ok);
+            activity.ResourceId(content.Id).ResourceName(content.Name).ResourceVersion(content.Version).Project(content.ProjectId).Outcome(ProtostarOutcome.Ok);
         else
             activity.Refused(read.Outcome);
     }
@@ -376,7 +443,7 @@ public sealed class AgentQueryService
     private static void Record(Activity? activity, AgentFind find)
     {
         if (find.Agent is { } agent)
-            activity.ResourceName(agent.Name).ResourceVersion(agent.Version).Project(agent.ProjectId).Outcome(ProtostarOutcome.Ok);
+            activity.ResourceId(agent.Id).ResourceName(agent.Name).ResourceVersion(agent.Version).Project(agent.ProjectId).Outcome(ProtostarOutcome.Ok);
         else
             activity.Refused(find.Outcome);
     }
@@ -410,7 +477,14 @@ public sealed record AgentRead(
 /// <summary>Which of a creator's agents to list.</summary>
 /// <param name="IncludeProjects">List every project's agents as well as the personal ones.</param>
 /// <param name="ProjectId">List only this project's agents; wins over <paramref name="IncludeProjects"/>.</param>
-public sealed record AgentListFilter(bool IncludeProjects = false, Guid? ProjectId = null);
+/// <param name="AgentId">Only the agent with this id, whatever its project; wins over the others.</param>
+public sealed record AgentListFilter(bool IncludeProjects = false, Guid? ProjectId = null, Guid? AgentId = null);
+
+/// <summary>What <see cref="AgentQueryService.GetByIdAsync"/> found.</summary>
+/// <param name="Agent">The agent, described by its current version; <c>null</c> when not found.</param>
+/// <param name="Content">The version's file, when it was asked for.</param>
+/// <param name="Missing">Why nothing was found, in words.</param>
+public sealed record AgentById(AgentSummary? Agent, AgentVersionContent? Content, string? Missing);
 
 /// <summary>One agent in a creator's list, described by its current version.</summary>
 /// <param name="Name">The agent's name, unique per creator and project.</param>
@@ -423,9 +497,10 @@ public sealed record AgentListFilter(bool IncludeProjects = false, Guid? Project
 /// <param name="ProjectId">The agent's project; <c>null</c> for a personal agent.</param>
 /// <param name="ProjectName">That project's short name; <c>null</c> for a personal agent.</param>
 /// <param name="FirstVersion">1, or above it for an agent that reused a removed agent's name (<see cref="AgentTombstone"/>).</param>
+/// <param name="Id">The agent's id (ADR 0009), which a rename or a move to another project keeps.</param>
 public sealed record AgentSummary(
     string Name, string Description, string Path, int Version, string ContentHash, DateTimeOffset UpdatedAt, long Size,
-    Guid? ProjectId, string? ProjectName, int FirstVersion);
+    Guid? ProjectId, string? ProjectName, int FirstVersion, Guid Id = default);
 
 /// <summary>One version of an agent, with its file.</summary>
 /// <param name="Name">The agent's current name (a renamed agent's file keeps the name it was pushed with).</param>
@@ -438,9 +513,10 @@ public sealed record AgentSummary(
 /// <param name="Redacted">True when <paramref name="Content"/> has known secrets replaced by markers, so it may not hash to <paramref name="ContentHash"/>.</param>
 /// <param name="Size">The size of <paramref name="Content"/> in bytes.</param>
 /// <param name="Content">The file: the stored bytes, or the redacted text as UTF-8.</param>
+/// <param name="Id">The agent's id (ADR 0009).</param>
 public sealed record AgentVersionContent(
     string Name, Guid? ProjectId, int Version, string Description, string Path, string ContentHash, DateTimeOffset PushedAt,
-    bool Redacted, long Size, byte[] Content);
+    bool Redacted, long Size, byte[] Content, Guid Id = default);
 
 /// <summary>An agent name the creator deleted or renamed away (an <see cref="AgentTombstone"/>).</summary>
 /// <param name="Name">The removed name.</param>

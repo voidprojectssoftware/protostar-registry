@@ -150,7 +150,7 @@ public sealed class ConfigurationDiffService
                 return Failed(ConfigurationDiffError.UnknownSnapshot, found.Missing!);
             return new ResolvedSide(
                 new ConfigurationDiffSide(stored.Document, stored.Files, stored.OperatingSystem),
-                new ConfigurationDiffSideDescription(machineId, stored.MachineName, stored.OperatingSystem, stored.Version),
+                new ConfigurationDiffSideDescription(machineId, stored.MachineName, stored.OperatingSystem, stored.Version, SnapshotId: stored.SnapshotId),
                 null);
         }
 
@@ -205,7 +205,9 @@ public sealed record ConfigurationDiffRequestSide(Guid? MachineId, int? Version,
 /// <param name="OperatingSystem">The machine's system; for a configuration, the system of the machine it was copied from, or <c>unknown</c>.</param>
 /// <param name="Version">The stored version compared.</param>
 /// <param name="Configuration">The configuration's name; <c>null</c> for a machine.</param>
-public sealed record ConfigurationDiffSideDescription(Guid? MachineId, string? MachineName, string OperatingSystem, int? Version, string? Configuration = null);
+/// <param name="SnapshotId">The stored snapshot read for a machine's side (ADR 0009); <c>null</c> for a document sent as it is now, and for a configuration.</param>
+public sealed record ConfigurationDiffSideDescription(
+    Guid? MachineId, string? MachineName, string OperatingSystem, int? Version, string? Configuration = null, Guid? SnapshotId = null);
 
 /// <summary>A diff and the two sides it compared.</summary>
 public sealed record ConfigurationDiffOutcome(string Harness, ConfigurationDiffSideDescription Left, ConfigurationDiffSideDescription Right, ConfigurationDiff Diff);
