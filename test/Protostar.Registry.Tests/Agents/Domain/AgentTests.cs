@@ -153,4 +153,32 @@ public sealed class AgentTests
 
         Assert.Throws<InvalidOperationException>(() => agent.MoveWithFolder(Guid.NewGuid(), null));
     }
+
+    // ----- Identity (ADR 0009) -----
+
+    [Fact]
+    public void A_move_with_its_folder_keeps_the_id()
+    {
+        var creator = Guid.NewGuid();
+        var agent = Agent.Create(creator, "notes", Now, Guid.NewGuid());
+        var id = agent.Id;
+
+        agent.MoveWithFolder(Guid.NewGuid(), "machine:/home/me/notes");
+
+        Assert.Equal(id, agent.Id);
+    }
+
+    [Fact]
+    public void A_new_agent_that_takes_a_removed_name_gets_an_id_of_its_own()
+    {
+        var creator = Guid.NewGuid();
+        var removed = Agent.Create(creator, "notes", Now);
+        var tombstone = AgentTombstone.Deleted(removed, 3, Now);
+
+        var taking = Agent.Create(creator, "notes", Now, replacing: tombstone);
+
+        Assert.NotEqual(Guid.Empty, taking.Id);
+        Assert.NotEqual(removed.Id, taking.Id);
+        Assert.NotEqual(tombstone.Id, taking.Id);
+    }
 }

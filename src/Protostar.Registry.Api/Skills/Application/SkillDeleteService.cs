@@ -30,18 +30,19 @@ public sealed class SkillDeleteService
 
     /// <summary>What deleting the skill <paramref name="name"/> would remove, found as <see cref="SkillQueryService.FindAsync"/> finds it.</summary>
     /// <param name="caller">The caller.</param>
+    /// <param name="id">The skill's id (ADR 0009), which names it on its own; <c>null</c> to find it by name.</param>
     /// <param name="name">The skill's name.</param>
     /// <param name="project">Its project's id or text in its name; <c>null</c> to look in every scope.</param>
     /// <param name="global">Only the global skill of that name.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     public async Task<DeleteStep<SkillFind, SkillDeletePreview>> PreviewAsync(
-        RegistryCaller caller, string? name, string? project, bool global, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool global, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<SkillDeleteService>();
-        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller);
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, IdOf(id), name: name).Caller(caller);
         try
         {
-            var result = await PreviewSkillAsync(caller, name, project, global, cancellationToken);
+            var result = await PreviewSkillAsync(caller, id, name, project, global, cancellationToken);
             Record(activity, result);
             return result;
         }
@@ -53,17 +54,17 @@ public sealed class SkillDeleteService
     }
 
     private async Task<DeleteStep<SkillFind, SkillDeletePreview>> PreviewSkillAsync(
-        RegistryCaller caller, string? name, string? project, bool global, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool global, CancellationToken cancellationToken)
     {
-        var find = await _queries.FindAsync(caller, name, project, global, cancellationToken);
+        var find = await _queries.FindAsync(caller, id, name, project, global, cancellationToken);
         if (find.Skill is not { } skill)
             return DeleteStep<SkillFind, SkillDeletePreview>.NotFound(find);
 
-        var id = await _db.Skills.AsNoTracking()
+        var current = await _db.Skills.AsNoTracking()
             .Where(s => s.CreatorId == caller.UserId && s.ProjectId == skill.ProjectId && s.Name == skill.Name)
             .Select(s => (Guid?)s.Id)
             .SingleOrDefaultAsync(cancellationToken);
-        if (id is not { } skillId)
+        if (current is not { } skillId)
             return DeleteStep<SkillFind, SkillDeletePreview>.Refused(find, DeleteRefusal.NotFound, $"The skill '{skill.Name}' is gone.");
 
         var versions = await _db.SkillVersions.CountAsync(v => v.SkillId == skillId, cancellationToken);
@@ -75,13 +76,13 @@ public sealed class SkillDeleteService
     /// <param name="confirm">The skill's full name, as the preview's <see cref="SkillDeletePreview.Confirm"/> gives it.</param>
     /// <remarks>Nothing changes unless the skill is found and confirmed; then the delete is the HTTP delete's.</remarks>
     public async Task<DeleteStep<SkillFind, SkillDeletePreview>> DeleteAsync(
-        RegistryCaller caller, string? name, string? project, bool global, string? confirm, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool global, string? confirm, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<SkillDeleteService>();
-        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller);
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, IdOf(id), name: name).Caller(caller);
         try
         {
-            var result = await DeleteSkillAsync(caller, name, project, global, confirm, cancellationToken);
+            var result = await DeleteSkillAsync(caller, id, name, project, global, confirm, cancellationToken);
             Record(activity, result);
             return result;
         }
@@ -93,9 +94,9 @@ public sealed class SkillDeleteService
     }
 
     private async Task<DeleteStep<SkillFind, SkillDeletePreview>> DeleteSkillAsync(
-        RegistryCaller caller, string? name, string? project, bool global, string? confirm, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool global, string? confirm, CancellationToken cancellationToken)
     {
-        var preview = await PreviewAsync(caller, name, project, global, cancellationToken);
+        var preview = await PreviewAsync(caller, id, name, project, global, cancellationToken);
         if (preview.Preview is not { } goes)
             return preview;
         if (DeleteConfirmation.Problem(goes.Confirm, confirm) is { } problem)
@@ -105,11 +106,14 @@ public sealed class SkillDeleteService
         return deleted.Error is null ? preview : DeleteStep<SkillFind, SkillDeletePreview>.Refused(preview.Find, DeleteRefusal.NotFound, deleted.Message!);
     }
 
+    // An id argument as the span's resource id; one that is not a GUID is refused by the lookup, and tagged as nothing.
+    private static Guid? IdOf(string? id) => Guid.TryParse(id, out var parsed) ? parsed : null;
+
     // Tags the span with the item a preview or delete found, or why it stopped.
     private static void Record(Activity? activity, DeleteStep<SkillFind, SkillDeletePreview> step)
     {
         if (step.Preview is { } preview)
-            activity.ResourceName(preview.Name).Project(preview.ProjectId).Outcome(ProtostarOutcome.Ok);
+            activity.ResourceId(preview.Id).ResourceName(preview.Name).Project(preview.ProjectId).Outcome(ProtostarOutcome.Ok);
         else if (step.Refusal != DeleteRefusal.None)
             activity.Refused(step.Refusal);
         else
@@ -130,9 +134,10 @@ public sealed class SkillDeleteService
 /// <param name="NameStaysReserved">Always true: a push of the name is refused afterwards, so no machine's copy brings it back.</param>
 /// <param name="Goes">What the delete removes, in a sentence.</param>
 /// <param name="Stays">What it leaves, in a sentence.</param>
+/// <param name="Id">The skill's id (ADR 0009).</param>
 public sealed record SkillDeletePreview(
     string Name, Guid? ProjectId, string? Project, string Confirm, int Versions, int CurrentVersion, int Files, long Bytes,
-    IReadOnlyList<string> Clusters, bool NameStaysReserved, string Goes, string Stays)
+    IReadOnlyList<string> Clusters, bool NameStaysReserved, string Goes, string Stays, Guid Id)
 {
     internal static SkillDeletePreview Of(SkillSummary skill, int versions, IReadOnlyList<string> clusters)
     {
@@ -144,7 +149,8 @@ public sealed record SkillDeletePreview(
             skill.TotalBytes, clusters, true,
             $"{what} goes from the registry with {Count(versions, "version")} and every file in them; it cannot be undone.{leaves}",
             "Copies on machines are not deleted. The name stays reserved: a push from a copy of it is refused, so no machine uploads it again " +
-            "unless it is pushed with --force on purpose.");
+            "unless it is pushed with --force on purpose.",
+            skill.Id);
     }
 
     private static string Count(int n, string noun) => n == 1 ? $"its 1 {noun}" : $"all {n} of its {noun}s";

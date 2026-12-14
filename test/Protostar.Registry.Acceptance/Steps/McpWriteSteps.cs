@@ -23,7 +23,7 @@ public sealed class McpWriteSteps
     private readonly List<string> _seen = [];
     private CallToolResult? _last;
     private string? _before;
-    private Guid _memoryId;
+    private Guid _id;
 
     public McpWriteSteps(RegistryScenario scenario, McpSteps mcp)
     {
@@ -177,26 +177,82 @@ public sealed class McpWriteSteps
     public async Task WhenTheAgentNotesTheId(string path, string project)
     {
         var listed = Assert.Single((await OkAsync("list_memory", new() { ["project"] = project }))["projects"]!.AsArray())!;
-        _memoryId = listed["files"]!.AsArray().Single(f => f!["path"]!.GetValue<string>() == path)!["id"]!.GetValue<Guid>();
+        _id = listed["files"]!.AsArray().Single(f => f!["path"]!.GetValue<string>() == path)!["id"]!.GetValue<Guid>();
     }
 
     [Then("get_memory by that id reads {string} at version {int} with that id")]
     public async Task ThenGetMemoryByIdReads(string path, int version)
     {
-        var file = Assert.Single((await OkAsync("get_memory", new() { ["id"] = _memoryId.ToString() }))["files"]!.AsArray())!;
-        Assert.Equal((_memoryId, path, version), (file["id"]!.GetValue<Guid>(), file["path"]!.GetValue<string>(), file["version"]!.GetValue<int>()));
+        var file = Assert.Single((await OkAsync("get_memory", new() { ["id"] = _id.ToString() }))["files"]!.AsArray())!;
+        Assert.Equal((_id, path, version), (file["id"]!.GetValue<Guid>(), file["path"]!.GetValue<string>(), file["version"]!.GetValue<int>()));
     }
 
     [When("the agent edits the memory file by that id on version {int}, replacing {string} with {string}")]
     public Task WhenTheAgentEditsMemoryById(int version, string oldText, string newText) =>
-        CallAsync("edit_memory", new() { ["id"] = _memoryId.ToString(), ["base_version"] = version, ["edits"] = Edits(oldText, newText) });
+        CallAsync("edit_memory", new() { ["id"] = _id.ToString(), ["base_version"] = version, ["edits"] = Edits(oldText, newText) });
+
+    [Then("the answer carries an id")]
+    public void ThenTheAnswerCarriesAnId()
+    {
+        Assert.True(_last!.IsError is not true, Text(_last));
+        _id = RegistryMcp.Json(_last)["id"]!.GetValue<Guid>();
+        Assert.NotEqual(Guid.Empty, _id);
+    }
+
+    [Then("list_skills gives {string} that id")]
+    public async Task ThenListSkillsGivesTheId(string name)
+    {
+        var skill = (await OkAsync("list_skills", []))["skills"]!.AsArray().Single(s => s!["name"]!.GetValue<string>() == name)!;
+        Assert.Equal(_id, skill["id"]!.GetValue<Guid>());
+    }
+
+    [Then("get_skill by that id reads {string} at version {int} with that id")]
+    public async Task ThenGetSkillByIdReads(string name, int version)
+    {
+        var skill = await OkAsync("get_skill", new() { ["id"] = _id.ToString() });
+        Assert.Equal((_id, name, version), (skill["id"]!.GetValue<Guid>(), skill["name"]!.GetValue<string>(), skill["version"]!.GetValue<int>()));
+    }
+
+    [When("the agent edits the skill by that id on version {int}, replacing {string} with {string}")]
+    public Task WhenTheAgentEditsASkillById(int version, string oldText, string newText) =>
+        CallAsync("edit_skill", new() { ["id"] = _id.ToString(), ["base_version"] = version, ["edits"] = Edits(oldText, newText) });
+
+    [When("the agent renames the skill by that id to {string}")]
+    public Task WhenTheAgentRenamesASkillById(string newName) => CallAsync("rename_skill", new() { ["id"] = _id.ToString(), ["new_name"] = newName });
+
+    [When("the agent reads the skill by that id and the name {string} together")]
+    public Task WhenTheAgentReadsASkillByIdAndName(string name) => CallAsync("get_skill", new() { ["id"] = _id.ToString(), ["name"] = name });
+
+    [Then("list_agents gives {string} that id")]
+    public async Task ThenListAgentsGivesTheId(string name)
+    {
+        var agent = (await OkAsync("list_agents", []))["agents"]!.AsArray().Single(a => a!["name"]!.GetValue<string>() == name)!;
+        Assert.Equal(_id, agent["id"]!.GetValue<Guid>());
+    }
+
+    [Then("get_agent by that id reads {string} at version {int} with that id")]
+    public async Task ThenGetAgentByIdReads(string name, int version)
+    {
+        var agent = await OkAsync("get_agent", new() { ["id"] = _id.ToString() });
+        Assert.Equal((_id, name, version), (agent["id"]!.GetValue<Guid>(), agent["name"]!.GetValue<string>(), agent["version"]!.GetValue<int>()));
+    }
+
+    [When("the agent edits the custom agent by that id on version {int}, replacing {string} with {string}")]
+    public Task WhenTheAgentEditsAnAgentById(int version, string oldText, string newText) =>
+        CallAsync("edit_agent", new() { ["id"] = _id.ToString(), ["base_version"] = version, ["edits"] = Edits(oldText, newText) });
+
+    [When("the agent renames the custom agent by that id to {string}")]
+    public Task WhenTheAgentRenamesAnAgentById(string newName) => CallAsync("rename_agent", new() { ["id"] = _id.ToString(), ["new_name"] = newName });
+
+    [When("the agent reads the custom agent by that id and the name {string} together")]
+    public Task WhenTheAgentReadsAnAgentByIdAndName(string name) => CallAsync("get_agent", new() { ["id"] = _id.ToString(), ["name"] = name });
 
     [Then("the answer carries that id")]
-    public void ThenTheAnswerCarriesTheId() => Assert.Equal(_memoryId, RegistryMcp.Json(_last!)["id"]!.GetValue<Guid>());
+    public void ThenTheAnswerCarriesTheId() => Assert.Equal(_id, RegistryMcp.Json(_last!)["id"]!.GetValue<Guid>());
 
     [When("the agent reads memory by that id and the project {string} together")]
     public Task WhenTheAgentReadsByIdAndProject(string project) =>
-        CallAsync("get_memory", new() { ["id"] = _memoryId.ToString(), ["project"] = project });
+        CallAsync("get_memory", new() { ["id"] = _id.ToString(), ["project"] = project });
 
     [Then("get_memory for {string} shows {string} and never the token")]    [Then("get_memory for {string} shows {string} and never the token")]
     public async Task ThenGetMemoryShowsTheMarker(string project, string marker)

@@ -49,6 +49,17 @@ Feature: An agent deletes one item it names in full, after a preview says what g
       And alice has no skill "notes" over HTTP, and lists it as deleted
       And pushing a copy of the skill "notes" over HTTP is refused with problem "skill-deleted"
 
+    Scenario: A skill named by its id is previewed and deleted, still confirmed with its full name
+      When alice's agent connects to the MCP endpoint with the token "agent"
+      And the agent previews deleting the skill "notes" by its id
+      Then the preview's confirm is "notes"
+      And the preview carries the skill "notes"'s id
+      When the agent deletes the skill "notes" by its id confirming "note"
+      Then the agent's call is refused with problem "delete-not-confirmed"
+      When the agent deletes the skill "notes" by its id confirming "notes"
+      Then the agent answers deleted, with 1 version gone
+      And alice has no skill "notes" over HTTP, and lists it as deleted
+
     Scenario: A project's skill is confirmed with its project's name
       Given alice's project has the skill "deploy"
       When alice's agent connects to the MCP endpoint with the token "agent"

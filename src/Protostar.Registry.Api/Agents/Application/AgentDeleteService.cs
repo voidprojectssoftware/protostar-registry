@@ -30,18 +30,19 @@ public sealed class AgentDeleteService
 
     /// <summary>What deleting the agent <paramref name="name"/> would remove, found as <see cref="AgentQueryService.FindAsync"/> finds it.</summary>
     /// <param name="caller">The caller.</param>
+    /// <param name="id">The agent's id (ADR 0009), which names it on its own; <c>null</c> to find it by name.</param>
     /// <param name="name">The agent's name.</param>
     /// <param name="project">Its project's id or text in its name; <c>null</c> to look in every scope.</param>
     /// <param name="personal">Only the personal agent of that name.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     public async Task<DeleteStep<AgentFind, AgentDeletePreview>> PreviewAsync(
-        RegistryCaller caller, string? name, string? project, bool personal, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool personal, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<AgentDeleteService>();
-        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller);
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, IdOf(id), name: name).Caller(caller);
         try
         {
-            var result = await PreviewAgentAsync(caller, name, project, personal, cancellationToken);
+            var result = await PreviewAgentAsync(caller, id, name, project, personal, cancellationToken);
             Record(activity, result);
             return result;
         }
@@ -53,17 +54,17 @@ public sealed class AgentDeleteService
     }
 
     private async Task<DeleteStep<AgentFind, AgentDeletePreview>> PreviewAgentAsync(
-        RegistryCaller caller, string? name, string? project, bool personal, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool personal, CancellationToken cancellationToken)
     {
-        var find = await _queries.FindAsync(caller, name, project, personal, cancellationToken);
+        var find = await _queries.FindAsync(caller, id, name, project, personal, cancellationToken);
         if (find.Agent is not { } agent)
             return DeleteStep<AgentFind, AgentDeletePreview>.NotFound(find);
 
-        var id = await _db.Agents.AsNoTracking()
+        var current = await _db.Agents.AsNoTracking()
             .Where(a => a.CreatorId == caller.UserId && a.ProjectId == agent.ProjectId && a.Name == agent.Name)
             .Select(a => (Guid?)a.Id)
             .SingleOrDefaultAsync(cancellationToken);
-        if (id is not { } agentId)
+        if (current is not { } agentId)
             return DeleteStep<AgentFind, AgentDeletePreview>.Refused(find, DeleteRefusal.NotFound, $"The agent '{agent.Name}' is gone.");
 
         var versions = await _db.AgentVersions.CountAsync(v => v.AgentId == agentId, cancellationToken);
@@ -74,13 +75,13 @@ public sealed class AgentDeleteService
     /// <summary>Deletes the agent the arguments find when <paramref name="confirm"/> is its full name; answers what went.</summary>
     /// <param name="confirm">The agent's full name, as the preview's <see cref="AgentDeletePreview.Confirm"/> gives it.</param>
     public async Task<DeleteStep<AgentFind, AgentDeletePreview>> DeleteAsync(
-        RegistryCaller caller, string? name, string? project, bool personal, string? confirm, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool personal, string? confirm, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<AgentDeleteService>();
-        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller);
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, IdOf(id), name: name).Caller(caller);
         try
         {
-            var result = await DeleteAgentAsync(caller, name, project, personal, confirm, cancellationToken);
+            var result = await DeleteAgentAsync(caller, id, name, project, personal, confirm, cancellationToken);
             Record(activity, result);
             return result;
         }
@@ -92,9 +93,9 @@ public sealed class AgentDeleteService
     }
 
     private async Task<DeleteStep<AgentFind, AgentDeletePreview>> DeleteAgentAsync(
-        RegistryCaller caller, string? name, string? project, bool personal, string? confirm, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool personal, string? confirm, CancellationToken cancellationToken)
     {
-        var preview = await PreviewAsync(caller, name, project, personal, cancellationToken);
+        var preview = await PreviewAsync(caller, id, name, project, personal, cancellationToken);
         if (preview.Preview is not { } goes)
             return preview;
         if (DeleteConfirmation.Problem(goes.Confirm, confirm) is { } problem)
@@ -104,11 +105,14 @@ public sealed class AgentDeleteService
         return deleted.Error is null ? preview : DeleteStep<AgentFind, AgentDeletePreview>.Refused(preview.Find, DeleteRefusal.NotFound, deleted.Message!);
     }
 
+    // An id argument as the span's resource id; one that is not a GUID is refused by the lookup, and tagged as nothing.
+    private static Guid? IdOf(string? id) => Guid.TryParse(id, out var parsed) ? parsed : null;
+
     // Tags the span with the item a preview or delete found, or why it stopped.
     private static void Record(Activity? activity, DeleteStep<AgentFind, AgentDeletePreview> step)
     {
         if (step.Preview is { } preview)
-            activity.ResourceName(preview.Name).Project(preview.ProjectId).Outcome(ProtostarOutcome.Ok);
+            activity.ResourceId(preview.Id).ResourceName(preview.Name).Project(preview.ProjectId).Outcome(ProtostarOutcome.Ok);
         else if (step.Refusal != DeleteRefusal.None)
             activity.Refused(step.Refusal);
         else
@@ -128,9 +132,10 @@ public sealed class AgentDeleteService
 /// <param name="NameStaysReserved">Always true: a push of the name is refused afterwards, so no machine's copy brings it back.</param>
 /// <param name="Goes">What the delete removes, in a sentence.</param>
 /// <param name="Stays">What it leaves, in a sentence.</param>
+/// <param name="Id">The agent's id (ADR 0009).</param>
 public sealed record AgentDeletePreview(
     string Name, Guid? ProjectId, string? Project, string Confirm, int Versions, int CurrentVersion, long Bytes,
-    IReadOnlyList<string> Clusters, bool NameStaysReserved, string Goes, string Stays)
+    IReadOnlyList<string> Clusters, bool NameStaysReserved, string Goes, string Stays, Guid Id)
 {
     internal static AgentDeletePreview Of(AgentSummary agent, int versions, IReadOnlyList<string> clusters)
     {
@@ -142,6 +147,7 @@ public sealed record AgentDeletePreview(
             clusters, true,
             $"{what} goes from the registry with {(versions == 1 ? "its 1 version" : $"all {versions} of its versions")}; it cannot be undone.{leaves}",
             "Files on machines are not deleted. The name stays reserved: a push from a copy of it is refused, so no machine uploads it again " +
-            "unless it is pushed with --force on purpose.");
+            "unless it is pushed with --force on purpose.",
+            agent.Id);
     }
 }

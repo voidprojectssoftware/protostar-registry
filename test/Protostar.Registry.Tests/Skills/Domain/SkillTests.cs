@@ -645,4 +645,32 @@ public sealed class SkillTests
 
         Assert.Empty(skill.DomainEvents);
     }
+
+    // ----- Identity (ADR 0009) -----
+
+    [Fact]
+    public void A_move_with_its_folder_keeps_the_id()
+    {
+        var creator = Guid.NewGuid();
+        var skill = Skill.Create(creator, "notes", Now, Guid.NewGuid());
+        var id = skill.Id;
+
+        skill.MoveWithFolder(Guid.NewGuid(), "machine:/home/me/notes");
+
+        Assert.Equal(id, skill.Id);
+    }
+
+    [Fact]
+    public void A_new_skill_that_takes_a_removed_name_gets_an_id_of_its_own()
+    {
+        var creator = Guid.NewGuid();
+        var removed = Skill.Create(creator, "notes", Now);
+        var tombstone = SkillTombstone.Deleted(removed, 3, Now);
+
+        var taking = Skill.Create(creator, "notes", Now, replacing: tombstone);
+
+        Assert.NotEqual(Guid.Empty, taking.Id);
+        Assert.NotEqual(removed.Id, taking.Id);
+        Assert.NotEqual(tombstone.Id, taking.Id);
+    }
 }

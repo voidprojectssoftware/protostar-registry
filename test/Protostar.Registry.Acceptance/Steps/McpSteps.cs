@@ -39,7 +39,7 @@ public sealed class McpSteps : IAsyncDisposable
     private static readonly string[] UsedAgentFields =
         ["name", "uses", "firstUsedAt", "lastUsedAt", "agentId", "projectId", "version", "versionInferred", "deleted", "currentName"];
 
-    private static readonly string[] AgentFields = ["name", "projectId", "project", "version", "description", "path", "pushedAt", "content", "truncated"];
+    private static readonly string[] AgentFields = ["id", "name", "projectId", "project", "version", "description", "path", "pushedAt", "content", "truncated"];
 
     private static readonly string[] MemoryFileFields = ["id", "path", "version", "machineId", "machineName", "deletedEverywhere", "content", "truncated"];
 
@@ -302,7 +302,7 @@ public sealed class McpSteps : IAsyncDisposable
     public async Task ThenGetAgentReads(string name)
     {
         var agent = await OkAsync("get_agent", new() { ["name"] = name });
-        AssertFields(agent, AgentFields, "name", "version", "description", "path", "pushedAt", "content");
+        AssertFields(agent, AgentFields, "id", "name", "version", "description", "path", "pushedAt", "content");
         Assert.Equal(name, agent["name"]!.GetValue<string>());
         Assert.StartsWith("---\nname: " + name, agent["content"]!.GetValue<string>());
     }
