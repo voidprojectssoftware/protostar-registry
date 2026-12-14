@@ -151,6 +151,10 @@ public sealed class MemoryService
                     ? MemoryResult<MemoryWriteResult>.Exists(ex.Message, ex.CurrentVersion)
                     : MemoryResult<MemoryWriteResult>.Stale(ex.Message, ex.CurrentVersion);
             }
+            catch (MemoryFileErasedException ex)
+            {
+                return MemoryResult<MemoryWriteResult>.UnknownFile(ex.Message);
+            }
 
             try
             {
@@ -166,6 +170,50 @@ public sealed class MemoryService
                 _db.ChangeTracker.Clear();
             }
         }
+    }
+
+    /// <summary>Deletes one memory file of one of the owner's projects from the registry, for every machine: keeping its versions, or erasing them.</summary>
+    /// <remarks>
+    /// <see cref="MemoryFile.Delete"/> and <see cref="MemoryFile.Erase"/> hold the rules. An erase removes the file's search
+    /// entries in the same save as its versions, so nothing of the erased content is left in the database once it
+    /// answers. Deleting a file that already is changes nothing and answers <c>unchanged</c>.
+    /// </remarks>
+    public async Task<MemoryResult<MemoryDeleteResult>> DeleteAsync(Guid ownerId, Guid projectId, string? path, bool allVersions, CancellationToken cancellationToken)
+    {
+        if (path is null || path.Length > MemoryLimits.MaxPathLength || !RelativePath.TryCreate(path, out var valid))
+            return MemoryResult<MemoryDeleteResult>.Invalid($"'{path}' is not a valid relative path of at most {MemoryLimits.MaxPathLength} characters.");
+
+        var name = await _db.Projects.AsNoTracking()
+            .Where(p => p.OwnerId == ownerId && p.Id == projectId)
+            .Select(p => p.Name)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (name is null)
+            return MemoryResult<MemoryDeleteResult>.UnknownProject($"No project {projectId}.");
+
+        var file = await _db.MemoryFiles
+            .Include(f => f.Versions)
+            .Include(f => f.Copies)
+            .SingleOrDefaultAsync(f => f.OwnerId == ownerId && f.ProjectId == projectId && f.Path == valid, cancellationToken);
+        if (file is null)
+            return MemoryResult<MemoryDeleteResult>.UnknownFile($"Project {name} has no memory file {valid.Value}.");
+
+        var now = DateTimeOffset.UtcNow;
+        MemoryFileChange change;
+        var versions = file.Versions.Count;
+        if (allVersions)
+        {
+            var erased = file.Erase(now);
+            change = erased > 0 ? MemoryFileChange.Erased : MemoryFileChange.Unchanged;
+            versions = erased;
+            _db.SearchEntries.RemoveRange(await _db.SearchEntries.Where(e => e.MemoryFileId == file.Id).ToListAsync(cancellationToken));
+        }
+        else
+        {
+            change = file.Delete(now);
+        }
+
+        await _db.SaveChangesAndDispatchAsync(_events, cancellationToken);
+        return MemoryResult<MemoryDeleteResult>.Ok(new MemoryDeleteResult(projectId, name, valid.Value, change, versions));
     }
 
     /// <summary>Records which versions one checkout took in a pull, so the listing names the machines that hold a file without having sent it.</summary>
@@ -323,6 +371,8 @@ public sealed class MemoryService
             {
                 f.Path,
                 f.UpdatedAt,
+                f.DeletedAt,
+                f.ErasedAt,
                 Versions = f.Versions.OrderBy(v => v.Number).Select(v => new MemoryVersionView(v.Number, v.Sha256.Value, v.Size, v.MachineId, v.CreatedAt)).ToList(),
                 Copies = f.Copies.Select(c => new { c.MachineId, c.Folder, c.VersionNumber, c.DeletedAt, c.UpdatedAt }).ToList(),
             })
@@ -343,7 +393,9 @@ public sealed class MemoryService
                     f.Copies.OrderBy(c => c.MachineId).ThenBy(c => c.Folder, StringComparer.Ordinal)
                         .Select(c => new MemoryCopyView(c.MachineId, machineNames.GetValueOrDefault(c.MachineId), c.Folder, c.VersionNumber, c.DeletedAt, c.UpdatedAt))
                         .ToList(),
-                    f.UpdatedAt))
+                    f.UpdatedAt,
+                    f.DeletedAt,
+                    f.ErasedAt is not null))
                 .ToList());
     }
     /// <summary>The content of one of the owner's projects' memory files: each file's current version, or one given version of one file.</summary>
@@ -386,6 +438,11 @@ public sealed class MemoryService
         var files = await query.ToListAsync(cancellationToken);
         if (wanted is not null && files.Count == 0)
             return MemoryResult<MemoryProjectContent>.UnknownFile($"Project {projectId} has no memory file {wanted.Value}.");
+        if (wanted is not null && files[0].IsErased)
+            return MemoryResult<MemoryProjectContent>.UnknownFile($"{wanted.Value} was erased with every version; nothing of it is kept.");
+
+        // An erased file has no content left to serve; it is a marker only.
+        files.RemoveAll(f => f.IsErased);
 
         var chosen = files.Select(f => (File: f, Current: f.Current())).Select(c => (c.File, c.Current, Number: version ?? c.Current.Version)).ToList();
         var ids = chosen.Select(c => c.File.Id).ToList();
@@ -485,6 +542,11 @@ public sealed record MemoryPulledResult(Guid ProjectId, string ProjectName, stri
 /// <param name="Version">The version reported.</param>
 public sealed record MemoryPulledOutcome(string Path, MemoryPulledChange Change, int Version);
 
+/// <summary>What a delete did.</summary>
+/// <param name="Change"><c>Deleted</c> (versions kept), <c>Erased</c> (every version removed), or <c>Unchanged</c> (it already was).</param>
+/// <param name="Versions">How many versions the file keeps after a delete, or how many were erased.</param>
+public sealed record MemoryDeleteResult(Guid ProjectId, string ProjectName, string Path, MemoryFileChange Change, int Versions);
+
 /// <summary>What a write did.</summary>
 /// <param name="Change"><c>Created</c>, <c>Versioned</c>, or <c>Unchanged</c> (the content is a version already, which is now current).</param>
 /// <param name="Version">The file's current version after the write.</param>
@@ -506,7 +568,10 @@ public sealed record MemoryProjectSummary(Guid ProjectId, string ProjectName, in
 public sealed record MemoryProjectFiles(Guid ProjectId, string ProjectName, IReadOnlyList<MemoryFileView> Files);
 
 /// <summary>One memory file, its versions and its copies, without content.</summary>
-public sealed record MemoryFileView(string Path, IReadOnlyList<MemoryVersionView> Versions, IReadOnlyList<MemoryCopyView> Copies, DateTimeOffset UpdatedAt);
+/// <param name="DeletedAt">When the file was deleted from the registry for every machine (<c>memory delete</c>); <c>null</c> while it is not.</param>
+/// <param name="Erased">Whether every version was erased (<c>memory delete --all-versions</c>): then it has no versions and no copies, and is listed only so a client knows the path is a marker.</param>
+public sealed record MemoryFileView(
+    string Path, IReadOnlyList<MemoryVersionView> Versions, IReadOnlyList<MemoryCopyView> Copies, DateTimeOffset UpdatedAt, DateTimeOffset? DeletedAt, bool Erased);
 
 /// <summary>One version of a memory file.</summary>
 /// <param name="Version">Its number, from 1.</param>

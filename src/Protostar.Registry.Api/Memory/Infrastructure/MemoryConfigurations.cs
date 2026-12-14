@@ -17,6 +17,10 @@ public sealed class MemoryFileConfiguration : IEntityTypeConfiguration<MemoryFil
             .HasMaxLength(MemoryLimits.MaxPathLength)
             .IsRequired();
         builder.HasIndex(f => new { f.OwnerId, f.ProjectId, f.Path }).IsUnique();
+        builder.Ignore(f => f.IsErased);
+
+        // Hashes only, never content. The default fills the files that existed before deletes did.
+        builder.Property(f => f.ErasedHashes).HasDefaultValueSql("'{}'::text[]");
 
         // A project with memory is never deleted from under it: forgetting an empty folder project checks for memory first.
         builder.HasOne<Project>()
