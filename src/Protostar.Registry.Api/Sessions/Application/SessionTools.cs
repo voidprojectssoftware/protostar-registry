@@ -24,7 +24,8 @@ public sealed class SessionTools
 
     [McpServerTool(Name = "list_sessions", Title = "List sessions", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("List the developer's backed-up sessions from every machine, newest activity first: id (for get_session), title, firstPrompt, " +
-        "project, machineName, gitBranch, startedAt, lastActivityAt, message counts and subagentCount.")]
+        "project, machineName, gitBranch, startedAt, lastActivityAt, message counts and subagentCount. When the list is too long for one answer, " +
+        "omitted says how many were left out: narrow it with project, machine or since.")]
     public async Task<CallToolResult> ListSessionsAsync(
         RequestContext<CallToolRequestParams> context,
         [Description("Only sessions in this project: its id, or text in its name (for example the repo name).")] string? project = null,
@@ -35,7 +36,7 @@ public sealed class SessionTools
     {
         var listed = await _history.ListAsync(McpEndpoint.Caller(context), project, machine, since, limit, cancellationToken);
         return listed.Value is { } sessions
-            ? ToolResult.Ok(new JsonObject { ["sessions"] = new JsonArray([.. sessions.Select(Record)]) })
+            ? ToolResult.Ok(ToolResult.Fitted("sessions", [.. sessions.Select(Record)]))
             : ToolResult.Invalid(listed.Message!);
     }
 

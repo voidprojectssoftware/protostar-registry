@@ -93,6 +93,32 @@ public static class ToolResult
         return new Page(page, null);
     }
 
+    /// <summary>
+    /// An answer of one list, <paramref name="name"/>, holding the records that fit in the envelope, and <c>omitted</c> with the
+    /// count left out when some did not.
+    /// </summary>
+    /// <param name="name">The answer's field for the list.</param>
+    /// <param name="records">The whole list, in order.</param>
+    /// <remarks>A list with no offset argument (list_sessions, search) ends early instead of paging; the tool's description tells the agent to narrow it.</remarks>
+    public static JsonObject Fitted(string name, IReadOnlyList<JsonNode> records)
+    {
+        var kept = new JsonArray();
+        var used = 0;
+        foreach (var json in records)
+        {
+            var size = Serialize(json).Length + 1;
+            if (kept.Count > 0 && used + size > MaxChars - EnvelopeChars)
+                break;
+            kept.Add(json.DeepClone());
+            used += size;
+        }
+
+        var answer = new JsonObject { [name] = kept };
+        if (kept.Count < records.Count)
+            answer["omitted"] = records.Count - kept.Count;
+        return answer;
+    }
+
     /// <summary>Cuts the text field <paramref name="field"/> of <paramref name="record"/> so the record fits in <paramref name="budget"/> characters, setting <c>truncated</c> when it cut.</summary>
     /// <remarks>Each character cut removes at least one character of JSON, so cutting the overflow and a margin always fits.</remarks>
     public static JsonObject Cut(JsonObject record, string field, int budget)

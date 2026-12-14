@@ -308,6 +308,25 @@ public sealed class McpSteps : IAsyncDisposable
         }
     }
 
+    [Given("{word} has backed up {int} sessions, each starting with a prompt of {int} characters")]
+    public async Task GivenManySessions(string login, int count, int length)
+    {
+        var user = _scenario.User(login);
+        for (var i = 0; i < count; i++)
+            await user.BackUpSessionAsync($"session {i:D3} " + new string('x', length - 12));
+    }
+
+    [Then("list_sessions with limit {int} answers at most {int} characters, and its sessions and omitted add up to {int}")]
+    public async Task ThenListSessionsFits(int limit, int characters, int total)
+    {
+        var result = await Client.CallToolAsync("list_sessions", new Dictionary<string, object?> { ["limit"] = limit });
+        var text = result.Content.OfType<TextContentBlock>().Single().Text;
+        var answer = JsonNode.Parse(text)!;
+        Assert.InRange(text.Length, 1, characters);
+        Assert.True(answer["omitted"] is not null, "Expected some sessions left out of a list over the budget.");
+        Assert.Equal(total, answer["sessions"]!.AsArray().Count + answer["omitted"]!.GetValue<int>());
+    }
+
     [Then("it took more than {int} page(s), each at most {int} characters")]
     public void ThenItTookPages(int pages, int characters)
     {

@@ -83,6 +83,14 @@ Feature: My agents reach the registry's own MCP endpoint
     Then it took more than 1 page, each at most 80000 characters
     And the pages hold messages 0 to 299, each once and in order
 
+  Scenario: A list too long for one answer says how many sessions it left out
+    Given a running registry
+    And the user "alice" is signed in
+    And alice has backed up 100 sessions, each starting with a prompt of 2000 characters
+    And alice has created the access token "agent"
+    When alice's agent connects to the MCP endpoint with the token "agent"
+    Then list_sessions with limit 100 answers at most 80000 characters, and its sessions and omitted add up to 100
+
   Scenario: Another user's history is not reachable
     Given a running registry
     And the users "alice" and "bob" are signed in

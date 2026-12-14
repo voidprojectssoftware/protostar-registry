@@ -29,7 +29,7 @@ public sealed class SearchTools
     {
         var result = await _search.SearchAsync(McpEndpoint.Caller(context), new SearchQuery(query, kind, project, limit), cancellationToken);
         return result.Hits is { } hits
-            ? ToolResult.Ok(new JsonObject { ["hits"] = new JsonArray([.. hits.Select(Record)]) })
+            ? ToolResult.Ok(ToolResult.Fitted("hits", [.. hits.Select(Record)]))
             : ToolResult.Invalid(result.Problem!);
     }
 
