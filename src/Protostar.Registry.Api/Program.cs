@@ -14,6 +14,7 @@ using Protostar.Registry.Api.Projects;
 using Protostar.Registry.Api.Search;
 using Protostar.Registry.Api.Sessions;
 using Protostar.Registry.Api.Skills;
+using Protostar.Registry.Api.Sync;
 using Scalar.AspNetCore;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
@@ -197,6 +198,7 @@ builder.Services.AddScoped<IDomainEventHandler<ProjectReplaced>, MemoryFollowsRe
 // Search: an owner-scoped Postgres full-text index over redacted session, memory and agent text, kept current by
 // domain event handlers as content arrives.
 builder.Services.AddScoped<SearchService>();
+builder.Services.AddScoped<SyncStateService>();
 builder.Services.AddScoped<SearchIndexer>();
 builder.Services.AddScoped<IDomainEventHandler<TranscriptChunkAppended>, IndexAppendedChunk>();
 builder.Services.AddScoped<IDomainEventHandler<MemoryFileChanged>, IndexChangedMemoryFile>();
@@ -348,6 +350,7 @@ app.MapSessionEndpoints();
 app.MapProjectEndpoints();
 app.MapMemoryEndpoints();
 app.MapSearchEndpoints();
+app.MapSyncStateEndpoints();
 app.MapSnapshotEndpoints();
 app.MapConfigurationEndpoints();
 app.MapRegistryMcp();

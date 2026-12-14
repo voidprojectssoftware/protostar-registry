@@ -151,4 +151,15 @@ public sealed class Sha256HashTests
 
         Assert.NotEqual(a, b);
     }
+
+    [Fact]
+    public void OfFileHashes_equals_OfFiles_over_the_same_files_in_any_order()
+    {
+        var a = File("SKILL.md", "manifest");
+        var b = File("scripts/run.sh", "echo");
+
+        var fromHashes = Sha256Hash.OfFileHashes([(b.Path.Value, b.Hash.Value), (a.Path.Value, a.Hash.Value)]);
+
+        Assert.Equal(Sha256Hash.OfFiles([a, b]), fromHashes);
+    }
 }

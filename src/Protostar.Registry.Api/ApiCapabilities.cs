@@ -275,6 +275,17 @@ internal static class ApiCapabilities
     /// </summary>
     public const string DeletePreview = "delete-preview";
 
+    /// <summary>
+    /// The registry answers how local copies of skills and agents stand against it (registry#132, ADR 0007): <c>POST /v1/sync-state</c> takes
+    /// up to 1,000 copies of either kind, each its <c>kind</c>, <c>name</c>, <c>projectId</c>, <c>baseVersion</c> and <c>contentHash</c> (the registry's one
+    /// content hash per kind, as the lists give it), optionally <c>folderProjectId</c>, and answers each with <c>state</c> (<c>upToDate</c>,
+    /// <c>updateAvailable</c>, <c>edited</c>, <c>stale</c>, <c>removed</c>, <c>replaced</c>, <c>movedToProject</c>, <c>copyOfRemoved</c>,
+    /// <c>notInRegistry</c>), <c>edited</c>, the item it is about, and <c>leftBehind</c> for a copy a link or unlink left in a folder. One rule for
+    /// both kinds: a copy that is its base version with the manifest <c>name</c> set to the item's current name is unedited, and a folder
+    /// project's own item is found ignoring case (the CLI compared agent names exactly). Read-only tokens may ask.
+    /// </summary>
+    public const string SyncState = "sync-state";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -302,5 +313,6 @@ internal static class ApiCapabilities
         MemoryFileIds,
         Configurations,
         DeletePreview,
+        SyncState,
     ];
 }

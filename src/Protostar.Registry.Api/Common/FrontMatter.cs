@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using YamlDotNet.RepresentationModel;
 
@@ -95,6 +96,33 @@ public static partial class FrontMatter
 
         return null;
     }
+
+    /// <summary>
+    /// The UTF-8 file <paramref name="content"/> with its front matter's <c>name</c> set to <paramref name="name"/>; <c>null</c> when
+    /// that changes nothing: the name already says <paramref name="name"/>, there is no <c>name</c> line, or the bytes are not UTF-8.
+    /// </summary>
+    /// <remarks>
+    /// What a client writes when it installs a renamed agent or completes a skill rename (protostar-cli <c>AgentInstaller.Named</c>),
+    /// so the sync state rule can tell that copy from an edit (<see cref="SyncState"/>). A leading byte order mark is kept.
+    /// </remarks>
+    public static byte[]? Named(byte[] content, string name)
+    {
+        string text;
+        try
+        {
+            text = StrictUtf8.GetString(content);
+        }
+        catch (DecoderFallbackException)
+        {
+            return null;
+        }
+
+        if (Read(text) is { } root && Scalar(root, "name") == name)
+            return null;
+        return WithName(text, name) is { } renamed ? StrictUtf8.GetBytes(renamed) : null;
+    }
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     // A plain scalar when the name is plainly safe in YAML, otherwise a double-quoted one.
     private static string YamlScalar(string value) =>
