@@ -45,6 +45,7 @@ Feature: The registry says which features it serves
       | pushing-machine          |
       | session-delete           |
       | memory-delete            |
+      | config-snapshots         |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -86,3 +87,4 @@ Feature: The registry says which features it serves
       | pushing-machine          |
       | session-delete           |
       | memory-delete            |
+      | config-snapshots         |

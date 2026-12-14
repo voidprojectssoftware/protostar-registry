@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using OpenIddict.Abstractions;
 using Protostar.Registry.Api;
 using Protostar.Registry.Api.Agents;
+using Protostar.Registry.Api.Configurations;
 using Protostar.Registry.Api.Clusters;
 using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
@@ -105,6 +106,7 @@ builder.Services.AddScoped<AgentPushService>();
 builder.Services.AddScoped<AgentQueryService>();
 builder.Services.AddScoped<AgentChangeService>();
 builder.Services.AddScoped<ClusterService>();
+builder.Services.AddScoped<SnapshotService>();
 
 // Sessions: transcript bookkeeping in Postgres, transcript bytes in any S3-compatible object store
 // (RustFS under Aspire, which sets ObjectStore__* for the API).
@@ -265,6 +267,7 @@ app.MapSessionEndpoints();
 app.MapProjectEndpoints();
 app.MapMemoryEndpoints();
 app.MapSearchEndpoints();
+app.MapSnapshotEndpoints();
 
 // API-contract version surface. The CLI checks `apiMajors` on connect to decide compatibility, and `capabilities` before
 // using a feature added within the major.

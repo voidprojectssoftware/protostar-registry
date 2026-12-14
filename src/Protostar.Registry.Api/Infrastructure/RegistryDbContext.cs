@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Agents;
+using Protostar.Registry.Api.Configurations;
 using Protostar.Registry.Api.Clusters;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Memory;
@@ -19,7 +20,7 @@ namespace Protostar.Registry.Api.Infrastructure;
 /// <see cref="Project"/> aggregate (<see cref="Project"/>, <see cref="ProjectKey"/>), the <see cref="MemoryFile"/> aggregate
 /// (<see cref="MemoryFile"/>, <see cref="MemoryFileVersion"/>, <see cref="MemoryFileCopy"/>), the <see cref="Cluster"/> aggregate
 /// (<see cref="Cluster"/>, <see cref="ClusterMember"/>), the search index's
-/// <see cref="SearchEntry"/> rows, plus OpenIddict's own tables
+/// <see cref="SearchEntry"/> rows, the <see cref="MachineSnapshot"/> aggregate (<see cref="MachineSnapshotVersion"/>, <see cref="ConfigurationFile"/>), plus OpenIddict's own tables
 /// (applications, authorizations, scopes, tokens), added to the model by the <c>UseOpenIddict()</c> call
 /// configured on the context options. As the infrastructure boundary it applies each feature's
 /// <see cref="IEntityTypeConfiguration{TEntity}"/>. Domain events are dispatched by
@@ -67,6 +68,10 @@ public sealed class RegistryDbContext(DbContextOptions<RegistryDbContext> option
     public DbSet<MemoryFileCopy> MemoryFileCopies => Set<MemoryFileCopy>();
 
     public DbSet<SearchEntry> SearchEntries => Set<SearchEntry>();
+
+    public DbSet<MachineSnapshot> MachineSnapshots => Set<MachineSnapshot>();
+
+    public DbSet<MachineSnapshotVersion> MachineSnapshotVersions => Set<MachineSnapshotVersion>();
 
     /// <summary>Whether the save in progress came from <see cref="SaveChangesRacingAsync"/>.</summary>
     internal bool SavingRacingInsert { get; private set; }
