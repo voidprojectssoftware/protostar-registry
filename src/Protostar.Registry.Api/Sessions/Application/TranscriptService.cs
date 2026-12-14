@@ -624,6 +624,25 @@ public sealed class TranscriptService
         }
     }
 
+    /// <summary>The lines of <paramref name="chunks"/>, in order, with known secrets redacted.</summary>
+    /// <remarks>
+    /// One chunk is read and redacted at a time, as <see cref="CopyContentAsync"/> does, so memory stays bounded by
+    /// <see cref="Transcript.MaxChunkBytes"/>, and a reader that stops early reads no further chunk from the store.
+    /// </remarks>
+    public async IAsyncEnumerable<string> ReadRedactedLinesAsync(
+        IReadOnlyList<TranscriptChunk> chunks, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        foreach (var chunk in chunks)
+        {
+            using var content = new MemoryStream();
+            await CopyContentAsync([chunk], redacted: true, content, cancellationToken);
+            content.Position = 0;
+            using var reader = new StreamReader(content);
+            while (await reader.ReadLineAsync(cancellationToken) is { } line)
+                yield return line;
+        }
+    }
+
     private Task<bool> IsDeletedAsync(Guid ownerId, HarnessId harness, TranscriptKey sessionKey, CancellationToken cancellationToken) =>
         _db.DeletedTranscripts.AnyAsync(d => d.OwnerId == ownerId && d.Harness == harness && d.Key == sessionKey, cancellationToken);
 

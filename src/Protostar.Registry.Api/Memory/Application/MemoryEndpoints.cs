@@ -300,6 +300,9 @@ public static class MemoryProblemTypes
     /// <summary>The project has no memory file at that path, or the file has no such version (status <c>404</c>).</summary>
     public const string UnknownFile = "https://protostar.dev/problems/unknown-memory-file";
 
+    /// <summary>Text given for a project matches more than one project with memory and is none's whole name (status <c>409</c>); carries <c>projects</c>.</summary>
+    public const string AmbiguousProject = "https://protostar.dev/problems/ambiguous-project";
+
     /// <summary>A write's base is no longer the file's current version (status <c>409</c>); carries <c>currentVersion</c>.</summary>
     public const string StaleVersion = "https://protostar.dev/problems/stale-memory-version";
 
