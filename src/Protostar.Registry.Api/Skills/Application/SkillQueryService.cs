@@ -181,6 +181,23 @@ public sealed class SkillQueryService
     /// <remarks>What a history holds, and what it cannot, is <see cref="VersionHistory"/>'s to say.</remarks>
     public async Task<ItemHistory?> GetHistoryAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<SkillQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller).Project(projectId);
+        try
+        {
+            var history = await GetHistoryCoreAsync(caller, projectId, name, cancellationToken);
+            _ = history is null ? activity.Refused("not-found") : activity.Items(history.Entries.Count).Outcome(ProtostarOutcome.Ok);
+            return history;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ItemHistory?> GetHistoryCoreAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
+    {
         var creatorId = caller.UserId;
         var skillId = await _db.Skills.AsNoTracking()
             .Where(s => s.CreatorId == creatorId && s.ProjectId == projectId && s.Name == name)

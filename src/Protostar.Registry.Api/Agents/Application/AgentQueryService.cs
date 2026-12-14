@@ -166,6 +166,23 @@ public sealed class AgentQueryService
     /// <remarks>The read <see cref="Skills.SkillQueryService.GetHistoryAsync"/> is for skills; <see cref="VersionHistory"/> says what a history holds.</remarks>
     public async Task<ItemHistory?> GetHistoryAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<AgentQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller).Project(projectId);
+        try
+        {
+            var history = await GetHistoryCoreAsync(caller, projectId, name, cancellationToken);
+            _ = history is null ? activity.Refused("not-found") : activity.Items(history.Entries.Count).Outcome(ProtostarOutcome.Ok);
+            return history;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ItemHistory?> GetHistoryCoreAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
+    {
         var creatorId = caller.UserId;
         var agentId = await _db.Agents.AsNoTracking()
             .Where(a => a.CreatorId == creatorId && a.ProjectId == projectId && a.Name == name)
