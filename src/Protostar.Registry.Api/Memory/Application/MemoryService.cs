@@ -143,7 +143,9 @@ public sealed class MemoryService
             .SingleOrDefaultAsync(cancellationToken);
         if (name is null)
             return MemoryResult<MemoryWriteResult>.UnknownProject($"No project {projectId}.");
-        if (!await _db.Machines.AnyAsync(m => m.OwnerId == ownerId && m.Id == request.MachineId, cancellationToken))
+        // The machine an access token reports as is the registry's own record of that client (ADR 0006), so a write through it
+        // (an agent's, over MCP) needs no registration of its own.
+        if (request.MachineId != caller.MachineId && !await _db.Machines.AnyAsync(m => m.OwnerId == ownerId && m.Id == request.MachineId, cancellationToken))
             return MemoryResult<MemoryWriteResult>.UnknownMachine($"Machine {request.MachineId} is not registered. Register it with PUT /v1/machines/{{machineId}} first.");
 
         for (var attempt = 1; ; attempt++)
@@ -527,18 +529,65 @@ public sealed class MemoryService
     /// <summary>The redacted memory of the project <paramref name="project"/> names, or of its one file at <paramref name="path"/>, as an agent reads it.</summary>
     /// <param name="project">The project's id, or text in its name, matched against the caller's projects that have memory.</param>
     /// <param name="path">One file's path in the project's memory folder; <c>null</c> or blank for every file.</param>
+    /// <param name="version">That file's version to read, which needs <paramref name="path"/>; <c>null</c> for the current one.</param>
     /// <remarks>
     /// An id matches exactly; anything else is text in the name, ignoring case. When text matches several projects, one whose
     /// whole name it is wins, so a project whose name another contains stays reachable; otherwise the matches come back to
     /// choose from. This was the CLI's rule (ADR 0007, story 10.2). <c>.</c> is refused: it means the folder the CLI runs in.
     /// </remarks>
-    public async Task<MemoryRead> ReadAsync(RegistryCaller caller, string? project, string? path, CancellationToken cancellationToken)
+    public async Task<MemoryRead> ReadAsync(RegistryCaller caller, string? project, string? path, int? version, CancellationToken cancellationToken)
+    {
+        if (version is < 1)
+            return MemoryRead.Refused(MemoryReadOutcome.Invalid, "version must be 1 or more.");
+        var (found, refused) = await FindWithMemoryAsync(caller, project, cancellationToken);
+        if (found is null)
+            return refused!;
+
+        var content = await GetContentAsync(caller, found.ProjectId, string.IsNullOrWhiteSpace(path) ? null : path, version, redacted: true, cancellationToken);
+        return content.Failure switch
+        {
+            MemoryFailure.None => new MemoryRead(MemoryReadOutcome.Found, null, content.Value, []),
+            MemoryFailure.Invalid => MemoryRead.Refused(MemoryReadOutcome.Invalid, content.Message!),
+            // The service names the project by its id; the caller knows it by its name.
+            _ => MemoryRead.Refused(MemoryReadOutcome.UnknownFile, content.Message!.Replace(found.ProjectId.ToString(), found.ProjectName, StringComparison.OrdinalIgnoreCase)),
+        };
+    }
+
+    /// <summary>The memory files of every project of the caller's that has memory, or of the one <paramref name="project"/> names, without content.</summary>
+    /// <remarks>Names the project as <see cref="ReadAsync"/> does. Each file lists which machine's copy holds which version.</remarks>
+    public async Task<MemoryList> ListAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<MemoryProjectSummary> chosen;
+        if (string.IsNullOrWhiteSpace(project))
+        {
+            chosen = await ListProjectsAsync(caller, cancellationToken);
+        }
+        else
+        {
+            var (found, refused) = await FindWithMemoryAsync(caller, project, cancellationToken);
+            if (found is null)
+                return new MemoryList(refused, []);
+            chosen = [found];
+        }
+
+        var listed = new List<(MemoryProjectSummary, MemoryProjectFiles)>(chosen.Count);
+        foreach (var summary in chosen)
+        {
+            if (await ListFilesAsync(caller, summary.ProjectId, cancellationToken) is { } files)
+                listed.Add((summary, files));
+        }
+
+        return new MemoryList(null, listed);
+    }
+
+    // The project with memory that `project` names, or the refusal: an id matches exactly; anything else is text in the name.
+    private async Task<(MemoryProjectSummary? Found, MemoryRead? Refused)> FindWithMemoryAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(project))
-            return MemoryRead.Refused(MemoryReadOutcome.Invalid, "project is required: a project id or text in its name.");
+            return (null, MemoryRead.Refused(MemoryReadOutcome.Invalid, "project is required: a project id or text in its name."));
         project = project.Trim();
         if (project == ".")
-            return MemoryRead.Refused(MemoryReadOutcome.Invalid, "project '.' means the folder the CLI runs in, which the registry cannot see: give the project's id or text in its name.");
+            return (null, MemoryRead.Refused(MemoryReadOutcome.Invalid, "project '.' means the folder the CLI runs in, which the registry cannot see: give the project's id or text in its name."));
 
         var projects = await ListProjectsAsync(caller, cancellationToken);
         var matches = Guid.TryParse(project, out var id)
@@ -548,21 +597,12 @@ public sealed class MemoryService
         {
             var exact = matches.Where(p => string.Equals(p.ProjectName, project, StringComparison.OrdinalIgnoreCase)).ToList();
             if (exact.Count != 1)
-                return new MemoryRead(MemoryReadOutcome.Ambiguous, $"'{project}' matches more than one project with memory. Give its id.", null, matches);
+                return (null, new MemoryRead(MemoryReadOutcome.Ambiguous, $"'{project}' matches more than one project with memory. Give its id.", null, matches));
             matches = exact;
         }
-        if (matches.Count == 0)
-            return new MemoryRead(MemoryReadOutcome.UnknownProject, $"No project with memory matches '{project}'.", null, projects);
-
-        var found = matches[0];
-        var content = await GetContentAsync(caller, found.ProjectId, string.IsNullOrWhiteSpace(path) ? null : path, null, redacted: true, cancellationToken);
-        return content.Failure switch
-        {
-            MemoryFailure.None => new MemoryRead(MemoryReadOutcome.Found, null, content.Value, []),
-            MemoryFailure.Invalid => MemoryRead.Refused(MemoryReadOutcome.Invalid, content.Message!),
-            // The service names the project by its id; the caller knows it by its name.
-            _ => MemoryRead.Refused(MemoryReadOutcome.UnknownFile, content.Message!.Replace(found.ProjectId.ToString(), found.ProjectName, StringComparison.OrdinalIgnoreCase)),
-        };
+        return matches.Count == 0
+            ? (null, new MemoryRead(MemoryReadOutcome.UnknownProject, $"No project with memory matches '{project}'.", null, projects))
+            : (matches[0], null);
     }
 
     // The content with known secrets replaced by markers, and its hash; content with none comes back as it was.
@@ -769,3 +809,8 @@ public sealed record MemoryResult<T>(T? Value, MemoryFailure Failure, string? Me
 
     public static MemoryResult<T> Exists(string message, int currentVersion) => new(default, MemoryFailure.Exists, message, currentVersion);
 }
+
+/// <summary>Memory listed for an agent: each project with its files, or the refusal of the project asked for.</summary>
+/// <param name="Refused">Why the project asked for was not found; <c>null</c> when listed.</param>
+/// <param name="Projects">Each project listed, with its files.</param>
+public sealed record MemoryList(MemoryRead? Refused, IReadOnlyList<(MemoryProjectSummary Summary, MemoryProjectFiles Files)> Projects);

@@ -103,9 +103,11 @@ builder.Services.AddScoped<AccessTokenService>();
 builder.Services.AddScoped<SkillPushService>();
 builder.Services.AddScoped<SkillQueryService>();
 builder.Services.AddScoped<SkillChangeService>();
+builder.Services.AddScoped<SkillWriteService>();
 builder.Services.AddScoped<AgentPushService>();
 builder.Services.AddScoped<AgentQueryService>();
 builder.Services.AddScoped<AgentChangeService>();
+builder.Services.AddScoped<AgentWriteService>();
 builder.Services.AddScoped<ClusterService>();
 builder.Services.AddScoped<SnapshotService>();
 
@@ -136,6 +138,7 @@ if (!builder.Environment.IsEnvironment("Testing") &&
 builder.Services.AddScoped<ProjectService>();
 builder.Services.AddScoped<TranscriptProjects>();
 builder.Services.AddScoped<MemoryService>();
+builder.Services.AddScoped<MemoryWriteService>();
 builder.Services.AddScoped<IFolderFilings, TranscriptFolderFilings>();
 builder.Services.AddScoped<IDomainEventHandler<ProjectRemoteAttached>, RefileShallowClones>();
 builder.Services.AddScoped<IDomainEventHandler<FolderLinkChanged>, RefileLinkedFolder>();

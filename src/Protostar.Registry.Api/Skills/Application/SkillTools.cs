@@ -1,0 +1,147 @@
+using System.ComponentModel;
+using System.Text;
+using System.Text.Json.Nodes;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+using Protostar.Registry.Api.Mcp;
+
+namespace Protostar.Registry.Api.Skills;
+
+/// <summary>The skill tools of the MCP endpoint (ADR 0007): each maps its arguments to <see cref="SkillQueryService"/> or <see cref="SkillWriteService"/> and shapes the answer.</summary>
+[McpServerToolType]
+public sealed class SkillTools
+{
+    private const string ScopeHelp =
+        "When the name is both a global and a project skill, pass global: true for the global one, or project for a project one.";
+
+    private static readonly WriteProblems Problems = new(
+        SkillProblemTypes.StaleVersion, SkillProblemTypes.UnknownSkill, SkillProblemTypes.AmbiguousSkill, SkillProblemTypes.NameTaken,
+        SkillProblemTypes.Deleted, SkillProblemTypes.Renamed);
+
+    private readonly SkillQueryService _queries;
+    private readonly SkillWriteService _writes;
+
+    public SkillTools(SkillQueryService queries, SkillWriteService writes)
+    {
+        _queries = queries;
+        _writes = writes;
+    }
+
+    [McpServerTool(Name = "list_skills", Title = "List skills", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("List the developer's skills in the registry, global and of every project, or of one project: each with name, projectId and project " +
+        "(absent for a global skill), version (the current one), description, updatedAt and fileCount. Read one with get_skill.")]
+    public async Task<CallToolResult> ListSkillsAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("Only this project's skills: its id, or text in its name.")] string? project = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (skills, refused) = await _queries.ListAsync(McpEndpoint.Caller(context), project, cancellationToken);
+        if (refused is not null)
+            return WriteResult.ProjectRefusal(refused);
+        return ToolResult.Ok(ToolResult.Fitted("skills", [.. skills.Select(s => (JsonNode)new JsonObject
+        {
+            ["name"] = s.Name, ["projectId"] = s.ProjectId, ["project"] = s.ProjectName, ["version"] = s.Version, ["description"] = s.Description,
+            ["updatedAt"] = s.UpdatedAt, ["fileCount"] = s.FileCount,
+        })]));
+    }
+
+    [McpServerTool(Name = "get_skill", Title = "Read a skill", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Read one of the developer's skills as the registry has it, with secrets redacted as [redacted:<type>]: name, projectId, project, " +
+        "version, description, pushedAt, files (every file's path, size and whether it is binary) and the text of one file, SKILL.md unless path " +
+        "names another. " + ScopeHelp + " To change it, pass this version to edit_skill as base_version.")]
+    public async Task<CallToolResult> GetSkillAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The skill's name, as list_skills shows it.")] string name,
+        [Description("The skill's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("True for the global skill of that name, never a project one. Not given with project. Defaults to false.")] bool global = false,
+        [Description("The version to read. The current one when left out.")] int? version = null,
+        [Description("The file whose text to return, relative to the skill's root. SKILL.md when left out.")] string? path = null,
+        CancellationToken cancellationToken = default)
+    {
+        var read = await _queries.ReadAsync(McpEndpoint.Caller(context), name, project, global, version, path, cancellationToken);
+        if (read.Content is not { } content)
+            return FindRefusal(read.Find);
+
+        var file = read.File!;
+        return ToolResult.Ok(ToolResult.Cut(
+            new JsonObject
+            {
+                ["name"] = content.Name, ["projectId"] = content.ProjectId, ["project"] = read.Find.Skill!.ProjectName, ["version"] = content.Version,
+                ["description"] = content.Description, ["pushedAt"] = content.PushedAt,
+                ["files"] = new JsonArray([.. content.Files.Select(f => (JsonNode)new JsonObject { ["path"] = f.Path, ["size"] = f.Size, ["binary"] = f.Binary })]),
+                ["path"] = file.Path, ["content"] = Encoding.UTF8.GetString(file.Content),
+            },
+            "content",
+            ToolResult.MaxChars));
+    }
+
+    [McpServerTool(Name = "create_skill", Title = "Create a skill", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Create a new skill in the registry from its files, global or in a project, as version 1. SKILL.md is required: front matter with " +
+        "name (the same as name) and description, then the instructions. Refused when the name is in use in that scope, or was deleted or renamed " +
+        "away (its name stays reserved). Text containing [redacted: is refused: it comes only from a redacted read. Machines get the skill on their next sync.")]
+    public async Task<CallToolResult> CreateSkillAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The skill's name.")] string name,
+        [Description("The skill's files, each { path, text }, path relative to the skill's root with / separators. SKILL.md is required.")] IReadOnlyList<SkillFileArgument> files,
+        [Description("The project to create it in: its id, or text in its name. A global skill when left out.")] string? project = null,
+        CancellationToken cancellationToken = default)
+    {
+        var write = await _writes.CreateAsync(
+            McpEndpoint.Caller(context), name, project, files?.Select(f => new SkillTextFile(f.Path, f.Text)).ToList(), cancellationToken);
+        return WriteResult.From(write, Problems);
+    }
+
+    [McpServerTool(Name = "edit_skill", Title = "Edit a skill", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Edit one file of one of the developer's skills, making a new version; every other file is carried over. Give base_version (the " +
+        "version get_skill showed) and edits: replacements, each old_text found exactly once in the text get_skill returned. Secrets you saw as " +
+        "[redacted:...] are kept as they are stored: an old_text may not cover a marker, and new text may not contain [redacted:. content replaces " +
+        "the whole file instead, only when it holds no redacted secret. A changed name: line is refused; use rename_skill. Refused when the skill " +
+        "changed since base_version: read it again. " + ScopeHelp)]
+    public async Task<CallToolResult> EditSkillAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The skill's name.")] string name,
+        [Description("The version the edit was made on, from get_skill.")] int base_version,
+        [Description("Replacements, each { old_text, new_text }, all matched in the text as read. Not given with content.")] IReadOnlyList<EditArgument>? edits = null,
+        [Description("The whole new text of the file. Only for a file with no [redacted:...] marker. Not given with edits.")] string? content = null,
+        [Description("The file to edit, relative to the skill's root. SKILL.md when left out.")] string? path = null,
+        [Description("The skill's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("True for the global skill of that name. Not given with project. Defaults to false.")] bool global = false,
+        CancellationToken cancellationToken = default)
+    {
+        var write = await _writes.EditAsync(
+            McpEndpoint.Caller(context), name, project, global, base_version, path, WriteResult.Replacements(edits), content, cancellationToken);
+        return WriteResult.From(write, Problems);
+    }
+
+    [McpServerTool(Name = "rename_skill", Title = "Rename a skill", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Rename one of the developer's skills, keeping its versions, and store its SKILL.md with the new name: line as the next version. " +
+        "The old name stays reserved, so no machine's old copy brings it back; machines rename their copies on their next sync. " + ScopeHelp)]
+    public async Task<CallToolResult> RenameSkillAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The skill's name now.")] string name,
+        [Description("The name it takes.")] string new_name,
+        [Description("The skill's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("True for the global skill of that name. Not given with project. Defaults to false.")] bool global = false,
+        CancellationToken cancellationToken = default) =>
+        WriteResult.From(await _writes.RenameAsync(McpEndpoint.Caller(context), name, project, global, new_name, cancellationToken), Problems);
+
+    private static CallToolResult FindRefusal(SkillFind find) => find.Outcome switch
+    {
+        SkillFindOutcome.Invalid => ToolResult.Invalid(find.Message!),
+        SkillFindOutcome.Ambiguous => ToolResult.Problem(
+            SkillProblemTypes.AmbiguousSkill, find.Message!, StatusCodes.Status409Conflict,
+            new JsonObject
+            {
+                ["skills"] = new JsonArray([.. find.Candidates.Select(s => (JsonNode)new JsonObject
+                {
+                    ["name"] = s.Name, ["projectId"] = s.ProjectId, ["project"] = s.ProjectName, ["version"] = s.Version,
+                })]),
+            }),
+        _ => ToolResult.Problem(SkillProblemTypes.UnknownSkill, find.Message!, StatusCodes.Status404NotFound),
+    };
+}
+
+/// <summary>One file of a skill as <c>create_skill</c> takes it.</summary>
+public sealed record SkillFileArgument(
+    [property: Description("The path relative to the skill's root, with / separators, for example SKILL.md or reference/api.md.")] string? Path,
+    [property: Description("The file's text.")] string? Text);

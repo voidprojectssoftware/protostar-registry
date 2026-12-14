@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
+using Protostar.Registry.Api.Projects;
 using Protostar.Registry.Api.Search;
 
 namespace Protostar.Registry.Api.Agents;
@@ -11,8 +12,26 @@ namespace Protostar.Registry.Api.Agents;
 public sealed class AgentQueryService
 {
     private readonly RegistryDbContext _db;
+    private readonly ProjectService _projects;
 
-    public AgentQueryService(RegistryDbContext db) => _db = db;
+    public AgentQueryService(RegistryDbContext db, ProjectService projects)
+    {
+        _db = db;
+        _projects = projects;
+    }
+
+    /// <summary>The caller's agents, of every project or of the one <paramref name="project"/> names (its id, or text in its name).</summary>
+    /// <returns>The agents, or the refusal of <paramref name="project"/> when it names none or several.</returns>
+    public async Task<(IReadOnlyList<AgentSummary> Agents, ProjectFind? Refused)> ListAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(project))
+            return (await ListAsync(caller, new AgentListFilter(IncludeProjects: true), cancellationToken), null);
+
+        var found = await _projects.FindAsync(caller, project, cancellationToken);
+        return found.Project is { } match
+            ? (await ListAsync(caller, new AgentListFilter(ProjectId: match.ProjectId), cancellationToken), null)
+            : ([], found);
+    }
 
     /// <summary>The agents <paramref name="caller"/> has pushed that <paramref name="filter"/> selects, with their current versions, ordered by name.</summary>
     public async Task<IReadOnlyList<AgentSummary>> ListAsync(RegistryCaller caller, AgentListFilter filter, CancellationToken cancellationToken)
@@ -94,14 +113,34 @@ public sealed class AgentQueryService
     public async Task<AgentRead> ReadAsync(
         RegistryCaller caller, string? name, string? project, bool personal, int? version, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(name))
-            return AgentRead.Refused(AgentReadOutcome.Invalid, "name is required: an agent's name from search with kind agent.");
         if (version is < 1)
             return AgentRead.Refused(AgentReadOutcome.Invalid, "version must be 1 or more.");
+        var find = await FindAsync(caller, name, project, personal, cancellationToken);
+        if (find.Agent is not { } agent)
+            return new AgentRead(find.Outcome, find.Message, null, null, find.Candidates);
+
+        var content = await GetContentAsync(caller, agent.ProjectId, agent.Name, version, redacted: true, cancellationToken);
+        return content is null
+            ? AgentRead.Refused(AgentReadOutcome.NotFound, $"Your agent '{agent.Name}' has no version {version}.")
+            : new AgentRead(AgentReadOutcome.Found, null, content, agent.ProjectName, []);
+    }
+
+    /// <summary>One of the caller's agents found by name as an agent asks for it, or why it was not found.</summary>
+    /// <param name="name">The agent's exact name.</param>
+    /// <param name="project">The agent's project: its id, or text in its name; <c>null</c> when the name alone says which agent.</param>
+    /// <param name="personal">Only the personal agent of that name; not given with <paramref name="project"/>.</param>
+    /// <remarks>
+    /// The registry never picks between scopes (ADR 0005): a name that is both a personal and a project agent, or in several
+    /// projects, comes back with the candidates. This was the CLI's local MCP server's rule (ADR 0007, story 10.2).
+    /// </remarks>
+    public async Task<AgentFind> FindAsync(RegistryCaller caller, string? name, string? project, bool personal, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return AgentFind.Refused(AgentReadOutcome.Invalid, "name is required: an agent's name from list_agents or search with kind agent.");
         name = name.Trim();
         project = string.IsNullOrWhiteSpace(project) ? null : project.Trim();
         if (personal && project is not null)
-            return AgentRead.Refused(AgentReadOutcome.Invalid, "Give personal or project, not both: personal: true reads the personal agent, project a project's.");
+            return AgentFind.Refused(AgentReadOutcome.Invalid, "Give personal or project, not both: personal: true is the personal agent, project a project's.");
 
         var named = (await ListAsync(caller, new AgentListFilter(IncludeProjects: true), cancellationToken))
             .Where(a => string.Equals(a.Name, name, StringComparison.Ordinal)).ToList();
@@ -112,22 +151,16 @@ public sealed class AgentQueryService
         if (matches.Count == 0)
         {
             var where = personal ? " among your personal agents" : project is null ? "" : $" in a project matching '{project}'";
-            return AgentRead.Refused(AgentReadOutcome.NotFound, $"You have no agent named '{name}'{where}. Use search with kind agent to find one.");
-        }
-        if (matches.Count > 1)
-        {
-            return new AgentRead(
-                AgentReadOutcome.Ambiguous,
-                $"More than one of your agents is named '{name}'. Call get_agent again with one candidate's arguments: personal: true " +
-                "for the personal agent, or project set to a project agent's projectId.",
-                null, null, matches);
+            return AgentFind.Refused(AgentReadOutcome.NotFound, $"You have no agent named '{name}'{where}. Use list_agents, or search with kind agent, to find one.");
         }
 
-        var agent = matches[0];
-        var content = await GetContentAsync(caller, agent.ProjectId, agent.Name, version, redacted: true, cancellationToken);
-        return content is null
-            ? AgentRead.Refused(AgentReadOutcome.NotFound, $"Your agent '{name}' has no version {version}.")
-            : new AgentRead(AgentReadOutcome.Found, null, content, agent.ProjectName, []);
+        return matches.Count > 1
+            ? new AgentFind(
+                AgentReadOutcome.Ambiguous,
+                $"More than one of your agents is named '{name}'. Call again with one candidate's arguments: personal: true " +
+                "for the personal agent, or project set to a project agent's projectId.",
+                null, matches)
+            : new AgentFind(AgentReadOutcome.Found, null, matches[0], []);
     }
 
     /// <summary>The names <paramref name="caller"/> deleted or renamed away that <paramref name="filter"/> selects, ordered by name.</summary>
@@ -216,3 +249,12 @@ public sealed record AgentVersionContent(
 /// <param name="Versions">Each version's content hash under this name (<see cref="AgentTombstone.Versions"/>).</param>
 public sealed record AgentRemoval(
     string Name, Guid? ProjectId, int LastVersion, string? RenamedTo, DateTimeOffset RemovedAt, IReadOnlyList<RemovedAgentVersion> Versions);
+
+/// <summary>One of the caller's agents found by name, or why it was not found.</summary>
+/// <param name="Message">For a refusal, why, in words.</param>
+/// <param name="Agent">The agent found, for <see cref="AgentReadOutcome.Found"/>.</param>
+/// <param name="Candidates">For <see cref="AgentReadOutcome.Ambiguous"/>, the agents of that name.</param>
+public sealed record AgentFind(AgentReadOutcome Outcome, string? Message, AgentSummary? Agent, IReadOnlyList<AgentSummary> Candidates)
+{
+    public static AgentFind Refused(AgentReadOutcome outcome, string message) => new(outcome, message, null, []);
+}

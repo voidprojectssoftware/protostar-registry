@@ -144,6 +144,39 @@ public sealed class ProjectService
         : machineId == Guid.Empty ? "machineId is required: the id of the machine the folder is on."
         : facts.Problem("facts");
 
+    /// <summary>The caller's project <paramref name="project"/> names, by its id or by text in its name, as an agent names one.</summary>
+    /// <remarks>
+    /// The rule get_memory reads by (ADR 0007, story 10.2), over every project of the caller: an id matches exactly; anything
+    /// else is text in the name, ignoring case, and when it matches several projects one whose whole name it is wins. Otherwise
+    /// the matches come back to choose from. <c>.</c> is refused: it means the folder the CLI runs in, which the registry cannot see.
+    /// </remarks>
+    public async Task<ProjectFind> FindAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(project))
+            return new ProjectFind(ProjectFindOutcome.Invalid, null, "project is required: a project id or text in its name.", []);
+        project = project.Trim();
+        if (project == ".")
+            return new ProjectFind(ProjectFindOutcome.Invalid, null, "project '.' means the folder the CLI runs in, which the registry cannot see: give the project's id or text in its name.", []);
+
+        var ownerId = caller.UserId;
+        var all = await _db.Projects.AsNoTracking().Where(p => p.OwnerId == ownerId)
+            .Select(p => new ProjectChoice(p.Id, p.Name)).ToListAsync(cancellationToken);
+        var matches = Guid.TryParse(project, out var id)
+            ? all.Where(p => p.ProjectId == id).ToList()
+            : all.Where(p => p.Name.Contains(project, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count > 1)
+        {
+            var exact = matches.Where(p => string.Equals(p.Name, project, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (exact.Count != 1)
+                return new ProjectFind(ProjectFindOutcome.Ambiguous, null, $"'{project}' matches more than one of your projects. Give its id.", matches);
+            matches = exact;
+        }
+
+        return matches.Count == 0
+            ? new ProjectFind(ProjectFindOutcome.Unknown, null, $"None of your projects matches '{project}'.", all.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList())
+            : new ProjectFind(ProjectFindOutcome.Found, matches[0], null, []);
+    }
+
     /// <summary>Replaces the stand-in for a harness memory folder with <paramref name="replacementId"/>, now that the folder is placed (ADR 0008).</summary>
     /// <param name="ownerId">The caller.</param>
     /// <param name="standIn">The stand-in's identity (<see cref="ProjectIdentity.ForHarnessFolder"/>).</param>
@@ -457,3 +490,27 @@ public interface IFolderFilings
     /// <summary>The projects transcripts from the identity's machine and folder are filed under.</summary>
     Task<IReadOnlyCollection<Guid>> ProjectsOfFolderAsync(Guid ownerId, ProjectIdentity identity, CancellationToken cancellationToken);
 }
+
+/// <summary>What <see cref="ProjectService.FindAsync"/> found.</summary>
+public enum ProjectFindOutcome
+{
+    Found,
+
+    /// <summary>The argument was missing or names the CLI's own folder.</summary>
+    Invalid,
+
+    /// <summary>No project matches; <see cref="ProjectFind.Choices"/> lists every one of the caller's.</summary>
+    Unknown,
+
+    /// <summary>The text matches several projects and is none's whole name; <see cref="ProjectFind.Choices"/> lists them.</summary>
+    Ambiguous,
+}
+
+/// <summary>A project found by id or name, or why none was.</summary>
+/// <param name="Project">The project found, for <see cref="ProjectFindOutcome.Found"/>.</param>
+/// <param name="Message">For a refusal, why, in words.</param>
+/// <param name="Choices">The projects to choose from, for <see cref="ProjectFindOutcome.Unknown"/> and <see cref="ProjectFindOutcome.Ambiguous"/>.</param>
+public sealed record ProjectFind(ProjectFindOutcome Outcome, ProjectChoice? Project, string? Message, IReadOnlyList<ProjectChoice> Choices);
+
+/// <summary>One of the caller's projects, by id and name.</summary>
+public sealed record ProjectChoice(Guid ProjectId, string Name);

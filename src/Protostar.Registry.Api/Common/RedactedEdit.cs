@@ -182,3 +182,28 @@ public static class RedactedEdit
         return line;
     }
 }
+
+/// <summary>Problem <c>type</c> URIs for a write through a redacted read (ADR 0007), the same for skills, agents and memory.</summary>
+public static class RedactedEditProblemTypes
+{
+    /// <summary>An <c>old_text</c> is not in the text read (status <c>409</c>).</summary>
+    public const string TextNotFound = "https://protostar.dev/problems/edit-text-not-found";
+
+    /// <summary>An <c>old_text</c> is in the text read more than once (status <c>409</c>).</summary>
+    public const string TextAmbiguous = "https://protostar.dev/problems/edit-text-ambiguous";
+
+    /// <summary>An <c>old_text</c> covers part of a <c>[redacted:...]</c> marker (status <c>409</c>).</summary>
+    public const string TouchesSecret = "https://protostar.dev/problems/edit-touches-redacted";
+
+    /// <summary>New text holds <c>[redacted:</c>; the title names the file and line (status <c>400</c>).</summary>
+    public const string Placeholder = "https://protostar.dev/problems/redacted-placeholder";
+
+    /// <summary>A whole-content edit of a text with redacted secrets (status <c>409</c>).</summary>
+    public const string WholeContentOverSecret = "https://protostar.dev/problems/whole-content-over-redacted";
+
+    /// <summary>The file is not UTF-8 text (status <c>400</c>).</summary>
+    public const string NotText = "https://protostar.dev/problems/not-text";
+
+    /// <summary>An edit changed an item's <c>name:</c>, which only a rename may (status <c>400</c>).</summary>
+    public const string NameChanged = "https://protostar.dev/problems/name-changed";
+}

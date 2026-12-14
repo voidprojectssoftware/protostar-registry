@@ -47,6 +47,18 @@ public sealed class AgentPushService
         return await PushAsync(caller.UserId, read.Project, files[0].RelativePath, files[0].Content, read.BaseVersion, read.PushedFrom, cancellationToken);
     }
 
+    /// <summary>Pushes one agent file for <paramref name="caller"/> into one of their projects by id, or as a personal agent, from no machine's folder.</summary>
+    /// <param name="caller">Who pushes; the agent's creator. Its machine, when its credential names one, is kept on a new version.</param>
+    /// <param name="projectId">The caller's project, already found; <c>null</c> for a personal agent.</param>
+    /// <param name="relativePath">The file's path relative to the agents folder.</param>
+    /// <param name="content">The file's bytes.</param>
+    /// <param name="baseVersion">The version the content was edited from, 0 for a new agent.</param>
+    /// <param name="cancellationToken">Cancels the push.</param>
+    /// <remarks>How the registry's own writes (MCP's create and edit, ADR 0007) push, as <see cref="SkillPushService.PushToAsync"/>.</remarks>
+    public Task<AgentPushResult> PushToAsync(
+        RegistryCaller caller, Guid? projectId, string relativePath, byte[] content, int baseVersion, CancellationToken cancellationToken) =>
+        PushAsync(caller.UserId, null, relativePath, content, baseVersion, caller.MachineId, cancellationToken, projectId);
+
     /// <summary>Pushes one agent file for <paramref name="creatorId"/> (the authenticated caller).</summary>
     /// <param name="creatorId">The authenticated caller.</param>
     /// <param name="project">The project folder a project agent lives in; <c>null</c> for a personal agent.</param>
@@ -57,7 +69,7 @@ public sealed class AgentPushService
     /// <param name="cancellationToken">Cancels the push.</param>
     private async Task<AgentPushResult> PushAsync(
         Guid creatorId, ProjectFolderRequest? project, string relativePath, byte[] content, int? baseVersion, Guid? pushedFrom,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Guid? knownProjectId = null)
     {
         if (!RelativePath.TryCreate(relativePath, out var path))
             return AgentPushResult.Failed(null, AgentPushError.InvalidPath, $"Invalid file path: '{relativePath}'.");
@@ -79,7 +91,7 @@ public sealed class AgentPushService
         var resolution = project is null
             ? null
             : await _projects.ResolveAsync(creatorId, ProjectIdentity.From(project.MachineId, project.Facts), cancellationToken);
-        var projectId = resolution?.ProjectId;
+        var projectId = resolution?.ProjectId ?? knownProjectId;
 
         var agent = await _db.Agents
             .Include(a => a.CurrentVersion)
