@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.11.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.10.0...v0.11.0) (2026-12-14)
+
+
+### Features
+
+* **api:** cluster, project and machine tools over MCP ([#130](https://github.com/voidprojectssoftware/protostar-registry/issues/130)) ([#158](https://github.com/voidprojectssoftware/protostar-registry/issues/158)) ([25c3659](https://github.com/voidprojectssoftware/protostar-registry/commit/25c36596f8703c012d75d020707aa126fce1fb01))
+* **api:** configuration tools over MCP, with one diff for both clients ([#131](https://github.com/voidprojectssoftware/protostar-registry/issues/131)) ([#178](https://github.com/voidprojectssoftware/protostar-registry/issues/178)) ([5a5f3ac](https://github.com/voidprojectssoftware/protostar-registry/commit/5a5f3ac0f1f6604356e3c1028962077a6f0152ea))
+* **api:** delete previews and destructive MCP tools with confirm ([#134](https://github.com/voidprojectssoftware/protostar-registry/issues/134)) ([#165](https://github.com/voidprojectssoftware/protostar-registry/issues/165)) ([4a05dbc](https://github.com/voidprojectssoftware/protostar-registry/commit/4a05dbc908839653869adc30fc2cfaf2d083dcaf))
+* **api:** every memory file has its own id, at /v1/memories/{id} ([#155](https://github.com/voidprojectssoftware/protostar-registry/issues/155)) ([#162](https://github.com/voidprojectssoftware/protostar-registry/issues/162)) ([e0b60fc](https://github.com/voidprojectssoftware/protostar-registry/commit/e0b60fc39a02d3ebcc4f862172858774f8de3be7))
+* **api:** named configurations, versioned like agents, with a configuration as a diff side (protostar-cli[#214](https://github.com/voidprojectssoftware/protostar-registry/issues/214)) ([#166](https://github.com/voidprojectssoftware/protostar-registry/issues/166)) ([52a3aff](https://github.com/voidprojectssoftware/protostar-registry/commit/52a3aff9a9ed91c6f66e21a12bb54e8458dbf2d1))
+
 ## [0.10.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.9.0...v0.10.0) (2026-12-14)
 
 
