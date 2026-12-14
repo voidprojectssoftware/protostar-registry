@@ -1,4 +1,4 @@
-# 0009. Telemetry: one trace per action, from the CLI through the registry, with correlated structured logs
+# 0011. Telemetry: one trace per action, from the CLI through the registry, with correlated structured logs
 
 - **Status:** Accepted 2026-12-14. The direction is the owner's (protostar-cli#252); the owner answered the three
   questions on 2026-12-14, recorded on protostar-cli#252 and in "Owner decisions" below.
