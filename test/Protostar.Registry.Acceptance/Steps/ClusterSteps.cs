@@ -134,14 +134,6 @@ public sealed class ClusterSteps
             await CreatedAsync(Alice.Http.PostAsJsonAsync("/v1/configurations", new { name, baseVersion = 0, document = MachineSnapshotSteps.Document(model) }));
     }
 
-    [When("alice renames the configuration {string} to {string}")]
-    public async Task RenameConfiguration(string name, string newName) =>
-        Assert.Equal(HttpStatusCode.OK, (await RenameAsync("configurations", name, newName)).StatusCode);
-
-    [When("alice deletes the configuration {string}")]
-    public async Task DeleteConfiguration(string name) =>
-        Assert.Equal(HttpStatusCode.NoContent, (await Alice.Http.DeleteAsync($"/v1/configurations/{name}")).StatusCode);
-
     [When("two machines add the configurations {string} and {string} to {string} at the same time, {int} times over")]
     public async Task AddConfigurationsAtTheSameTime(string first, string second, string cluster, int rounds)
     {
