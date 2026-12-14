@@ -73,6 +73,8 @@ public sealed class CapabilitySteps
             ["delete-preview"] = UseDeletePreviewAsync,
             ["sync-state"] = UseSyncStateAsync,
             ["project-names"] = UseProjectNamesAsync,
+            ["skill-versions"] = UseSkillVersionsAsync,
+            ["agent-versions"] = UseAgentVersionsAsync,
         };
     }
 
@@ -518,6 +520,26 @@ public sealed class CapabilitySteps
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         var listed = await user.GetJsonAsync("/v1/configurations");
         Assert.Equal("global", Assert.Single(listed["configurations"]!.AsArray())!["name"]!.GetValue<string>());
+    }
+
+    private static async Task UseSkillVersionsAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSkillAsync("probe", baseVersion: 0), HttpStatusCode.Created);
+        await AssertStatusAsync(user.PushSkillAsync("probe", baseVersion: 1), HttpStatusCode.Created);
+        var history = await user.GetJsonAsync("/v1/skills/probe/versions");
+        var versions = history["versions"]!.AsArray().Select(v => (v!["change"]!.GetValue<string>(), v["version"]!.GetValue<int>())).ToList();
+        Assert.Equal([("edited", 2), ("created", 1)], versions);
+        await AssertStatusAsync(user.Http.GetAsync("/v1/skills/probe/files?version=1"), HttpStatusCode.OK);
+    }
+
+    private static async Task UseAgentVersionsAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushAgentAsync("probe", baseVersion: 0), HttpStatusCode.Created);
+        await AssertStatusAsync(user.PushAgentAsync("probe", baseVersion: 1), HttpStatusCode.Created);
+        var history = await user.GetJsonAsync("/v1/agents/probe/versions");
+        var versions = history["versions"]!.AsArray().Select(v => (v!["change"]!.GetValue<string>(), v["version"]!.GetValue<int>())).ToList();
+        Assert.Equal([("edited", 2), ("created", 1)], versions);
+        await AssertStatusAsync(user.Http.GetAsync("/v1/agents/probe/content?version=1"), HttpStatusCode.OK);
     }
 
     private static async Task UseMemoryStandInAsync(RegistryUser user)
