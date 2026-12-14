@@ -295,6 +295,17 @@ internal static class ApiCapabilities
     /// </summary>
     public const string ProjectNames = "project-names";
 
+    /// <summary>
+    /// The versions of a skill, newest first: <c>GET /v1/skills/{name}/versions</c> with <c>projectId</c> as for downloads. Each entry
+    /// has <c>change</c> (<c>created</c>, <c>edited</c>, <c>renamed</c> with <c>from</c> and <c>to</c>, or <c>deleted</c>), <c>version</c>,
+    /// <c>at</c>, <c>contentHash</c>, <c>machine</c> (<c>id</c> and <c>name</c>) and <c>contentAvailable</c>; a version with it downloads
+    /// by number from <c>/files</c>. A name deleted and not taken since answers <c>deleted: true</c> with what its tombstone kept.
+    /// </summary>
+    public const string SkillVersions = "skill-versions";
+
+    /// <summary>The versions of an agent, newest first: <c>GET /v1/agents/{name}/versions</c>, answered as for <see cref="SkillVersions"/>; a version downloads from <c>/content</c>.</summary>
+    public const string AgentVersions = "agent-versions";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -324,5 +335,6 @@ internal static class ApiCapabilities
         DeletePreview,
         SyncState,
         ProjectNames,
+        SkillVersions, AgentVersions,
     ];
 }

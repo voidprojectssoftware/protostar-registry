@@ -83,6 +83,23 @@ public static class AgentEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        group.MapGet("/{name}/versions", GetVersionsAsync)
+            .AllowReadOnlyTokens()
+            .WithName("ListAgentVersions")
+            .WithSummary("List an agent's versions")
+            .WithDescription(
+                "Lists the versions of the caller's agent, newest first, with what each entry did in `change`: `created` (the first " +
+                "version), `edited`, `renamed` (from `from` to `to`; the agent keeps its versions, so `version` is the one current then) or " +
+                "`deleted`. A version has `version`, `at` (its push time), `contentHash` (as the list reports it) and `machine` (`id`, and " +
+                "`name` when it is one of the caller's registered machines; null when the pushing client did not say). Omit `projectId` " +
+                "for the personal agent of that name. Every version with `contentAvailable` can be downloaded by its number. For a name deleted " +
+                "and not taken since, `deleted` is true and the history is what the registry kept: the delete, then each version's number " +
+                "and content hash with no time, machine or content. Renames are read from the names remembered in `removed`, so a name " +
+                "another agent has taken since is no longer listed. 404 when the caller has no agent of that name and never deleted one.")
+            .Produces<VersionHistoryResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         group.MapPost("/{name}/rename", RenameAsync)
             .WithName("RenameAgent")
             .WithSummary("Rename an agent")
@@ -208,6 +225,22 @@ public static class AgentEndpoints
         return Results.Ok(new AgentContentResponse(
             content.Name, content.ProjectId, content.Version, content.Description, content.Path, content.ContentHash, content.PushedAt,
             content.Redacted, content.Size, content.Content));
+    }
+
+    private static async Task<IResult> GetVersionsAsync(
+        string name, [FromQuery] Guid? projectId, ClaimsPrincipal user, AgentQueryService queries, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var history = await queries.GetHistoryAsync(caller, projectId, name, cancellationToken);
+        if (history is null)
+        {
+            var agent = projectId is { } p ? $"agent '{name}' in project {p}" : $"personal agent '{name}'";
+            return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: $"You have no {agent}.", type: AgentProblemTypes.UnknownAgent);
+        }
+
+        return Results.Ok(VersionHistoryResponse.From(history));
     }
 
     private static async Task<IResult> RenameAsync(
