@@ -1,0 +1,111 @@
+using System.ComponentModel;
+using System.Text.Json.Nodes;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+using Protostar.Registry.Api.Mcp;
+
+namespace Protostar.Registry.Api.Clusters;
+
+/// <summary>The cluster tools of the MCP endpoint (ADR 0007): each maps its arguments to <see cref="ClusterService"/> and shapes the answer as the HTTP API does.</summary>
+/// <remarks>Deleting a cluster is <c>delete_cluster</c>, a destructive tool that story 10.11 (registry#134) adds with its <c>confirm</c> argument.</remarks>
+[McpServerToolType]
+public sealed class ClusterTools
+{
+    private const string ClusterShape =
+        "A cluster is id, name, createdAt, and its members as skills, agents and projects, each with id and current name. A project stands " +
+        "for everything in it: its skills, agents and memory.";
+
+    private readonly ClusterService _clusters;
+
+    public ClusterTools(ClusterService clusters) => _clusters = clusters;
+
+    [McpServerTool(Name = "list_clusters", Title = "List clusters", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("List the developer's clusters by name: named groups of personal skills, personal agents and projects, which a machine can " +
+        "sync on its own. " + ClusterShape)]
+    public async Task<CallToolResult> ListClustersAsync(RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken = default) =>
+        ToolResult.Ok(ToolResult.Fitted("clusters", [.. (await _clusters.ListAsync(McpEndpoint.Caller(context), cancellationToken)).Select(Record)]));
+
+    [McpServerTool(Name = "get_cluster", Title = "Read a cluster", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Read one of the developer's clusters with its members. " + ClusterShape)]
+    public async Task<CallToolResult> GetClusterAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The cluster's name.")] string name,
+        CancellationToken cancellationToken = default) =>
+        Answer(await _clusters.GetAsync(McpEndpoint.Caller(context), name, cancellationToken));
+
+    [McpServerTool(Name = "create_cluster", Title = "Create a cluster", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Create an empty cluster; fill it with add_to_cluster. Refused when the developer already has a cluster of that name.")]
+    public async Task<CallToolResult> CreateClusterAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("1 to 64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not 'all'.")] string name,
+        CancellationToken cancellationToken = default) =>
+        Answer(await _clusters.CreateAsync(McpEndpoint.Caller(context), name, cancellationToken));
+
+    [McpServerTool(Name = "rename_cluster", Title = "Rename a cluster", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Rename one of the developer's clusters. Its id and members stay. Refused when a cluster of the new name exists.")]
+    public async Task<CallToolResult> RenameClusterAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The cluster's name now.")] string name,
+        [Description("The name it takes, by the rules of create_cluster.")] string new_name,
+        CancellationToken cancellationToken = default) =>
+        Answer(await _clusters.RenameAsync(McpEndpoint.Caller(context), name, new_name, cancellationToken));
+
+    [McpServerTool(Name = "add_to_cluster", Title = "Add items to a cluster", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Add personal skills, personal agents or projects to one of the developer's clusters. Every item is added or none is. An " +
+        "item already in it is reported in unchanged. A project's own skill or agent cannot be added: add its project, which the refusal " +
+        "offers. A name that fits more than one item, or none, is refused with the candidates it may mean, each with kind, id, name and " +
+        "nameIsUnique (when false, name it by its id). Answers the cluster afterwards, changed and unchanged.")]
+    public async Task<CallToolResult> AddToClusterAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The cluster's name.")] string cluster,
+        [Description("The items to add, each { name, kind }.")] IReadOnlyList<ClusterItemText?> items,
+        CancellationToken cancellationToken = default) =>
+        Change(await _clusters.AddAsync(McpEndpoint.Caller(context), cluster, items, cancellationToken));
+
+    [McpServerTool(Name = "remove_from_cluster", Title = "Remove items from a cluster", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Remove members from one of the developer's clusters; the items themselves are not touched. Names are looked up among the " +
+        "members, and one that names no member is reported in unchanged. A name that fits more than one member is refused with the " +
+        "candidates. Every item is removed or none is. Answers the cluster afterwards, changed and unchanged.")]
+    public async Task<CallToolResult> RemoveFromClusterAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The cluster's name.")] string cluster,
+        [Description("The items to remove, each { name, kind }.")] IReadOnlyList<ClusterItemText?> items,
+        CancellationToken cancellationToken = default) =>
+        Change(await _clusters.RemoveAsync(McpEndpoint.Caller(context), cluster, items, cancellationToken));
+
+    private static JsonObject Record(ClusterView cluster) => ToolResult.Node(ClusterResponse.From(cluster)).AsObject();
+
+    private static CallToolResult Answer(ClusterResult result) => result.Cluster is { } cluster ? ToolResult.Ok(Record(cluster)) : Refusal(result);
+
+    private static CallToolResult Change(ClusterResult result) => result.Cluster is { } cluster
+        ? ToolResult.Ok(new JsonObject
+        {
+            ["cluster"] = Record(cluster),
+            ["changed"] = ToolResult.Node(result.Changed.Select(i => new ClusterItemName(i.Kind, i.Name)).ToList()),
+            ["unchanged"] = ToolResult.Node(result.Unchanged.Select(i => new ClusterItemName(i.Kind, i.Name)).ToList()),
+        })
+        : Refusal(result);
+
+    // The HTTP API's problem for the same failure, with the item and its candidates when one item was refused.
+    private static CallToolResult Refusal(ClusterResult result)
+    {
+        var message = result.Message!;
+        var extra = result.Item is { } item
+            ? new JsonObject
+            {
+                ["item"] = ToolResult.Node(new ClusterItemName(item.Kind, item.Name)),
+                ["candidates"] = ToolResult.Node(result.Candidates.Select(c => new ClusterCandidateResponse(c.Item.Kind, c.Item.Id, c.Item.Name, c.NameIsUnique)).ToList()),
+            }
+            : null;
+        return result.Error switch
+        {
+            ClusterError.NotFound => ToolResult.Problem(ClusterProblemTypes.UnknownCluster, message, StatusCodes.Status404NotFound),
+            ClusterError.NameTaken => ToolResult.Problem(ClusterProblemTypes.NameTaken, message, StatusCodes.Status409Conflict),
+            ClusterError.ItemAmbiguous => ToolResult.Problem(ClusterProblemTypes.ItemAmbiguous, message, StatusCodes.Status409Conflict, extra),
+            ClusterError.ItemInProject => ToolResult.Problem(ClusterProblemTypes.ItemInProject, message, StatusCodes.Status409Conflict, extra),
+            ClusterError.ItemNotFound => ToolResult.Problem(ClusterProblemTypes.UnknownItem, message, StatusCodes.Status404NotFound, extra),
+            ClusterError.UnknownOwner => ToolResult.Problem(McpProblemTypes.SignInRequired, message, StatusCodes.Status401Unauthorized),
+            _ => ToolResult.Invalid(message),
+        };
+    }
+}
