@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.12.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.11.0...v0.12.0) (2026-12-14)
+
+
+### Features
+
+* **api:** a cluster carries one named configuration (protostar-cli[#215](https://github.com/voidprojectssoftware/protostar-registry/issues/215)) ([#186](https://github.com/voidprojectssoftware/protostar-registry/issues/186)) ([ee25588](https://github.com/voidprojectssoftware/protostar-registry/commit/ee25588252d04e52dcf4164e20820a510fa4c747))
+* **api:** every transcript and machine snapshot has its own id, and a guard keeps every returned resource carrying one ([#156](https://github.com/voidprojectssoftware/protostar-registry/issues/156)) ([#183](https://github.com/voidprojectssoftware/protostar-registry/issues/183)) ([edcfa6f](https://github.com/voidprojectssoftware/protostar-registry/commit/edcfa6f1d0ae3779856e352ef9207df093b72f44))
+* **api:** every version records where it came from ([#164](https://github.com/voidprojectssoftware/protostar-registry/issues/164)) ([#190](https://github.com/voidprojectssoftware/protostar-registry/issues/190)) ([066948c](https://github.com/voidprojectssoftware/protostar-registry/commit/066948c8b2abf1ab97e4ac81d72fecc9697cc196))
+* **api:** linking a folder to a project carries its memory, merging same-path files ([#160](https://github.com/voidprojectssoftware/protostar-registry/issues/160)) ([#169](https://github.com/voidprojectssoftware/protostar-registry/issues/169)) ([5f5b1c0](https://github.com/voidprojectssoftware/protostar-registry/commit/5f5b1c038a96ec59ebccfc8986ff7a5f6fe1dd93))
+* **api:** list the versions of a skill or an agent ([#167](https://github.com/voidprojectssoftware/protostar-registry/issues/167)) ([#184](https://github.com/voidprojectssoftware/protostar-registry/issues/184)) ([342d6d1](https://github.com/voidprojectssoftware/protostar-registry/commit/342d6d1ec3f058dce94e70a2c1cb1f02f1034cce))
+* **api:** move one memory file to another project by its id ([#161](https://github.com/voidprojectssoftware/protostar-registry/issues/161)) ([#177](https://github.com/voidprojectssoftware/protostar-registry/issues/177)) ([47c7e49](https://github.com/voidprojectssoftware/protostar-registry/commit/47c7e49897e5d230d7891717216ccef2e3d208f9))
+* **api:** projects have a short name a person chooses, unique per owner ([#163](https://github.com/voidprojectssoftware/protostar-registry/issues/163)) ([#176](https://github.com/voidprojectssoftware/protostar-registry/issues/176)) ([20d49dd](https://github.com/voidprojectssoftware/protostar-registry/commit/20d49dd086fabd7718348d3e1d4fe1905943516a))
+* **api:** the registry answers a skill or agent copy's sync state ([#132](https://github.com/voidprojectssoftware/protostar-registry/issues/132)) ([#180](https://github.com/voidprojectssoftware/protostar-registry/issues/180)) ([4b2ba79](https://github.com/voidprojectssoftware/protostar-registry/commit/4b2ba79f8f9b0537cad30be7c70538d95dd3be41))
+* **telemetry:** a span in every service method endpoints and tools call, with protostar attributes and the architecture check ([#170](https://github.com/voidprojectssoftware/protostar-registry/issues/170)) ([#188](https://github.com/voidprojectssoftware/protostar-registry/issues/188)) ([eeb751a](https://github.com/voidprojectssoftware/protostar-registry/commit/eeb751ae61736cb84716acdc1cd7a9506bf9dd73))
+* **telemetry:** object store spans through TracedBlobStore, and source-generated, content-free logs ([#171](https://github.com/voidprojectssoftware/protostar-registry/issues/171), [#172](https://github.com/voidprojectssoftware/protostar-registry/issues/172)) ([#189](https://github.com/voidprojectssoftware/protostar-registry/issues/189)) ([923b761](https://github.com/voidprojectssoftware/protostar-registry/commit/923b761d8be17409182dcdcb3c2dc6d9632f1b9b))
+
 ## [0.11.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.10.0...v0.11.0) (2026-12-14)
 
 
