@@ -50,7 +50,7 @@ public sealed class McpSteps : IAsyncDisposable
     private List<(string Tool, string Class)> _classified = [];
     private CallToolResult? _last;
     private string? _session;
-    private Guid _project;
+    internal Guid ProjectId;
     private readonly List<string> _pages = [];
 
     public McpSteps(RegistryScenario scenario, AccessTokenSteps tokens)
@@ -59,7 +59,7 @@ public sealed class McpSteps : IAsyncDisposable
         _tokens = tokens;
     }
 
-    private McpClient Client => _client ?? throw new InvalidOperationException("The agent has not connected in this scenario.");
+    internal McpClient Client => _client ?? throw new InvalidOperationException("The agent has not connected in this scenario.");
 
     public async ValueTask DisposeAsync()
     {
@@ -116,14 +116,21 @@ public sealed class McpSteps : IAsyncDisposable
             Assert.Equal((tool, Problems + "read-only-access-token"), (tool, Problem(await CallWithPlaceholdersAsync(tool))));
     }
 
-    // Each required argument gets a placeholder (every required argument of these tools is text), which is enough to get past
-    // authorization to the tool's own answer.
-    private async Task<CallToolResult> CallWithPlaceholdersAsync(string tool)
+    // Each required argument gets a placeholder of its schema's type, which is enough to get past authorization to the tool's own answer.
+    internal async Task<CallToolResult> CallWithPlaceholdersAsync(string tool)
     {
         var schema = _tools.Single(t => t.Name == tool).JsonSchema;
         var required = schema.TryGetProperty("required", out var names) ? names.EnumerateArray().Select(n => n.GetString()!) : [];
-        return await Client.CallToolAsync(tool, required.ToDictionary(n => n, object? (_) => "placeholder"));
+        return await Client.CallToolAsync(tool, required.ToDictionary(n => n, n => Placeholder(schema.GetProperty("properties").GetProperty(n))));
     }
+
+    private static object? Placeholder(JsonElement property) =>
+        (property.TryGetProperty("type", out var type) ? type.ToString() : "") switch
+        {
+            "integer" => 1,
+            "array" => Array.Empty<object>(),
+            _ => "placeholder",
+        };
 
     [When("the agent calls the write tool")]
     public async Task WhenTheAgentCallsTheWriteTool() => _last = await Client.CallToolAsync(ProbeWriteTool.Name);
@@ -169,7 +176,7 @@ public sealed class McpSteps : IAsyncDisposable
 
     [Given("{word} has backed up memory {string} in the project {string} saying {string}")]
     public async Task GivenMemory(string login, string path, string project, string content) =>
-        _project = await _scenario.User(login).PushMemoryAsync(RegistryUser.GitFolder($"/home/{login}/src/{project}", RegistryUser.NewCommit()), path, content);
+        ProjectId = await _scenario.User(login).PushMemoryAsync(RegistryUser.GitFolder($"/home/{login}/src/{project}", RegistryUser.NewCommit()), path, content);
 
     [Given("{word} has backed up the sessions {string} and {string}")]
     public async Task GivenTheSessions(string login, string first, string second)
@@ -260,7 +267,7 @@ public sealed class McpSteps : IAsyncDisposable
     public async Task ThenGetMemoryReads(string project, string path)
     {
         var memory = await OkAsync("get_memory", new() { ["project"] = project });
-        Assert.Equal(_project, memory["projectId"]!.GetValue<Guid>());
+        Assert.Equal(ProjectId, memory["projectId"]!.GetValue<Guid>());
         Assert.Contains(project, memory["project"]!.GetValue<string>());
         var file = Assert.Single(memory["files"]!.AsArray())!.AsObject();
         AssertFields(file, MemoryFileFields, "path", "version", "machineId", "content");
@@ -355,7 +362,7 @@ public sealed class McpSteps : IAsyncDisposable
 
     [Then("get_memory for alice's project is refused with problem {string}")]
     public async Task ThenAlicesMemoryIsRefused(string problem) =>
-        Assert.Equal(Problems + problem, Problem(await Client.CallToolAsync("get_memory", new Dictionary<string, object?> { ["project"] = _project.ToString() })));
+        Assert.Equal(Problems + problem, Problem(await Client.CallToolAsync("get_memory", new Dictionary<string, object?> { ["project"] = ProjectId.ToString() })));
 
     [Then("get_agent {string} is refused with problem {string}")]
     public async Task ThenGetAgentIsRefused(string name, string problem) =>
@@ -421,14 +428,14 @@ public sealed class McpSteps : IAsyncDisposable
 
     // ── helpers ───────────────────────────────────────────────────────────────────
 
-    private async Task<JsonObject> OkAsync(string tool, Dictionary<string, object?> arguments)
+    internal async Task<JsonObject> OkAsync(string tool, Dictionary<string, object?> arguments)
     {
         var result = await Client.CallToolAsync(tool, arguments);
         Assert.True(result.IsError is not true, $"{tool} failed: {result.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text}");
         return RegistryMcp.Json(result);
     }
 
-    private static string? Problem(CallToolResult result) =>
+    internal static string? Problem(CallToolResult result) =>
         result.IsError is true ? RegistryMcp.Json(result)["type"]?.GetValue<string>() : null;
 
     // Every field of `record` is one the CLI's record has, and each of `present` is there.
