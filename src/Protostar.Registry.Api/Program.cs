@@ -192,6 +192,7 @@ builder.Services.AddScoped<MemoryService>();
 builder.Services.AddScoped<MemoryWriteService>();
 builder.Services.AddScoped<MemoryDeleteService>();
 builder.Services.AddScoped<IFolderFilings, TranscriptFolderFilings>();
+builder.Services.AddScoped<IFolderMemory, MemoryFollowsLinkedFolder>();
 builder.Services.AddScoped<IDomainEventHandler<ProjectRemoteAttached>, RefileShallowClones>();
 builder.Services.AddScoped<IDomainEventHandler<FolderLinkChanged>, RefileLinkedFolder>();
 builder.Services.AddScoped<IDomainEventHandler<ProjectReplaced>, FollowReplacedProject>();

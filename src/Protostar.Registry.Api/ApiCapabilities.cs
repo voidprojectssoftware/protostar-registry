@@ -315,6 +315,16 @@ internal static class ApiCapabilities
     /// </summary>
     public const string ClusterConfigurations = "cluster-configurations";
 
+    /// <summary>
+    /// Linking a folder to a project carries its memory (registry#160): every memory file of a project that was the folder's alone,
+    /// otherwise those no other folder holds. A file at a path the target already has is merged into the target's file by the
+    /// stand-in rules (ADR 0008), and the moved file's id then reads it. The link answer lists <c>movedMemory</c> and
+    /// <c>mergedMemory</c> (each <c>id</c> and <c>path</c>). An unlink moves no memory back. A pushed file may carry the <c>id</c>
+    /// the client last synced it as; when that is not the file's own id (it was merged and renumbered), its <c>baseVersion</c> is
+    /// ignored, as for a file new there.
+    /// </summary>
+    public const string MemoryFollowsLink = "memory-follows-link";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -346,5 +356,6 @@ internal static class ApiCapabilities
         ProjectNames,
         SkillVersions, AgentVersions,
         ClusterConfigurations,
+        MemoryFollowsLink,
     ];
 }

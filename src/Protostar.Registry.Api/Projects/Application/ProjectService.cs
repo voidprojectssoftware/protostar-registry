@@ -21,12 +21,14 @@ public sealed class ProjectService
     private readonly RegistryDbContext _db;
     private readonly IFolderFilings _filings;
     private readonly IDomainEventDispatcher _events;
+    private readonly IFolderMemory _memory;
 
-    public ProjectService(RegistryDbContext db, IFolderFilings filings, IDomainEventDispatcher events)
+    public ProjectService(RegistryDbContext db, IFolderFilings filings, IDomainEventDispatcher events, IFolderMemory memory)
     {
         _db = db;
         _filings = filings;
         _events = events;
+        _memory = memory;
     }
 
     /// <summary>Finds or creates the project for <paramref name="identity"/>, and attaches the keys it should carry.</summary>
@@ -596,8 +598,9 @@ public sealed class ProjectService
     /// <summary>Links the folder of <paramref name="identity"/> to the project <paramref name="target"/> names exactly (<see cref="NamedAsync"/>).</summary>
     /// <remarks>
     /// Replaces any link the folder had. The folder's transcripts move with it (<see cref="FolderLinkChanged"/>),
-    /// and so do its project skills and agents (<see cref="FolderMove"/>), in the same save as the link. If the target
-    /// already has a skill (or an agent) of a name the folder would bring, nothing changes and the clash is reported.
+    /// and so do its project skills and agents (<see cref="FolderMove"/>) and its memory files (<see cref="IFolderMemory"/>),
+    /// in the same save as the link. If the target already has a skill (or an agent) of a name the folder would bring,
+    /// nothing changes and the clash is reported. A memory file at a path the target already has is merged, never refused.
     /// </remarks>
     private async Task<ProjectLinkResult> LinkAsync(Guid ownerId, ProjectIdentity identity, string target, CancellationToken cancellationToken)
     {
@@ -608,16 +611,19 @@ public sealed class ProjectService
         var now = DateTimeOffset.UtcNow;
         var match = await MatchAsync(ownerId, identity, cancellationToken);
         var following = FolderContents.None;
+        (Guid Id, bool All)? memoryFrom = null;
         if (match.ProjectId is { } fromId && fromId != project.Id)
         {
             var from = await LoadAsync(fromId, cancellationToken);
             following = await FollowingAsync(from, identity.FolderKey, cancellationToken);
+            // Before the keys change: whether the project is the folder's alone decides which memory goes.
+            memoryFrom = (from.Id, from.StandsOnlyFor(identity.FolderKey));
             if (match.RecognisedBy == ProjectRecognition.Link)
                 from.Unlink(identity.FolderKey, now);
         }
 
         project.Link(identity.FolderKey, now);
-        return await MoveAndSaveAsync(ProjectLinkOutcome.Linked, ownerId, identity, following, project, cancellationToken);
+        return await MoveAndSaveAsync(ProjectLinkOutcome.Linked, ownerId, identity, following, project, cancellationToken, memoryFrom);
     }
 
     /// <summary>Unlinks the folder of <paramref name="identity"/>: back to where it would belong on its own, or, if it already is there by a shared key, apart.</summary>
@@ -673,10 +679,12 @@ public sealed class ProjectService
     /// One <c>SaveChanges</c> is one transaction, so a link never lands with half its skills or agents moved. A clash
     /// found here leaves the tracked changes unsaved; one that a concurrent push creates after the check fails the
     /// (creator, project, name) unique index, which rolls back the same way. Skills and agents are checked against their
-    /// own tables: a skill and an agent may share a name.
+    /// own tables: a skill and an agent may share a name. Memory moves only on a link (<paramref name="memoryFrom"/>): an unlink
+    /// leaves it where the link put it, since merged files cannot be told apart again.
     /// </remarks>
     private async Task<ProjectLinkResult> MoveAndSaveAsync(
-        ProjectLinkOutcome outcome, Guid ownerId, ProjectIdentity identity, FolderContents following, Project? to, CancellationToken cancellationToken)
+        ProjectLinkOutcome outcome, Guid ownerId, ProjectIdentity identity, FolderContents following, Project? to, CancellationToken cancellationToken,
+        (Guid Id, bool All)? memoryFrom = null)
     {
         if (following.Skills.Count > 0)
         {
@@ -708,6 +716,10 @@ public sealed class ProjectService
             FolderMove.Move(following.Agents, to!, identity.FolderKey);
         }
 
+        var memory = memoryFrom is { } m
+            ? await _memory.MoveAsync(ownerId, m.Id, m.All, identity.FolderKey, to!.Id, cancellationToken)
+            : FolderMemoryMoved.None;
+
         try
         {
             await _db.SaveChangesRacingAndDispatchAsync(_events, cancellationToken);
@@ -718,6 +730,10 @@ public sealed class ProjectService
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
+            if (!following.Any)
+                return ProjectLinkResult.Fail(
+                    ProjectLinkFailure.ChangedMeanwhile,
+                    "Nothing changed: a memory file was pushed to the destination while this folder was moving. Run it again.");
             return following.Agents.Count == 0
                 ? ProjectLinkResult.Fail(
                     ProjectLinkFailure.SkillNameClash,
@@ -729,7 +745,7 @@ public sealed class ProjectService
 
         var movedSkills = following.Skills.Select(s => s.Name).Order(StringComparer.Ordinal).ToList();
         var movedAgents = following.Agents.Select(a => a.Name).Order(StringComparer.Ordinal).ToList();
-        return ProjectLinkResult.Ok(outcome, await ShowAsync(ownerId, identity, cancellationToken), movedSkills, movedAgents);
+        return ProjectLinkResult.Ok(outcome, await ShowAsync(ownerId, identity, cancellationToken), movedSkills, movedAgents) with { Memory = memory };
     }
 
     /// <summary>Creates the project a folder would get from its first backup, for skills and agents to go back to when there is none.</summary>
@@ -893,6 +909,8 @@ public enum ProjectLinkFailure
 
     /// <summary>The new project an unlink makes lost its name to another made at the same moment; nothing changed.</summary>
     Busy,
+    /// <summary>Something the folder would bring was created in the destination while the link was being made; nothing changed.</summary>
+    ChangedMeanwhile,
 }
 
 /// <summary>The result of a link or unlink: the outcome, where the folder belongs now and which skills and agents moved with it, or why it failed.</summary>
@@ -909,6 +927,9 @@ public sealed record ProjectLinkResult(
 
     /// <summary>For <see cref="ProjectLinkFailure.UnknownFolder"/> and <see cref="ProjectLinkFailure.AmbiguousFolder"/>, the known folders it may have meant.</summary>
     public IReadOnlyList<KnownFolder> Folders { get; init; } = [];
+
+    /// <summary>The memory files that moved with the folder on a link, and those merged into the destination's file at the same path.</summary>
+    public FolderMemoryMoved Memory { get; init; } = FolderMemoryMoved.None;
 }
 
 /// <summary>The project skills and agents that go with a folder when it is linked or unlinked (<see cref="FolderMove.Following"/>).</summary>
@@ -936,6 +957,30 @@ public interface IFolderFilings
     /// <summary>The identity of <paramref name="folder"/> on <paramref name="machineId"/>, from the facts its latest backed-up session sent; <c>null</c> when no session came from it.</summary>
     Task<ProjectIdentity?> IdentityOfFolderAsync(Guid ownerId, Guid machineId, string folder, CancellationToken cancellationToken);
 }
+
+/// <summary>Moves a folder's memory files with it when it is linked to another project: the port the Memory feature fills (registry#160).</summary>
+/// <remarks>Keeps Projects free of any dependency on Memory, as <see cref="IFolderFilings"/> does for Sessions.</remarks>
+public interface IFolderMemory
+{
+    /// <summary>Moves the memory of <paramref name="from"/> that goes with the folder into <paramref name="toProjectId"/>, tracked but not saved.</summary>
+    /// <param name="ownerId">The owner of both projects.</param>
+    /// <param name="from">The project the folder is leaving.</param>
+    /// <param name="all">Whether every file of <paramref name="from"/> goes (the project was the folder's alone), or only those no other folder holds.</param>
+    /// <param name="folderKey">The folder, <c>&lt;machine id&gt;:&lt;path&gt;</c>.</param>
+    /// <param name="toProjectId">The project the folder now belongs to.</param>
+    /// <param name="cancellationToken">Cancels the lookups.</param>
+    /// <remarks>The caller saves, in the same transaction as the link, so a link never lands with half its memory moved.</remarks>
+    Task<FolderMemoryMoved> MoveAsync(Guid ownerId, Guid from, bool all, string folderKey, Guid toProjectId, CancellationToken cancellationToken);
+}
+
+/// <summary>The memory files a link moved: those the destination had no file at the path for, and those merged into the destination's file at the same path.</summary>
+public sealed record FolderMemoryMoved(IReadOnlyList<MovedMemoryFile> Moved, IReadOnlyList<MovedMemoryFile> Merged)
+{
+    public static readonly FolderMemoryMoved None = new([], []);
+}
+
+/// <summary>One memory file a link moved or merged: its id now (the destination file's, for a merge) and its path.</summary>
+public sealed record MovedMemoryFile(Guid Id, string Path);
 
 /// <summary>A folder on one of the owner's machines that sessions were backed up from.</summary>
 /// <param name="MachineId">The machine.</param>

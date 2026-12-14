@@ -76,6 +76,7 @@ public sealed class CapabilitySteps
             ["skill-versions"] = UseSkillVersionsAsync,
             ["agent-versions"] = UseAgentVersionsAsync,
             ["cluster-configurations"] = UseClusterConfigurationsAsync,
+            ["memory-follows-link"] = UseMemoryFollowsLinkAsync,
         };
     }
 
@@ -556,6 +557,22 @@ public sealed class CapabilitySteps
         var problem = (await second.Content.ReadFromJsonAsync<JsonObject>())!;
         Assert.Equal("https://protostar.dev/problems/cluster-configuration-taken", problem["type"]!.GetValue<string>());
         Assert.Equal("global", problem["configuration"]!["name"]!.GetValue<string>());
+    }
+
+    private static async Task UseMemoryFollowsLinkAsync(RegistryUser user)
+    {
+        var target = await user.PushMemoryAsync(RegistryUser.GitFolder("/home/alice/src/demo", RegistryUser.NewCommit()), "MEMORY.md", "repo index");
+        var folder = RegistryUser.PlainFolder("/home/alice/notes");
+        await user.PushMemoryAsync(folder, "MEMORY.md", "notes index");
+        var id = (await user.GetJsonAsync($"/v1/memory/{target}"))["files"]![0]!["id"]!.GetValue<Guid>();
+
+        var linked = await AssertStatusAsync(
+            user.Http.PostAsJsonAsync("/v1/projects/link", new { machineId = await user.EnsureMachineAsync(), facts = folder, project = target.ToString() }),
+            HttpStatusCode.OK);
+        Assert.Empty(linked["movedMemory"]!.AsArray());
+        var merged = Assert.Single(linked["mergedMemory"]!.AsArray())!;
+        Assert.Equal((id, "MEMORY.md"), (merged["id"]!.GetValue<Guid>(), merged["path"]!.GetValue<string>()));
+        Assert.Equal(2, (await user.GetJsonAsync($"/v1/memories/{id}"))["versions"]!.AsArray().Count);
     }
 
     private static async Task UseMemoryStandInAsync(RegistryUser user)

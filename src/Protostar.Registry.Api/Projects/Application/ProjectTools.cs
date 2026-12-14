@@ -18,7 +18,8 @@ public sealed class ProjectTools
     private const string FolderHelp =
         "A folder is named by its machine (id or name) and its path, as list_projects shows them; only a folder a session was backed up " +
         "from can be named. The folder's sessions move with it, and so do its project skills and agents; when the destination already " +
-        "has one of the same name, nothing changes.";
+        "has one of the same name, nothing changes. On a link its memory files move too, a file at a path the destination already has " +
+        "merging into that file; an unlink moves no memory back.";
 
     private readonly ProjectService _projects;
 
@@ -56,8 +57,8 @@ public sealed class ProjectTools
 
     [McpServerTool(Name = "link_project", Title = "Link a folder to a project", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Link a folder on one of the developer's machines to a project, so it belongs to that project until unlinked: for a fork " +
-        "or a folder outside git the registry filed apart. " + FolderHelp + " Answers outcome, the project the folder belongs to now, and " +
-        "movedSkills and movedAgents.")]
+        "or a folder outside git the registry filed apart. " + FolderHelp + " Answers outcome, the project the folder belongs to now, " +
+        "movedSkills, movedAgents, and movedMemory and mergedMemory (each file's id and path; a merged MEMORY.md may need tidying).")]
     public async Task<CallToolResult> LinkProjectAsync(
         RequestContext<CallToolRequestParams> context,
         [Description("The folder's machine: its id, or its name.")] string machine,
@@ -99,6 +100,7 @@ public sealed class ProjectTools
             ProjectLinkFailure.UnknownProject => ToolResult.Problem(MemoryProblemTypes.UnknownProject, message, StatusCodes.Status404NotFound, projects),
             ProjectLinkFailure.AmbiguousProject => ToolResult.Problem(MemoryProblemTypes.AmbiguousProject, message, StatusCodes.Status409Conflict, projects),
             ProjectLinkFailure.SkillNameClash or ProjectLinkFailure.AgentNameClash => ToolResult.Problem(ProjectProblemTypes.NameClash, message, StatusCodes.Status409Conflict),
+            ProjectLinkFailure.ChangedMeanwhile => ToolResult.Problem(ProjectProblemTypes.ChangedMeanwhile, message, StatusCodes.Status409Conflict),
             ProjectLinkFailure.UnknownFolder => ToolResult.Problem(ProjectProblemTypes.UnknownFolder, message, StatusCodes.Status404NotFound, folders),
             ProjectLinkFailure.AmbiguousFolder => ToolResult.Problem(ProjectProblemTypes.AmbiguousFolder, message, StatusCodes.Status409Conflict, folders),
             _ => ToolResult.Invalid(message),
