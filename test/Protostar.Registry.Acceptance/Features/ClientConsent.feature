@@ -111,7 +111,7 @@ Feature: Connecting an MCP client the registry did not seed, with a consent page
       Given a running registry that serves claude.ai's metadata document
       And the user "alice" is signed in
       When a client with the id "<client id>" starts signing "alice" in
-      Then the sign-in is refused with 400 "invalid_client" in the browser
+      Then the sign-in is refused with 401 "invalid_client" in the browser
       And the registry fetched nothing
 
       Examples:
@@ -132,7 +132,7 @@ Feature: Connecting an MCP client the registry did not seed, with a consent page
       And the user "alice" is signed in
       And "https://app.example/client.json" serves <document>
       When a client with the id "https://app.example/client.json" starts signing "alice" in
-      Then the sign-in is refused with 400 "invalid_client" in the browser
+      Then the sign-in is refused with 401 "invalid_client" in the browser
 
       Examples:
         | document                                               |
@@ -164,7 +164,7 @@ Feature: Connecting an MCP client the registry did not seed, with a consent page
       Given a running registry
       And the user "alice" is signed in
       When the CLI starts signing "alice" in with the challenge method "<method>"
-      Then the CLI is sent the error "invalid_request" and no code
+      Then the sign-in is refused with 400 "invalid_request" in the browser
 
       Examples:
         | method |

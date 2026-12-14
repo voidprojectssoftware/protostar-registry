@@ -210,7 +210,6 @@ public sealed partial class ClientConsentSteps
     }
 
     [Then("claude.ai is sent the error {string} and no code")]
-    [Then("the CLI is sent the error {string} and no code")]
     public void ThenErrorSent(string error)
     {
         Assert.True(_last!.StatusCode == HttpStatusCode.Redirect, $"Expected a redirect, got {(int)_last.StatusCode}");
@@ -398,11 +397,11 @@ public sealed partial class ClientConsentSteps
     [Given("{string} serves text that is not JSON")]
     public void GivenNotJson(string url) => _documents.Serve(url, HttpStatusCode.OK, "<html>hello</html>"u8.ToArray());
 
-    [Then("the sign-in is refused with 400 {string} in the browser")]
-    public async Task ThenRefusedInBrowser(string error)
+    [Then("the sign-in is refused with {int} {string} in the browser")]
+    public async Task ThenRefusedInBrowser(int status, string error)
     {
         var body = await _last!.Content.ReadAsStringAsync();
-        Assert.True(_last.StatusCode == HttpStatusCode.BadRequest, $"{(int)_last.StatusCode} {_last.Headers.Location}: {body}");
+        Assert.True((int)_last.StatusCode == status, $"{(int)_last.StatusCode} {_last.Headers.Location}: {body}");
         Assert.Null(_last.Headers.Location);
         Assert.Contains($"error:{error}", body);
     }
