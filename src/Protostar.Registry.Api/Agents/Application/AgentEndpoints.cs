@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Projects;
@@ -104,6 +105,34 @@ public static class AgentEndpoints
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
+
+        group.MapGet("/{name}/delete-preview", PreviewDeleteAsync)
+            .AllowReadOnlyTokens()
+            .WithName("PreviewDeleteAgent")
+            .WithSummary("Say what deleting an agent removes")
+            .WithDescription(
+                "What `DELETE /v1/agents/{name}` would remove, changing nothing: how many versions go, the current one's size, the " +
+                "clusters it leaves, that its name stays reserved, and `confirm`, its full name, which the MCP tool `delete_agent` needs. " +
+                "Omit `projectId` for the personal agent of that name.")
+            .Produces<AgentDeletePreview>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+    }
+
+    /// <summary>Says what deleting the caller's agent removes.</summary>
+    private static async Task<IResult> PreviewDeleteAsync(
+        string name,
+        [FromQuery] Guid? projectId,
+        ClaimsPrincipal user,
+        AgentDeleteService deletes,
+        CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var step = await deletes.PreviewAsync(caller, name, projectId?.ToString(), personal: projectId is null, cancellationToken);
+        return DeletePreviewResults.From(
+            step, find => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: find.Message, type: AgentProblemTypes.UnknownAgent),
+            AgentProblemTypes.UnknownAgent);
     }
 
     private static async Task<IResult> PushAsync(

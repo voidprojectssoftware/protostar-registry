@@ -266,6 +266,15 @@ internal static class ApiCapabilities
     /// </summary>
     public const string Configurations = "configurations";
 
+    /// <summary>
+    /// Every delete says what it removes before it happens (registry#134): <c>GET .../delete-preview</c> for a skill, an agent, a
+    /// memory file (with <c>allVersions</c>), a session and a cluster answers, changing nothing, what the matching <c>DELETE</c> would
+    /// remove and what stays, and <c>confirm</c>, the item's full name, path or whole id. Read-only tokens may read it. The MCP
+    /// endpoint serves the same facts as <c>preview_delete_*</c>, and <c>delete_*</c> deletes one item only when <c>confirm</c> names
+    /// it in full, refusing a prefix with problem <c>delete-not-confirmed</c>.
+    /// </summary>
+    public const string DeletePreview = "delete-preview";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -292,5 +301,6 @@ internal static class ApiCapabilities
         ClientConsents,
         MemoryFileIds,
         Configurations,
+        DeletePreview,
     ];
 }

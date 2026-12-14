@@ -110,8 +110,12 @@ public sealed class McpSteps : IAsyncDisposable
         Assert.Equal(_classified.Select(c => c.Tool).Order(StringComparer.Ordinal), _tools.Select(t => t.Name).Order(StringComparer.Ordinal));
         foreach (var (tool, @class) in _classified)
         {
-            var readable = _tools.Single(t => t.Name == tool).ProtocolTool.Annotations?.ReadOnlyHint == true;
+            var annotations = _tools.Single(t => t.Name == tool).ProtocolTool.Annotations;
+            var readable = annotations?.ReadOnlyHint == true;
             Assert.True(readable == (@class == "read"), $"{tool} is classified {@class} but its readOnlyHint is {readable}.");
+            // The SDK's destructiveHint defaults to true when absent, so every tool states it.
+            var destructive = annotations?.DestructiveHint;
+            Assert.True(destructive == (@class == "destructive"), $"{tool} is classified {@class} but its destructiveHint is {destructive?.ToString() ?? "absent"}.");
         }
     }
 

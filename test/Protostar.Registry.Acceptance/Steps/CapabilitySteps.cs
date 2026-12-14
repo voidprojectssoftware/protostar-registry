@@ -70,6 +70,7 @@ public sealed class CapabilitySteps
             ["client-consents"] = UseClientConsentsAsync,
             ["memory-file-ids"] = UseMemoryFileIdsAsync,
             ["configurations"] = UseConfigurationsAsync,
+            ["delete-preview"] = UseDeletePreviewAsync,
         };
     }
 
@@ -556,6 +557,15 @@ public sealed class CapabilitySteps
         Assert.Empty((await user.GetJsonAsync("/v1/client-consents")).AsArray());
         using var browser = await _scenario.CreateBrowserAsync(user.Login);
         Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/client-consents")).StatusCode);
+    }
+
+    private static async Task UseDeletePreviewAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSkillAsync("probe"), HttpStatusCode.Created);
+        var preview = await user.GetJsonAsync("/v1/skills/probe/delete-preview");
+        Assert.Equal("probe", preview["confirm"]!.GetValue<string>());
+        Assert.Equal(1, preview["versions"]!.GetValue<int>());
+        Assert.Equal(HttpStatusCode.OK, (await user.Http.GetAsync("/v1/skills/probe/files")).StatusCode);
     }
 
     private async Task UseMcpBrowserSignInAsync(RegistryUser user)

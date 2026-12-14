@@ -72,3 +72,20 @@ public static class DeleteProblemTypes
     /// <summary><c>confirm</c> was missing, a prefix, or another name (status <c>400</c>); nothing changed.</summary>
     public const string NotConfirmed = "https://protostar.dev/problems/delete-not-confirmed";
 }
+
+/// <summary>Shapes a delete preview as the HTTP API answers it: <c>200</c> with the preview, or the refusal as problem details.</summary>
+public static class DeletePreviewResults
+{
+    /// <summary>The HTTP answer for <paramref name="step"/>.</summary>
+    /// <param name="step">What the delete service answered.</param>
+    /// <param name="findRefusal">The resource's answer to a lookup that found nothing.</param>
+    /// <param name="notFound">The resource's problem type for an item that is not there.</param>
+    public static IResult From<TFind, TPreview>(DeleteStep<TFind, TPreview> step, Func<TFind, IResult> findRefusal, string notFound)
+        where TPreview : class => step switch
+    {
+        { Preview: { } preview, Refusal: DeleteRefusal.None } => Results.Ok(preview),
+        { Refusal: DeleteRefusal.NotFound } => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: step.Message, type: notFound),
+        { Refusal: DeleteRefusal.None } => findRefusal(step.Find),
+        _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: step.Message),
+    };
+}

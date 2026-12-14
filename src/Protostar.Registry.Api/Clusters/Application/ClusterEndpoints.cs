@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Security.Claims;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Skills;
@@ -70,6 +71,16 @@ public static class ClusterEndpoints
             .WithDescription("Deletes the cluster and none of its members.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status404NotFound);
+        clusters.MapGet("/{name}/delete-preview", PreviewDeleteAsync)
+            .AllowReadOnlyTokens()
+            .WithName("PreviewDeleteCluster")
+            .WithSummary("Say what deleting a cluster removes")
+            .WithDescription(
+                "What `DELETE /v1/clusters/{name}` would remove, changing nothing: the cluster alone, with its members, which stay, and " +
+                $"`confirm`, its name, which the MCP tool `delete_cluster` needs. `404` with problem type `{ClusterProblemTypes.UnknownCluster}` " +
+                "when you have none of that name.")
+            .Produces<ClusterDeletePreview>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
         clusters.MapPost("/{name}/members", AddAsync)
             .WithName("AddClusterMembers")
             .WithSummary("Add items to a cluster")
@@ -121,6 +132,12 @@ public static class ClusterEndpoints
         var result = await service.DeleteAsync(caller, name, cancellationToken);
         return result.Error is null ? Results.NoContent() : ToResult(result);
     }
+
+    private static async Task<IResult> PreviewDeleteAsync(
+        [Description("The cluster's name.")] string name, ClaimsPrincipal user, ClusterService service, CancellationToken cancellationToken) =>
+        RegistryCaller.From(user) is { } caller
+            ? DeletePreviewResults.From(await service.PreviewDeleteAsync(caller, name, cancellationToken), ToResult, ClusterProblemTypes.UnknownCluster)
+            : Results.Unauthorized();
 
     private static Task<IResult> AddAsync(
         [Description("The cluster's name.")] string name, ClusterMembersRequest request, ClaimsPrincipal user, ClusterService service, CancellationToken cancellationToken) =>
