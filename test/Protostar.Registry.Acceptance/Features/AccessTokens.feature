@@ -54,6 +54,10 @@ Feature: A container signs in with an access token
       | POST   | /v1/clusters/{name}/rename                   | write     |
       | GET    | /v1/machines                                 | read      |
       | PUT    | /v1/machines/{machineId:guid}                | write     |
+      | GET    | /v1/memories                                 | read      |
+      | GET    | /v1/memories/{id:guid}                       | read      |
+      | PUT    | /v1/memories/{id:guid}                       | write     |
+      | DELETE | /v1/memories/{id:guid}                       | write     |
       | GET    | /v1/memory                                   | read      |
       | POST   | /v1/memory                                   | write     |
       | GET    | /v1/memory/{projectId:guid}                  | read      |

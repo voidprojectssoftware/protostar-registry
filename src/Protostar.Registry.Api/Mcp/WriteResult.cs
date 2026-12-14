@@ -31,6 +31,8 @@ public static class WriteResult
                 [nameField] = written.Name, ["projectId"] = written.ProjectId, ["project"] = written.ProjectName, ["version"] = written.Version,
                 ["change"] = written.Change,
             };
+            if (written.Id is { } id)
+                answer["id"] = id;
             if (write.Message is { } note)
                 answer["note"] = note;
             return ToolResult.Ok(answer);

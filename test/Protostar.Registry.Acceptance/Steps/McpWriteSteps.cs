@@ -23,6 +23,7 @@ public sealed class McpWriteSteps
     private readonly List<string> _seen = [];
     private CallToolResult? _last;
     private string? _before;
+    private Guid _memoryId;
 
     public McpWriteSteps(RegistryScenario scenario, McpSteps mcp)
     {
@@ -172,7 +173,32 @@ public sealed class McpWriteSteps
         Assert.Equal((version, text), (file["version"]!.GetValue<int>(), file["content"]!.GetValue<string>()));
     }
 
-    [Then("get_memory for {string} shows {string} and never the token")]
+    [When("the agent notes the id list_memory gives {string} in {string}")]
+    public async Task WhenTheAgentNotesTheId(string path, string project)
+    {
+        var listed = Assert.Single((await OkAsync("list_memory", new() { ["project"] = project }))["projects"]!.AsArray())!;
+        _memoryId = listed["files"]!.AsArray().Single(f => f!["path"]!.GetValue<string>() == path)!["id"]!.GetValue<Guid>();
+    }
+
+    [Then("get_memory by that id reads {string} at version {int} with that id")]
+    public async Task ThenGetMemoryByIdReads(string path, int version)
+    {
+        var file = Assert.Single((await OkAsync("get_memory", new() { ["id"] = _memoryId.ToString() }))["files"]!.AsArray())!;
+        Assert.Equal((_memoryId, path, version), (file["id"]!.GetValue<Guid>(), file["path"]!.GetValue<string>(), file["version"]!.GetValue<int>()));
+    }
+
+    [When("the agent edits the memory file by that id on version {int}, replacing {string} with {string}")]
+    public Task WhenTheAgentEditsMemoryById(int version, string oldText, string newText) =>
+        CallAsync("edit_memory", new() { ["id"] = _memoryId.ToString(), ["base_version"] = version, ["edits"] = Edits(oldText, newText) });
+
+    [Then("the answer carries that id")]
+    public void ThenTheAnswerCarriesTheId() => Assert.Equal(_memoryId, RegistryMcp.Json(_last!)["id"]!.GetValue<Guid>());
+
+    [When("the agent reads memory by that id and the project {string} together")]
+    public Task WhenTheAgentReadsByIdAndProject(string project) =>
+        CallAsync("get_memory", new() { ["id"] = _memoryId.ToString(), ["project"] = project });
+
+    [Then("get_memory for {string} shows {string} and never the token")]    [Then("get_memory for {string} shows {string} and never the token")]
     public async Task ThenGetMemoryShowsTheMarker(string project, string marker)
     {
         var content = Assert.Single((await OkAsync("get_memory", new() { ["project"] = project }))["files"]!.AsArray())!["content"]!.GetValue<string>();

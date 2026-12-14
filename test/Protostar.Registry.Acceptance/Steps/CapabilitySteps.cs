@@ -68,6 +68,7 @@ public sealed class CapabilitySteps
             ["config-diff"] = UseConfigDiffAsync,
             ["mcp-browser-sign-in"] = UseMcpBrowserSignInAsync,
             ["client-consents"] = UseClientConsentsAsync,
+            ["memory-file-ids"] = UseMemoryFileIdsAsync,
         };
     }
 
@@ -491,6 +492,15 @@ public sealed class CapabilitySteps
             ConfigurationDiffSteps.DiffAsync(user, ConfigurationDiffSteps.Stored(machine), ConfigurationDiffSteps.Sent(machine, MachineSnapshotSteps.Document("sonnet"))),
             HttpStatusCode.OK);
         Assert.Equal("changed", Assert.Single(diff["entries"]!.AsArray())!["change"]!.GetValue<string>());
+    }
+
+    private static async Task UseMemoryFileIdsAsync(RegistryUser user)
+    {
+        var projectId = await user.PushMemoryAsync(RegistryUser.GitFolder("/home/alice/src/demo", RegistryUser.NewCommit()), "notes.md", "by id");
+        var id = Assert.Single((await user.GetJsonAsync($"/v1/memory/{projectId}"))["files"]!.AsArray())!["id"]!.GetValue<Guid>();
+        var file = await user.GetJsonAsync($"/v1/memories/{id}?content=true");
+        Assert.Equal((id, "notes.md"), (file["id"]!.GetValue<Guid>(), file["path"]!.GetValue<string>()));
+        Assert.Equal("by id", Encoding.UTF8.GetString(Convert.FromBase64String(file["content"]!["content"]!.GetValue<string>())));
     }
 
     private static async Task UseMemoryStandInAsync(RegistryUser user)

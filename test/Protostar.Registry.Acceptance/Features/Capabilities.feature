@@ -51,6 +51,7 @@ Feature: The registry says which features it serves
       | config-diff              |
       | mcp-browser-sign-in      |
       | client-consents          |
+      | memory-file-ids          |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -98,3 +99,4 @@ Feature: The registry says which features it serves
       | config-diff              |
       | mcp-browser-sign-in      |
       | client-consents          |
+      | memory-file-ids          |

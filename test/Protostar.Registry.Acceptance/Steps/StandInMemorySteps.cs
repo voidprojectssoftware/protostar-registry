@@ -23,6 +23,8 @@ public sealed class StandInMemorySteps
     private (HttpStatusCode Status, JsonObject Body) _pushed;
     private Guid? _standIn;
     private Guid? _repo;
+    // The id each push answered for each path, by the project it was filed under (ADR 0009).
+    private readonly Dictionary<(Guid Project, string Path), Guid> _ids = [];
 
     public StandInMemorySteps(RegistryScenario scenario) => _scenario = scenario;
 
@@ -155,6 +157,41 @@ public sealed class StandInMemorySteps
         Assert.Equal((path, _repo), (hit["path"]!.GetValue<string>(), hit["projectId"]!.GetValue<Guid>()));
     }
 
+    [Then("the stand-in's {string} kept its id, which reads it under the repo's project")]
+    public async Task ThenKeptItsId(string path)
+    {
+        var id = _ids[(_standIn!.Value, path)];
+        var file = await Alice.GetJsonAsync($"/v1/memories/{id}");
+        Assert.Equal((id, _repo!.Value, path), (file["id"]!.GetValue<Guid>(), file["projectId"]!.GetValue<Guid>(), file["path"]!.GetValue<string>()));
+        var listed = (await Alice.GetJsonAsync($"/v1/memory/{_repo}"))["files"]!.AsArray().Single(f => f!["path"]!.GetValue<string>() == path)!;
+        Assert.Equal(id, listed["id"]!.GetValue<Guid>());
+    }
+
+    [Then("the stand-in's {string} id reads the repo's {string}, which answers with its own id")]
+    public async Task ThenAbsorbedIdReadsTheSurvivor(string path, string repoPath)
+    {
+        var (absorbed, survivor) = (_ids[(_standIn!.Value, path)], _ids[(_repo!.Value, repoPath)]);
+        Assert.NotEqual(absorbed, survivor);
+        var file = await Alice.GetJsonAsync($"/v1/memories/{absorbed}?content=true");
+        Assert.Equal((survivor, _repo.Value, repoPath), (file["id"]!.GetValue<Guid>(), file["projectId"]!.GetValue<Guid>(), file["path"]!.GetValue<string>()));
+        Assert.Equal(3, file["versions"]!.AsArray().Count);
+        Assert.Equal(survivor, file["content"]!["id"]!.GetValue<Guid>());
+    }
+
+    [Then("writing to the stand-in's {string} id on version {int} versions the repo's {string}")]
+    public async Task ThenWritingToAbsorbedId(string path, int version, string repoPath)
+    {
+        var response = await Alice.Http.PutAsJsonAsync(
+            $"/v1/memories/{_ids[(_standIn!.Value, path)]}",
+            new { machineId = await MachineAsync("laptop"), content = Encoding.UTF8.GetBytes("written by the old id"), baseVersion = version });
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var written = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal(
+            ("versioned", version + 1, _ids[(_repo!.Value, repoPath)], _repo.Value, repoPath),
+            (written["change"]!.GetValue<string>(), written["version"]!.GetValue<int>(), written["id"]!.GetValue<Guid>(),
+                written["projectId"]!.GetValue<Guid>(), written["path"]!.GetValue<string>()));
+    }
+
     [Then("the push is refused as invalid")]
     public void ThenRefused() => Assert.Equal(HttpStatusCode.BadRequest, _pushed.Status);
 
@@ -183,5 +220,6 @@ public sealed class StandInMemorySteps
             return;
         Assert.True(response.IsSuccessStatusCode, $"Pushing memory answered {(int)response.StatusCode}: {_pushed.Body.ToJsonString()}");
         _synced[(machine, path)] = _pushed.Body["files"]![0]!["version"]!.GetValue<int>();
+        _ids[(ProjectId, path)] = _pushed.Body["files"]![0]!["id"]!.GetValue<Guid>();
     }
 }
