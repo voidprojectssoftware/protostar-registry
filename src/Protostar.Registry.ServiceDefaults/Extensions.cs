@@ -113,6 +113,9 @@ public static class Extensions
         // Before AddOpenTelemetryExporters adds the exporter, so a library exception's message is gone before a record is exported.
         builder.Services.ConfigureOpenTelemetryLoggerProvider(logging => logging.AddProcessor(new ForeignExceptionLogProcessor()));
 
+        // The libraries' own exception events (HttpClient's, Npgsql's) lose a library message as they are recorded.
+        ForeignExceptionSpanEvents.Install();
+
         var serviceName = builder.Configuration["OTEL_SERVICE_NAME"] is { Length: > 0 } configured ? configured : ServiceName;
         builder.Services.AddOpenTelemetry()
             .ConfigureResource(resource => resource.AddService(serviceName, serviceVersion: serviceVersion, autoGenerateServiceInstanceId: false))

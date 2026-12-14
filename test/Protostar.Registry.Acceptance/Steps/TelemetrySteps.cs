@@ -42,6 +42,8 @@ public sealed class TelemetrySteps
     private string? _canary;
     private McpClient? _mcp;
     private string? _mcpToken;
+    private string? _unresolvableHost;
+    private string? _resolverMessage;
 
     public TelemetrySteps(RegistryScenario scenario) => _scenario = scenario;
 
@@ -50,7 +52,14 @@ public sealed class TelemetrySteps
     private CallerSpan Caller => _caller ?? throw new InvalidOperationException("No request in this scenario carried a traceparent.");
 
     [Given("a running registry exporting its telemetry to the collector")]
-    public Task GivenARegistryExportingTelemetry() => _scenario.StartAsync(kestrel: true, settings: new Dictionary<string, string>
+    public Task GivenARegistryExportingTelemetry()
+    {
+        // Before the host starts, so its console logger writes through the capture.
+        CapturedConsole.Install();
+        return _scenario.StartAsync(kestrel: true, settings: ExportingSettings());
+    }
+
+    private static Dictionary<string, string> ExportingSettings() => new()
     {
         // The standard variables, as a deployment sets them (docs/deploy/production.md), here through configuration.
         ["OTEL_EXPORTER_OTLP_ENDPOINT"] = RegistryInfrastructure.CollectorUrl,
@@ -60,7 +69,7 @@ public sealed class TelemetrySteps
         ["OTEL_BLRP_SCHEDULE_DELAY"] = "100",
         // Information, not the suite's Warning: the canary scenario checks every line an operator would ship.
         ["Logging:LogLevel:Default"] = "Information",
-    });
+    };
 
     [AfterScenario(Order = 0)]
     public async Task DisposeMcpAsync()
@@ -262,7 +271,8 @@ public sealed class TelemetrySteps
     public async Task ThenErrorLog()
     {
         var server = await ServerSpanAsync();
-        var collected = await CollectedAsync(c => c.LogsOf(Caller.TraceId).Any(l => l.Severity == "Error"));
+        // Waits for the boundary's record itself: a library's own Error record (EF's failed command) can come first.
+        var collected = await CollectedAsync(c => c.LogsOf(Caller.TraceId).Any(l => l.Severity == "Error" && l.SpanId == server.SpanId));
         var errors = collected.LogsOf(Caller.TraceId).Where(l => l.Severity == "Error").ToList();
         Assert.True(errors.Count > 0, $"No Error log record in trace {Caller.TraceId}. Its records: {string.Join("; ", collected.LogsOf(Caller.TraceId))}");
         Assert.Contains(errors, l => l.SpanId == server.SpanId);
@@ -276,6 +286,132 @@ public sealed class TelemetrySteps
         Assert.Equal("Amazon.S3.Model.NoSuchKeyException", error.Attributes.GetValueOrDefault("exception.type"));
         Assert.True(string.IsNullOrEmpty(error.Attributes.GetValueOrDefault("exception.message")),
             $"The log record carries the library's message: {error.Attributes.GetValueOrDefault("exception.message")}");
+    }
+
+    // ---- library messages (#193) -----------------------------------------------------------------------------------
+
+    [Given("the database refuses every new skill with the canary as its error message")]
+    public async Task GivenDatabaseRefusesSkills()
+    {
+        // A real failure from Postgres: Npgsql's PostgresException then carries the canary as its message (P0001), EF
+        // wraps it in a DbUpdateException, and nothing in the registry handles it, so the push answers 500. The scenario's
+        // own command is not traced: the host's tracer provider listens to Npgsql in the whole process, and this SQL is
+        // the test's, holding the canary on purpose.
+        using var untraced = OpenTelemetry.SuppressInstrumentationScope.Begin();
+        await _scenario.ExecuteAsync($"""
+            CREATE FUNCTION acceptance_refuse_skill() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION '{_canary}'; END $$;
+            CREATE TRIGGER acceptance_refuse_skill BEFORE INSERT ON "Skills" FOR EACH ROW EXECUTE FUNCTION acceptance_refuse_skill();
+            """);
+    }
+
+    [Given("the registry's object store is a host that does not resolve")]
+    public async Task GivenUnresolvableObjectStore()
+    {
+        // .invalid never resolves (RFC 6761), and a fresh name makes the HttpClient's message unique to this run.
+        _unresolvableHost = $"objectstore-{Guid.NewGuid():N}.invalid";
+        try
+        {
+            await Dns.GetHostAddressesAsync(_unresolvableHost);
+            Assert.Fail($"{_unresolvableHost} resolved.");
+        }
+        catch (System.Net.Sockets.SocketException resolving)
+        {
+            // The resolver's own words on this machine ("Name or service not known" with glibc), not a guess at them.
+            _resolverMessage = resolving.Message;
+        }
+
+        await _scenario.StopAsync();
+        var settings = ExportingSettings();
+        settings["ObjectStore:ServiceUrl"] = $"http://{_unresolvableHost}:9000";
+        await _scenario.StartAsync(kestrel: true, settings: settings);
+        await _scenario.SignInAsync("alice");
+    }
+
+    [Then("the trace holds the registry's Client span of the {string} source to that host, with status Error")]
+    public async Task ThenClientSpanToHost(string source)
+    {
+        bool ToHost(CollectedSpan s) => s.Scope == source && s.Kind == "Client" && s["server.address"] == _unresolvableHost;
+        var collected = await CollectedAsync(c => c.Trace(Caller.TraceId).Any(ToHost));
+        var spans = collected.Trace(Caller.TraceId).Where(ToHost).ToList();
+        Assert.True(spans.Count > 0, $"No {source} Client span to {_unresolvableHost}. The trace:\n{Describe(collected)}");
+        Assert.All(spans, s => Assert.Equal("Error", s.Status));
+    }
+
+    [Then("the resolver's message appears nowhere in the trace's spans, events or log records")]
+    public async Task ThenResolverMessageNowhereInTrace()
+    {
+        var collected = await CollectedAsync(c => c.LogsOf(Caller.TraceId).Any(l => l.Severity == "Error"));
+        var message = _resolverMessage!;
+        var leaks = collected.Trace(Caller.TraceId)
+            .Where(s => s.ToString().Contains(message) || s.Events.Any(e => e.Attributes.Values.Any(v => v.Contains(message))))
+            .Select(s => s.Scope + " " + s.Name + ": " + string.Join("; ", s.Events.Select(e => string.Join(", ", e.Attributes))))
+            .Concat(collected.LogsOf(Caller.TraceId)
+                .Where(l => l.Body.Contains(message) || l.Attributes.Values.Any(v => v.Contains(message)))
+                .Select(l => "log: " + l.Body))
+            .ToList();
+        Assert.True(leaks.Count == 0, $"The resolver's message \"{message}\" was exported in:\n{string.Join("\n", leaks)}");
+    }
+
+    [Then("no exported value holds the resolver's message for that host")]
+    public async Task ThenNoResolverMessageForHost()
+    {
+        // The HttpClient's own message names the host, which only this scenario used: "Name or service not known (host:9000)".
+        var needle = $"{_resolverMessage} ({_unresolvableHost}";
+        var collected = await CollectedAsync(_ => true);
+        var hits = collected.Locate(needle);
+        Assert.True(hits.Count == 0, $"\"{needle}\" was exported in:\n{string.Join("\n", hits)}");
+        Assert.DoesNotContain(needle, collected.Raw);
+    }
+
+    [Then("the console wrote an Error line carrying the trace's id")]
+    public async Task ThenConsoleErrorLine()
+    {
+        var traceId = Caller.TraceId.ToHexString();
+        // The console logger writes from its own queue, so the line may come a moment after the response.
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (!ConsoleLinesOfTrace().Any(IsErrorLine) && deadline.Elapsed < TimeSpan.FromSeconds(20))
+            await Task.Delay(100);
+        Assert.True(ConsoleLinesOfTrace().Any(IsErrorLine),
+            $"No Error console line carries trace {traceId}. Its lines:\n{string.Join("\n", ConsoleLinesOfTrace())}");
+
+        static bool IsErrorLine(string line) => line.Contains("\"LogLevel\":\"Error\"", StringComparison.Ordinal);
+    }
+
+    [Then("no console line holds the canary")]
+    public void ThenNoConsoleCanary() => AssertNoConsoleLineHolds(_canary!);
+
+    [Then("no console line holds the resolver's message")]
+    public void ThenNoConsoleResolverMessage()
+    {
+        AssertNoConsoleLineHolds($"{_resolverMessage} ({_unresolvableHost}");
+        var leaks = ConsoleLinesOfTrace().Where(l => l.Contains(_resolverMessage!, StringComparison.Ordinal)).ToList();
+        Assert.True(leaks.Count == 0, $"The console wrote the resolver's message in:\n{string.Join("\n", leaks)}");
+    }
+
+    [Then("the console holds no Information line from the exporter's HttpClient or its resilience pipeline")]
+    public void ThenNoExporterNoise()
+    {
+        // Every export goes through an HttpClient with the standard resilience handler, which at Information writes two
+        // HttpClient lines and a Polly line per export; the shipped levels keep those categories at Warning (#193).
+        var noise = CapturedConsole.Lines
+            .Where(l => l.Contains("\"LogLevel\":\"Information\"", StringComparison.Ordinal)
+                && (l.Contains("\"Category\":\"System.Net.Http.HttpClient.", StringComparison.Ordinal) || l.Contains("\"Category\":\"Polly\"", StringComparison.Ordinal)))
+            .ToList();
+        Assert.True(noise.Count == 0, $"{noise.Count} exporter lines at Information, such as:\n{string.Join("\n", noise.Take(3))}");
+    }
+
+    private static void AssertNoConsoleLineHolds(string needle)
+    {
+        var leaks = CapturedConsole.Lines.Where(l => l.Contains(needle, StringComparison.Ordinal)).ToList();
+        Assert.True(leaks.Count == 0, $"The console wrote \"{needle}\" in:\n{string.Join("\n", leaks)}");
+    }
+
+    /// <summary>The console's JSON lines that carry this scenario's trace id (the formatter writes it in the line's scope).</summary>
+    private IReadOnlyList<string> ConsoleLinesOfTrace()
+    {
+        var traceId = Caller.TraceId.ToHexString();
+        return CapturedConsole.Lines.Where(l => l.Contains(traceId, StringComparison.Ordinal)).ToList();
     }
 
     // ---- canary ----------------------------------------------------------------------------------------------------

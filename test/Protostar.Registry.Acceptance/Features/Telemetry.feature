@@ -85,3 +85,28 @@ Feature: The registry's telemetry: one trace per action, failures findable, no c
     When alice's agent calls "list_skills" inside a span of its own
     Then the trace holds the Server span "tools/call list_skills" under the agent's span
     And the trace holds "SkillQueryService.List" under "tools/call list_skills"
+
+  Scenario: A failing database save is an Error trace with an Error log in it, and the database's message is in neither the export nor the console
+    Given a canary made for this run
+    And the database refuses every new skill with the canary as its error message
+    When alice pushes the skill "refused-by-database" from inside a span of her own
+    Then the push answered 500
+    And the server span of the trace has status Error
+    And an Error log record carries the trace's id and the server span's id
+    And no exported value holds the canary
+    And the console wrote an Error line carrying the trace's id
+    And no console line holds the canary
+    And the console holds no Information line from the exporter's HttpClient or its resilience pipeline
+
+  Scenario: An object store whose host does not resolve is an Error trace with an Error log in it, and the resolver's message is in neither the export nor the console
+    Given the registry's object store is a host that does not resolve
+    And alice has registered the session "11111111-aaaa-4bbb-8ccc-000000000003"
+    When alice appends a chunk to that session from inside a span of her own
+    Then the append answered 500
+    And the server span of the trace has status Error
+    And the trace holds the registry's Client span of the "System.Net.Http" source to that host, with status Error
+    And an Error log record carries the trace's id and the server span's id
+    And the resolver's message appears nowhere in the trace's spans, events or log records
+    And no exported value holds the resolver's message for that host
+    And the console wrote an Error line carrying the trace's id
+    And no console line holds the resolver's message
