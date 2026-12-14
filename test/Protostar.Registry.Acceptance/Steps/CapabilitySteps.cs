@@ -61,6 +61,7 @@ public sealed class CapabilitySteps
             ["pushing-machine"] = UsePushingMachineAsync,
             ["session-delete"] = UseSessionDeleteAsync,
             ["memory-delete"] = UseMemoryDeleteAsync,
+            ["config-snapshots"] = UseConfigSnapshotsAsync,
         };
     }
 
@@ -245,6 +246,20 @@ public sealed class CapabilitySteps
         var lookup = await user.Http.PostAsJsonAsync("/v1/transcripts/lookup", new { transcripts = new[] { new { harness = RegistryUser.Harness, key } } });
         lookup.EnsureSuccessStatusCode();
         Assert.True(Assert.Single((await lookup.Content.ReadFromJsonAsync<JsonArray>())!)!["deleted"]!.GetValue<bool>());
+    }
+
+    private static async Task UseConfigSnapshotsAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSnapshotAsync(MachineSnapshotSteps.Document("opus")), HttpStatusCode.Created);
+        await AssertStatusAsync(user.PushSnapshotAsync(MachineSnapshotSteps.Document("opus")), HttpStatusCode.OK);
+        var secret = await AssertStatusAsync(
+            user.PushSnapshotAsync(MachineSnapshotSteps.Document("opus", new JsonObject { ["key"] = "settings/env/EDITOR", ["kind"] = "env", ["value"] = "vim" })),
+            HttpStatusCode.BadRequest);
+        Assert.Equal("https://protostar.dev/problems/configuration-secret", secret["type"]!.GetValue<string>());
+        var machine = await user.EnsureMachineAsync();
+        Assert.Equal(1, (await user.GetJsonAsync($"/v1/snapshots/{machine}/content?version=1&redacted=true"))["version"]!.GetValue<int>());
+        Assert.Single((await user.GetJsonAsync("/v1/snapshots"))["snapshots"]!.AsArray());
+        Assert.Equal(HttpStatusCode.NoContent, (await user.Http.DeleteAsync($"/v1/snapshots/{machine}")).StatusCode);
     }
 
     private static async Task UseRedactedReadAsync(RegistryUser user)
