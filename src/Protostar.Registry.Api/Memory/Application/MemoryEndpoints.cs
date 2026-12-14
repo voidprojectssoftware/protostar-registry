@@ -68,6 +68,27 @@ public static class MemoryEndpoints
         {{MemoryFileSizePolicy.MaxBytes / 1024}} KiB (`{{MemoryProblemTypes.FileTooLarge}}`, status 413).
         """;
 
+    private static readonly string DeleteDescription =
+        $$"""
+        Deletes one memory file of the project from the registry, for every machine: what `protostar memory delete` sends.
+        No machine's file is touched.
+
+        By default the versions are kept. The file is then `deletedEverywhere`, so a pull stops writing it and search stops
+        finding it, while `GET .../content?path=&version=` still reads every version. A push of content the file already
+        had, from any machine and with or without a base, does not bring it back; new content does, as does an edit or a
+        create (`PUT .../files`). The answer's `change` is `deleted`, or `unchanged` when it already was.
+
+        With `allVersions=true` every version is erased: its content, its search entries and the machines' copies are
+        removed, and only the path, the numbers used and the SHA-256 of each erased content stay as a marker. This
+        cannot be undone. Every push of the path is then refused per file with `change` `erased`, and a push of any erased
+        content is refused even after the file is created again. A create starts it again, numbered after the erased
+        versions; an edit is `404` with `{{MemoryProblemTypes.UnknownFile}}`. The answer's `change` is `erased` with
+        `versions` the number erased, or `unchanged`.
+
+        A `404` with problem `type` `{{MemoryProblemTypes.UnknownProject}}` means the project is not yours;
+        `{{MemoryProblemTypes.UnknownFile}}` means it has no such file. A read-only access token is refused.
+        """;
+
     private static readonly string PulledDescription =
         $$"""
         Records which memory files one checkout took in a pull, so the file listing names every machine that holds a
@@ -108,6 +129,13 @@ public static class MemoryEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
+        memory.MapDelete("/{projectId:guid}/files", DeleteAsync)
+            .WithName("DeleteMemoryFile")
+            .WithSummary("Delete one memory file, keeping or erasing its versions")
+            .WithDescription(DeleteDescription)
+            .Produces<MemoryDeleteResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound);
         memory.MapPost("/{projectId:guid}/pulled", RecordPulledAsync)
             .WithName("RecordPulledMemory")
             .WithSummary("Record the memory files a pull took")
@@ -158,6 +186,25 @@ public static class MemoryEndpoints
                 title: result.Message,
                 type: result.Failure == MemoryFailure.Stale ? MemoryProblemTypes.StaleVersion : MemoryProblemTypes.FileExists,
                 extensions: new Dictionary<string, object?> { ["currentVersion"] = result.CurrentVersion }),
+            _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
+        };
+    }
+
+    private static async Task<IResult> DeleteAsync(
+        [Description("The project, as `GET /v1/memory` or `POST /v1/projects/resolve` gives it.")] Guid projectId,
+        [Description("The file's path in the memory folder.")] string? path,
+        [Description("`true` to erase every version for good; `false` (the default) to keep them.")] bool? allVersions,
+        ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
+    {
+        if (!TryGetOwner(user, out var ownerId))
+            return Results.Unauthorized();
+
+        var result = await service.DeleteAsync(ownerId, projectId, path, allVersions ?? false, cancellationToken);
+        return result.Failure switch
+        {
+            MemoryFailure.None => Results.Ok(MemoryDeleteResponse.From(result.Value!)),
+            MemoryFailure.UnknownProject => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: MemoryProblemTypes.UnknownProject),
+            MemoryFailure.UnknownFile => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: MemoryProblemTypes.UnknownFile),
             _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
         };
     }
@@ -270,6 +317,17 @@ public sealed record MemoryWriteResponse(Guid ProjectId, string ProjectName, str
     internal static MemoryWriteResponse From(MemoryWriteResult r) => new(r.ProjectId, r.ProjectName, r.Path, r.Change, r.Version);
 }
 
+/// <summary>What a memory delete did.</summary>
+/// <param name="ProjectId">The project.</param>
+/// <param name="ProjectName">Its display name.</param>
+/// <param name="Path">The file's path.</param>
+/// <param name="Change">`deleted` (versions kept), `erased` (every version removed), or `unchanged` (it already was).</param>
+/// <param name="Versions">How many versions the file keeps after a delete, or how many were erased.</param>
+public sealed record MemoryDeleteResponse(Guid ProjectId, string ProjectName, string Path, MemoryFileChange Change, int Versions)
+{
+    internal static MemoryDeleteResponse From(MemoryDeleteResult r) => new(r.ProjectId, r.ProjectName, r.Path, r.Change, r.Versions);
+}
+
 /// <summary>What a memory push did.</summary>
 /// <param name="ProjectId">The project the memory was filed under.</param>
 /// <param name="ProjectName">Its display name.</param>
@@ -283,8 +341,8 @@ public sealed record MemoryPushResponse(Guid ProjectId, string ProjectName, stri
 
 /// <summary>One file's outcome.</summary>
 /// <param name="Path">The file's path.</param>
-/// <param name="Change">`created`, `versioned`, `unchanged`, `markedDeleted`, or `unknown` (a deletion of a path the registry has no file for).</param>
-/// <param name="Version">The version this machine's copy now points at; absent for `unknown`.</param>
+/// <param name="Change">`created`, `versioned`, `unchanged`, `markedDeleted`, `unknown` (a deletion of a path the registry has no file for), or `erased` (the file or this content was erased; nothing recorded).</param>
+/// <param name="Version">The version this machine's copy now points at; absent for `unknown` and `erased`.</param>
 public sealed record MemoryFileOutcomeResponse(string Path, MemoryFileChange Change, int? Version);
 
 /// <summary>What recording a pull did.</summary>

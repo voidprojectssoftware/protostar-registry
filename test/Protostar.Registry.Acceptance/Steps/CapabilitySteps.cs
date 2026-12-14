@@ -60,6 +60,7 @@ public sealed class CapabilitySteps
             ["memory-pulled-copies"] = UseMemoryPulledCopiesAsync,
             ["pushing-machine"] = UsePushingMachineAsync,
             ["session-delete"] = UseSessionDeleteAsync,
+            ["memory-delete"] = UseMemoryDeleteAsync,
         };
     }
 
@@ -445,6 +446,20 @@ public sealed class CapabilitySteps
         Assert.Equal("recorded", Assert.Single(recorded["files"]!.AsArray())!["change"]!.GetValue<string>());
         var copies = Assert.Single((await user.GetJsonAsync($"/v1/memory/{projectId}"))["files"]!.AsArray())!["copies"]!.AsArray();
         Assert.Contains(copies, c => c!["machineId"]!.GetValue<Guid>() == desktop && c["folder"]!.GetValue<string>() == "/home/alice/work/demo");
+    }
+
+    private static async Task UseMemoryDeleteAsync(RegistryUser user)
+    {
+        var folder = RegistryUser.GitFolder("/home/alice/src/demo", RegistryUser.NewCommit());
+        var projectId = await user.PushMemoryAsync(folder, "notes.md", "kept");
+        await user.PushMemoryAsync(folder, "secret.md", "erased");
+        var deleted = await AssertStatusAsync(user.Http.DeleteAsync($"/v1/memory/{projectId}/files?path=notes.md"), HttpStatusCode.OK);
+        Assert.Equal("deleted", deleted["change"]!.GetValue<string>());
+        var erased = await AssertStatusAsync(user.Http.DeleteAsync($"/v1/memory/{projectId}/files?path=secret.md&allVersions=true"), HttpStatusCode.OK);
+        Assert.Equal(("erased", 1), (erased["change"]!.GetValue<string>(), erased["versions"]!.GetValue<int>()));
+        var files = (await user.GetJsonAsync($"/v1/memory/{projectId}"))["files"]!.AsArray();
+        Assert.NotNull(files.Single(f => f!["path"]!.GetValue<string>() == "notes.md")!["deletedAt"]);
+        Assert.True(files.Single(f => f!["path"]!.GetValue<string>() == "secret.md")!["erased"]!.GetValue<bool>());
     }
 
     private async Task UseAccessTokensAsync(RegistryUser user)

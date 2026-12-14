@@ -40,8 +40,8 @@ public sealed class SearchIndexer
     /// <summary>Indexes a memory file's current version, replacing its earlier entries.</summary>
     /// <remarks>
     /// A file deleted on every machine that had it gets one empty entry: it stays backed up but no longer turns up in
-    /// search. Content that is not text (it holds a NUL byte) is not searchable either. Does nothing for a file that
-    /// no longer exists.
+    /// search, as does one deleted from the registry. Content that is not text (it holds a NUL byte) is not searchable
+    /// either. An erased file has no entries at all. Does nothing for a file that no longer exists.
     /// </remarks>
     public async Task IndexMemoryFileAsync(Guid memoryFileId, CancellationToken cancellationToken)
     {
@@ -49,6 +49,11 @@ public sealed class SearchIndexer
             .FirstOrDefaultAsync(f => f.Id == memoryFileId, cancellationToken);
         if (file is null)
             return;
+        if (file.IsErased)
+        {
+            await _db.SearchEntries.Where(e => e.MemoryFileId == file.Id).ExecuteDeleteAsync(cancellationToken);
+            return;
+        }
 
         var current = file.Current();
         var version = await _db.MemoryFileVersions.AsNoTracking()

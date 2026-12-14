@@ -86,7 +86,8 @@ public sealed class SearchBackfill
         while (true)
         {
             var batch = await _db.MemoryFiles.AsNoTracking()
-                .Where(f => !failed.Contains(f.Id) &&
+                // An erased file has no entries and needs none, so it would otherwise be picked again forever.
+                .Where(f => !failed.Contains(f.Id) && f.ErasedAt == null &&
                     !_db.SearchEntries.Any(e => e.MemoryFileId == f.Id && e.IndexVersion == SearchEntry.CurrentIndexVersion && e.MemoryFileUpdatedAt == f.UpdatedAt))
                 .OrderBy(f => f.CreatedAt)
                 .Select(f => f.Id)

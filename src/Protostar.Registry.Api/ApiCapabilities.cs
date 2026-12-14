@@ -186,6 +186,14 @@ internal static class ApiCapabilities
     /// </summary>
     public const string SessionDelete = "session-delete";
 
+    /// <summary>
+    /// Delete one memory file for every machine: <c>DELETE /v1/memory/{projectId}/files?path=</c> keeps its versions (readable by
+    /// number, no longer pulled or found, and a push of content it already had does not bring it back), and with
+    /// <c>allVersions=true</c> erases every version, its search entries and its copies for good, after which a push of the path or of
+    /// any erased content answers <c>erased</c> per file. The file listing carries <c>deletedAt</c> and <c>erased</c>.
+    /// </summary>
+    public const string MemoryDelete = "memory-delete";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -203,5 +211,6 @@ internal static class ApiCapabilities
         MemoryPulledCopies,
         PushingMachine,
         SessionDelete,
+        MemoryDelete,
     ];
 }

@@ -53,6 +53,27 @@ public sealed class MemoryFile : AggregateRoot
     /// <summary>When <see cref="WrittenVersion"/> was written; <c>null</c> when the file never was.</summary>
     public DateTimeOffset? WrittenAt { get; private set; }
 
+    /// <summary>When the file was deleted from the registry (<see cref="Delete"/> or <see cref="Erase"/>); <c>null</c> while it is not.</summary>
+    /// <remarks>
+    /// Unlike a copy's deletion, which says only that one checkout no longer has the file, this says the file is gone
+    /// for every machine (protostar-cli#164). Content the file already had never clears it, so a machine that sends the
+    /// old file again, ledger or not, does not bring it back. New content does, from a push or a write.
+    /// </remarks>
+    public DateTimeOffset? DeletedAt { get; private set; }
+
+    /// <summary>When every version was erased (<see cref="Erase"/>); <c>null</c> while the versions are kept.</summary>
+    public DateTimeOffset? ErasedAt { get; private set; }
+
+    /// <summary>The highest version number ever erased, so a file created again continues after it; <c>null</c> when none was.</summary>
+    public int? ErasedThrough { get; private set; }
+
+    /// <summary>The SHA-256 of every content ever erased from this file: hashes only, never the content.</summary>
+    /// <remarks>A push of any of them is refused for good, so a machine still holding an erased note cannot upload it again.</remarks>
+    public List<string> ErasedHashes { get; private set; } = [];
+
+    /// <summary>Whether every version was erased and the file has not been created again.</summary>
+    public bool IsErased => ErasedAt is not null;
+
     /// <summary>Starts a file with no versions yet; <see cref="Record"/> adds the first.</summary>
     public static MemoryFile Create(Guid ownerId, Guid projectId, RelativePath path, DateTimeOffset now) => new()
     {
@@ -76,20 +97,38 @@ public sealed class MemoryFile : AggregateRoot
     /// Content equal to any earlier version, from any machine, points the copy at that version instead of adding one.
     /// A copy that was marked deleted and is sent again is present again. Raises <see cref="MemoryFileChanged"/> when
     /// anything changed.
+    /// <para>
+    /// A file deleted from the registry (<see cref="DeletedAt"/>) stays deleted when the content is one of its versions:
+    /// the answer names that version and nothing is recorded, so the version it was deleted at stays the one an edit
+    /// starts from. Only new content brings the file back. An erased file, and any content ever erased
+    /// from it, is refused (<see cref="MemoryFileChange.Erased"/>) and nothing is recorded.
+    /// </para>
     /// </remarks>
     public MemoryFileRecorded Record(Guid machineId, string folder, byte[] content, DateTimeOffset now, int? baseVersion = null)
     {
         MemoryFileSizePolicy.Check(Path, content.LongLength);
 
         var hash = Sha256Hash.Of(content);
+        if (IsErased || ErasedHashes.Contains(hash.Value))
+            return new MemoryFileRecorded(MemoryFileChange.Erased, null);
+
         var version = _versions.FirstOrDefault(v => v.Sha256 == hash);
         var change = MemoryFileChange.Unchanged;
         if (version is null)
         {
             change = _versions.Count == 0 ? MemoryFileChange.Created : MemoryFileChange.Versioned;
             var knownBase = _versions.Any(v => v.Number == baseVersion) ? baseVersion : null;
-            version = MemoryFileVersion.Create(Id, _versions.Count == 0 ? 1 : _versions.Max(v => v.Number) + 1, content, hash, machineId, knownBase, now);
+            version = MemoryFileVersion.Create(Id, NextNumber(), content, hash, machineId, knownBase, now);
             _versions.Add(version);
+
+            // New content is an edit made after the delete: the file is back.
+            DeletedAt = null;
+        }
+        else if (DeletedAt is not null)
+        {
+            // Old content says nothing new. Recording the copy would move the deleted file's current version to whatever
+            // that machine holds, and an edit would then start from it.
+            return new MemoryFileRecorded(MemoryFileChange.Unchanged, version.Number);
         }
 
         var copy = CopyOn(machineId, folder);
@@ -115,6 +154,9 @@ public sealed class MemoryFile : AggregateRoot
     /// </remarks>
     public MemoryFileRecorded MarkDeleted(Guid machineId, string folder, DateTimeOffset now)
     {
+        if (IsErased)
+            return new MemoryFileRecorded(MemoryFileChange.Erased, null);
+
         var copy = CopyOn(machineId, folder);
         if (copy is null)
         {
@@ -186,12 +228,20 @@ public sealed class MemoryFile : AggregateRoot
     /// be lost by taking it. Content equal to an older version points the file back at that version, as a revert does
     /// in <see cref="Record"/>.
     /// </para>
+    /// <para>
+    /// A write is deliberate, so it brings back a file deleted from the registry: an edit from the version it was
+    /// deleted at, or a create. An erased file can only be created again; its numbers continue after the erased ones,
+    /// so no machine that still remembers an erased version number takes the new file for it.
+    /// </para>
     /// </remarks>
     public MemoryFileRecorded Write(Guid machineId, byte[] content, int? baseVersion, DateTimeOffset now)
     {
         MemoryFileSizePolicy.Check(Path, content.LongLength);
 
         var hash = Sha256Hash.Of(content);
+        if (IsErased && baseVersion is not null)
+            throw new MemoryFileErasedException($"{Path.Value} was erased with every version. Create it again instead.");
+
         var current = _versions.Count == 0 ? null : Current();
         if (current is not null)
         {
@@ -212,12 +262,14 @@ public sealed class MemoryFile : AggregateRoot
         {
             change = _versions.Count == 0 ? MemoryFileChange.Created : MemoryFileChange.Versioned;
             var knownBase = _versions.Any(v => v.Number == baseVersion) ? baseVersion : null;
-            version = MemoryFileVersion.Create(Id, _versions.Count == 0 ? 1 : _versions.Max(v => v.Number) + 1, content, hash, machineId, knownBase, now);
+            version = MemoryFileVersion.Create(Id, NextNumber(), content, hash, machineId, knownBase, now);
             _versions.Add(version);
         }
 
         WrittenVersion = version.Number;
         WrittenAt = now;
+        DeletedAt = null;
+        ErasedAt = null;
         UpdatedAt = now;
         RaiseDomainEvent(new MemoryFileChanged(OwnerId, Id));
         return new MemoryFileRecorded(change, version.Number);
@@ -237,8 +289,79 @@ public sealed class MemoryFile : AggregateRoot
     /// every copy is deleted and one was deleted after the write: deleting the file from a machine that took the
     /// written version is how a write is deleted, and a deletion from before the write says nothing about it.
     /// </para>
+    /// <para>
+    /// A file deleted from the registry (<see cref="DeletedAt"/>) is deleted everywhere whatever its copies say, at the
+    /// version they point at. An erased file has no version: call this only when <see cref="IsErased"/> is false.
+    /// </para>
     /// </remarks>
     public MemoryFileCurrent Current()
+    {
+        if (IsErased)
+            throw new InvalidOperationException($"{Path.Value} was erased and has no version; check IsErased first.");
+
+        var current = CurrentOfCopies();
+        return DeletedAt is null ? current : current with { DeletedEverywhere = true };
+    }
+
+    /// <summary>Deletes the file from the registry for every machine, keeping its versions.</summary>
+    /// <returns><see cref="MemoryFileChange.Deleted"/> (raising <see cref="MemoryFileChanged"/>), or <see cref="MemoryFileChange.Unchanged"/> when it already was.</returns>
+    /// <remarks>
+    /// The CLI's <c>memory delete</c>. The file is then <see cref="MemoryFileCurrent.DeletedEverywhere"/>, so pulls stop
+    /// writing it and search stops finding it, while every version can still be read by number. No machine's copy is
+    /// touched: a machine's files are its own, and a later edit on any of them brings the file back.
+    /// </remarks>
+    public MemoryFileChange Delete(DateTimeOffset now)
+    {
+        if (DeletedAt is not null)
+            return MemoryFileChange.Unchanged;
+
+        DeletedAt = now;
+        UpdatedAt = now;
+        RaiseDomainEvent(new MemoryFileChanged(OwnerId, Id));
+        return MemoryFileChange.Deleted;
+    }
+
+    /// <summary>Erases every version of the file, keeping only the path, the numbers used and the hashes of what was erased.</summary>
+    /// <returns>How many versions were erased; 0 when the file already was.</returns>
+    /// <remarks>
+    /// <para>
+    /// The CLI's <c>memory delete --all-versions</c>, for a secret written into a note. The versions and copies are removed
+    /// (the persistence layer deletes their rows), and the file stays as a marker: every push of it is refused until it is
+    /// created again (<see cref="Write"/>), and a push of any erased content is refused after that too.
+    /// </para>
+    /// <para>
+    /// The caller removes the file's search entries in the same save: the index holds its text, and an entry left until the
+    /// re-index after commit would keep the secret searchable if that failed.
+    /// </para>
+    /// </remarks>
+    public int Erase(DateTimeOffset now)
+    {
+        if (IsErased)
+            return 0;
+
+        var erased = _versions.Count;
+        foreach (var version in _versions)
+        {
+            if (!ErasedHashes.Contains(version.Sha256.Value))
+                ErasedHashes.Add(version.Sha256.Value);
+        }
+
+        ErasedThrough = NextNumber() - 1;
+        _versions.Clear();
+        _copies.Clear();
+        WrittenVersion = null;
+        WrittenAt = null;
+        DeletedAt ??= now;
+        ErasedAt = now;
+        UpdatedAt = now;
+        RaiseDomainEvent(new MemoryFileChanged(OwnerId, Id));
+        return erased;
+    }
+
+    // The next version number: after every kept version and every erased one.
+    private int NextNumber() => Math.Max(_versions.Count == 0 ? 0 : _versions.Max(v => v.Number), ErasedThrough ?? 0) + 1;
+
+    private MemoryFileCurrent CurrentOfCopies()
     {
         var present = _copies.Where(c => c.DeletedAt is null).MaxBy(c => c.UpdatedAt);
         if (WrittenAt is { } writtenAt && (present?.UpdatedAt ?? DateTimeOffset.MinValue) < writtenAt &&
@@ -385,6 +508,12 @@ public enum MemoryFileChange
 
     /// <summary>A deletion of a path the registry has no file for; nothing to mark.</summary>
     Unknown,
+
+    /// <summary>The file was deleted from the registry for every machine (<see cref="MemoryFile.Delete"/>); its versions are kept.</summary>
+    Deleted,
+
+    /// <summary>The file, or this content, was erased (<see cref="MemoryFile.Erase"/>); nothing was recorded.</summary>
+    Erased,
 }
 
 /// <summary>What recording a pulled file did (<see cref="MemoryFile.RecordPulled"/>).</summary>
