@@ -46,7 +46,7 @@ public sealed class DeletingSessionSteps
         _sessions[topic] = key;
         _subagentKey = $"{key}.agent-1";
         await Alice.BackUpTranscriptAsync(_subagentKey, Encoding.UTF8.GetBytes(Alice.PromptLine(key, $"Search the {topic} archive.").ToJsonString() + "\n"), parentKey: key);
-        Assert.Single((await Alice.GetJsonAsync("/v1/transcripts?kind=subagent")).AsArray());
+        Assert.Single((await Alice.GetJsonAsync("/v1/transcripts?kind=Subagent")).AsArray());
     }
 
     [When("alice deletes the {string} session")]
@@ -77,7 +77,7 @@ public sealed class DeletingSessionSteps
 
     [Then("alice's subagent list is empty")]
     public async Task ThenTheSubagentListIsEmpty() =>
-        Assert.Empty((await Alice.GetJsonAsync("/v1/transcripts?kind=subagent")).AsArray());
+        Assert.Empty((await Alice.GetJsonAsync("/v1/transcripts?kind=Subagent")).AsArray());
 
     [Then("reading the {string} session is refused with {int}")]
     public async Task ThenReadingIsRefused(string topic, int status)

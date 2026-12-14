@@ -504,27 +504,30 @@ public sealed class TranscriptService
         }
 
         var itsTranscripts = _db.Transcripts.Where(t => t.OwnerId == ownerId && t.Harness == harness && (t.Key == key || t.ParentKey == key));
-        List<string> blobKeys;
-        await using (var transaction = await _db.Database.BeginTransactionAsync(cancellationToken))
+        // Null when another delete of the same session saved its marker first: the session is gone either way.
+        var blobKeys = await _db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
+            await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
             _db.DeletedTranscripts.Add(marker);
             try
             {
-                await _db.SaveChangesAsync(cancellationToken);
+                await _db.SaveChangesRacingAsync(cancellationToken);
             }
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
-                // Another delete of the same session saved its marker first; the session is gone either way.
-                return TranscriptResult<int>.NotFound();
+                return null;
             }
 
-            blobKeys = await _db.TranscriptChunks.AsNoTracking()
+            var keys = await _db.TranscriptChunks.AsNoTracking()
                 .Where(c => itsTranscripts.Any(t => t.Id == c.TranscriptId))
                 .Select(c => c.BlobKey)
                 .ToListAsync(cancellationToken);
             await itsTranscripts.ExecuteDeleteAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
-        }
+            return keys;
+        });
+        if (blobKeys is null)
+            return TranscriptResult<int>.NotFound();
 
         foreach (var blobKey in blobKeys)
         {
