@@ -63,7 +63,8 @@ public sealed class AgentPushService
         if (files.Count != 1)
             return AgentPushResult.Failed(null, AgentPushError.NotOneFile, $"An agent push carries exactly one file part; this one had {files.Count}.");
 
-        return await PushAsync(caller.UserId, read.Project, files[0].RelativePath, files[0].Content, read.BaseVersion, read.PushedFrom, cancellationToken);
+        var provenance = await PushProvenance.CaptureAsync(_db, caller, read.PushedFrom, cancellationToken);
+        return await PushAsync(caller.UserId, read.Project, files[0].RelativePath, files[0].Content, read.BaseVersion, read.PushedFrom, provenance, cancellationToken);
     }
 
     /// <summary>Pushes one agent file for <paramref name="caller"/> into one of their projects by id, or as a personal agent, from no machine's folder.</summary>
@@ -81,7 +82,8 @@ public sealed class AgentPushService
         activity.Resource(ProtostarAttributes.ResourceKinds.Agent).Caller(caller).Project(projectId).Bytes(content.LongLength);
         try
         {
-            var result = await PushAsync(caller.UserId, null, relativePath, content, baseVersion, caller.MachineId, cancellationToken, projectId);
+            var provenance = await PushProvenance.CaptureAsync(_db, caller, caller.MachineId, cancellationToken);
+            var result = await PushAsync(caller.UserId, null, relativePath, content, baseVersion, caller.MachineId, provenance, cancellationToken, projectId);
             Record(activity, result);
             return result;
         }
@@ -116,7 +118,7 @@ public sealed class AgentPushService
     /// <param name="cancellationToken">Cancels the push.</param>
     private async Task<AgentPushResult> PushAsync(
         Guid creatorId, ProjectFolderRequest? project, string relativePath, byte[] content, int? baseVersion, Guid? pushedFrom,
-        CancellationToken cancellationToken, Guid? knownProjectId = null)
+        Provenance? provenance, CancellationToken cancellationToken, Guid? knownProjectId = null)
     {
         if (!RelativePath.TryCreate(relativePath, out var path))
             return AgentPushResult.Failed(null, AgentPushError.InvalidPath, $"Invalid file path: '{relativePath}'.");
@@ -160,7 +162,7 @@ public sealed class AgentPushService
         AgentVersionPushOutcome outcome;
         try
         {
-            outcome = agent.PushVersion(creatorId, manifest, path, content, now, baseVersion, pushedFrom);
+            outcome = agent.PushVersion(creatorId, manifest, path, content, now, baseVersion, pushedFrom, provenance);
         }
         catch (AgentVersionStaleException exception)
         {

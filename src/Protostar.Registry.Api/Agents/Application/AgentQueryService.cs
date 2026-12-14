@@ -95,12 +95,15 @@ public sealed class AgentQueryService
                 a.CurrentVersion.ContentHash,
                 a.CurrentVersion.CreatedAt,
                 a.CurrentVersion.Size,
+                a.CurrentVersion.PushedFromMachineId,
+                a.CurrentVersion.Provenance,
                 FirstVersion = _db.AgentVersions.Where(v => v.AgentId == a.Id).Min(v => v.VersionNumber),
             })
             .ToListAsync(cancellationToken);
 
         return rows
-            .Select(r => new AgentSummary(r.Name, r.Description, r.Path.Value, r.VersionNumber, r.ContentHash.Value, r.CreatedAt, r.Size, r.ProjectId, r.ProjectName, r.FirstVersion, r.Id))
+            .Select(r => new AgentSummary(r.Name, r.Description, r.Path.Value, r.VersionNumber, r.ContentHash.Value, r.CreatedAt, r.Size, r.ProjectId, r.ProjectName, r.FirstVersion, r.Id,
+                Provenance.OrMachine(r.Provenance, r.PushedFromMachineId)))
             .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(a => a.ProjectName, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -154,7 +157,7 @@ public sealed class AgentQueryService
         var content = redacted ? Encoding.UTF8.GetBytes(SecretRedactor.Redact(Encoding.UTF8.GetString(found.Content))) : found.Content;
         return new AgentVersionContent(
             agent.Name, agent.ProjectId, found.VersionNumber, found.Description, found.Path.Value, found.ContentHash.Value, found.CreatedAt,
-            redacted, content.LongLength, content, agent.Id);
+            redacted, content.LongLength, content, agent.Id, Provenance.OrMachine(found.Provenance, found.PushedFromMachineId));
     }
 
     /// <summary>The caller's agent with id <paramref name="id"/>, described by its current version, and one version's file when asked for.</summary>
@@ -238,13 +241,13 @@ public sealed class AgentQueryService
         {
             var versions = await _db.AgentVersions.AsNoTracking()
                 .Where(v => v.AgentId == id)
-                .Select(v => new { v.VersionNumber, v.CreatedAt, v.ContentHash, v.PushedFromMachineId })
+                .Select(v => new { v.VersionNumber, v.CreatedAt, v.ContentHash, v.PushedFromMachineId, v.Provenance })
                 .ToListAsync(cancellationToken);
             var renamedFrom = await tombstones.Where(t => t.RenamedTo == name)
                 .Select(t => new RemovedName(t.Name, t.LastVersion, t.RemovedAt))
                 .ToListAsync(cancellationToken);
             var entries = VersionHistory.OfLive(
-                name, versions.Select(v => new PushedVersion(v.VersionNumber, v.CreatedAt, v.ContentHash.Value, v.PushedFromMachineId)), renamedFrom);
+                name, versions.Select(v => new PushedVersion(v.VersionNumber, v.CreatedAt, v.ContentHash.Value, v.PushedFromMachineId, v.Provenance)), renamedFrom);
             return new ItemHistory(name, projectId, Deleted: false, entries, await ItemHistory.MachineNamesAsync(_db, creatorId, entries, cancellationToken));
         }
 
@@ -498,9 +501,10 @@ public sealed record AgentById(AgentSummary? Agent, AgentVersionContent? Content
 /// <param name="ProjectName">That project's short name; <c>null</c> for a personal agent.</param>
 /// <param name="FirstVersion">1, or above it for an agent that reused a removed agent's name (<see cref="AgentTombstone"/>).</param>
 /// <param name="Id">The agent's id (ADR 0009), which a rename or a move to another project keeps.</param>
+/// <param name="Provenance">Where the current version came from (ADR 0012); <c>null</c> when nothing is known.</param>
 public sealed record AgentSummary(
     string Name, string Description, string Path, int Version, string ContentHash, DateTimeOffset UpdatedAt, long Size,
-    Guid? ProjectId, string? ProjectName, int FirstVersion, Guid Id = default);
+    Guid? ProjectId, string? ProjectName, int FirstVersion, Guid Id = default, Provenance? Provenance = null);
 
 /// <summary>One version of an agent, with its file.</summary>
 /// <param name="Name">The agent's current name (a renamed agent's file keeps the name it was pushed with).</param>
@@ -514,9 +518,10 @@ public sealed record AgentSummary(
 /// <param name="Size">The size of <paramref name="Content"/> in bytes.</param>
 /// <param name="Content">The file: the stored bytes, or the redacted text as UTF-8.</param>
 /// <param name="Id">The agent's id (ADR 0009).</param>
+/// <param name="Provenance">Where that version came from (ADR 0012); <c>null</c> when nothing is known.</param>
 public sealed record AgentVersionContent(
     string Name, Guid? ProjectId, int Version, string Description, string Path, string ContentHash, DateTimeOffset PushedAt,
-    bool Redacted, long Size, byte[] Content, Guid Id = default);
+    bool Redacted, long Size, byte[] Content, Guid Id = default, Provenance? Provenance = null);
 
 /// <summary>An agent name the creator deleted or renamed away (an <see cref="AgentTombstone"/>).</summary>
 /// <param name="Name">The removed name.</param>

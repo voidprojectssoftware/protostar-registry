@@ -59,6 +59,9 @@ public sealed class SkillVersion
     /// </remarks>
     public Guid? PushedFromMachineId { get; private set; }
 
+    /// <summary>Where this version came from, captured when it was pushed (ADR 0012); <c>null</c> for a version stored before that, or a push that said nothing.</summary>
+    public Common.Provenance? Provenance { get; private set; }
+
     public DateTimeOffset CreatedAt { get; private set; }
 
     /// <summary>The files captured in this version, stored verbatim (never zipped).</summary>
@@ -72,7 +75,8 @@ public sealed class SkillVersion
         Sha256Hash contentHash,
         Guid pushedBy,
         Guid? pushedFrom,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        Common.Provenance? provenance = null)
     {
         var version = new SkillVersion
         {
@@ -86,7 +90,8 @@ public sealed class SkillVersion
             AllowedToolsJson = ToJson(manifest.AllowedTools),
             ContentHash = contentHash,
             PushedById = pushedBy,
-            PushedFromMachineId = pushedFrom,
+            PushedFromMachineId = pushedFrom ?? provenance?.MachineId,
+            Provenance = provenance,
             CreatedAt = now,
         };
 

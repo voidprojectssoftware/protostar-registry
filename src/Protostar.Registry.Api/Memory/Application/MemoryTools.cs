@@ -146,6 +146,7 @@ public sealed class MemoryTools
         ["versions"] = new JsonArray([.. file.Versions.OrderByDescending(v => v.Version).Select(v => (JsonNode)new JsonObject
         {
             ["version"] = v.Version, ["machineId"] = v.MachineId, ["createdAt"] = v.CreatedAt,
+            ["provenance"] = ToolResult.Provenance(v.Provenance),
         })]),
         ["copies"] = new JsonArray([.. file.Copies.Select(c => (JsonNode)new JsonObject
         {

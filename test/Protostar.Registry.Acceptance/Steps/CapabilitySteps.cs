@@ -82,6 +82,7 @@ public sealed class CapabilitySteps
             ["agent-ids"] = UseAgentIdsAsync,
             ["transcript-ids"] = UseTranscriptIdsAsync,
             ["snapshot-ids"] = UseSnapshotIdsAsync,
+            ["version-provenance"] = UseVersionProvenanceAsync,
         };
     }
 
@@ -624,6 +625,17 @@ public sealed class CapabilitySteps
         Assert.Equal(id, Assert.Single((await user.GetJsonAsync("/v1/snapshots"))["snapshots"]!.AsArray())!["id"]!.GetValue<Guid>());
         Assert.Equal(id, (await user.GetJsonAsync($"/v1/snapshots/{id}?content=true"))["content"]!["id"]!.GetValue<Guid>());
         Assert.Equal(HttpStatusCode.NoContent, (await user.Http.DeleteAsync($"/v1/snapshots/{id}")).StatusCode);
+    }
+
+    private static async Task UseVersionProvenanceAsync(RegistryUser user)
+    {
+        user.Http.DefaultRequestHeaders.TryAddWithoutValidation("Protostar-Provenance", "os=windows; os-version=11%2026100; cli=0.31.0");
+        await AssertStatusAsync(user.PushSkillAsync("probe", machineId: await user.EnsureMachineAsync()), HttpStatusCode.Created);
+        user.Http.DefaultRequestHeaders.Remove("Protostar-Provenance");
+        var provenance = (await user.GetJsonAsync("/v1/skills/probe/versions"))["versions"]![0]!["provenance"]!;
+        Assert.Equal(("windows", "11 26100", "0.31.0", $"{user.Login}-laptop"), (
+            provenance["operatingSystem"]!.GetValue<string>(), provenance["operatingSystemVersion"]!.GetValue<string>(),
+            provenance["cliVersion"]!.GetValue<string>(), provenance["machineName"]!.GetValue<string>()));
     }
 
     private static async Task UseMemoryStandInAsync(RegistryUser user)

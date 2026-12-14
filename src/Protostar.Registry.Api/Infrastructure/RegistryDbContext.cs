@@ -110,6 +110,9 @@ public sealed class RegistryDbContext(DbContextOptions<RegistryDbContext> option
         // Npgsql writes only offset 0 to timestamptz; converting here covers every DateTimeOffset column,
         // nullable ones and complex-type members included, so no feature has to remember it.
         configurationBuilder.Properties<DateTimeOffset>().HaveConversion<UtcDateTimeOffsetConverter>();
+
+        // Every version's provenance (ADR 0012) is one jsonb value, the same shape in every module's table.
+        configurationBuilder.Properties<Common.Provenance>().HaveConversion<Common.ProvenanceConverter>().HaveColumnType("jsonb");
     }
 
     protected override void OnModelCreating(ModelBuilder builder)

@@ -380,7 +380,8 @@ public static class SkillEndpoints
         var removed = await queries.ListRemovedAsync(caller, filter, cancellationToken);
         return Results.Ok(new SkillListResponse(
             skills.Select(s => new SkillListItem(
-                s.Name, s.Description, s.Version, s.ContentHash, s.UpdatedAt, s.FileCount, s.TotalBytes, s.ProjectId, s.ProjectName, s.FirstVersion, s.Id)).ToArray(),
+                s.Name, s.Description, s.Version, s.ContentHash, s.UpdatedAt, s.FileCount, s.TotalBytes, s.ProjectId, s.ProjectName, s.FirstVersion, s.Id,
+                s.Provenance)).ToArray(),
             removed.Select(r => new SkillRemovedItem(
                 r.Name, r.ProjectId, r.LastVersion, r.RenamedTo, r.RemovedAt, r.Versions.Select(v => new SkillRemovedVersionItem(v.Number, v.ContentHash)).ToArray())).ToArray()));
     }
@@ -439,7 +440,8 @@ public static class SkillEndpoints
         content.PushedAt,
         content.Files.Select(f => new SkillFileResponse(f.Path, f.Size, f.Sha256, f.Content, f.Binary)).ToArray(),
         content.Redacted,
-        content.Id);
+        content.Id,
+        content.Provenance);
 
     /// <summary>
     /// Pushes one skill. The file parts are relative to the skill root (so <c>SKILL.md</c> is at the
@@ -452,11 +454,12 @@ public static class SkillEndpoints
         [FromForm] string? project,
         [FromForm] string? baseVersion,
         [FromForm] string? machineId,
+        [FromHeader(Name = ReportedProvenance.Header), Description(ReportedProvenance.HeaderDescription)] string? provenance,
         ClaimsPrincipal user,
         SkillPushService pushService,
         CancellationToken cancellationToken)
     {
-        if (RegistryCaller.From(user) is not { } caller)
+        if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
         var uploads = await ReadUploadsAsync(files, cancellationToken);
@@ -479,11 +482,12 @@ public static class SkillEndpoints
     private static async Task<IResult> PushManyAsync(
         IFormFileCollection files,
         [FromForm] string? machineId,
+        [FromHeader(Name = ReportedProvenance.Header), Description(ReportedProvenance.HeaderDescription)] string? provenance,
         ClaimsPrincipal user,
         SkillPushService pushService,
         CancellationToken cancellationToken)
     {
-        if (RegistryCaller.From(user) is not { } caller)
+        if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
         var result = await pushService.PushManyAsync(caller, machineId, await ReadUploadsAsync(files, cancellationToken), cancellationToken);
@@ -629,20 +633,22 @@ public sealed record SkillRemovedVersionItem(int Version, string ContentHash);
 /// <remarks>
 /// <c>ProjectId</c> and <c>ProjectName</c> are null for a global skill. <c>FirstVersion</c> is above 1 for a skill that
 /// reused a removed skill's name: a copy synced at a version below it is a copy of that removed skill, not of this one. <c>Id</c> is the
-/// skill's id (ADR 0009), which a rename and a move to another project keep.
+/// skill's id (ADR 0009), which a rename and a move to another project keep. <c>Provenance</c> is where the current version
+/// came from (ADR 0012), as <see cref="VersionHistoryItem.Provenance"/> describes it.
 /// </remarks>
 public sealed record SkillListItem(
     string Name, string? Description, int Version, string ContentHash, DateTimeOffset UpdatedAt, int FileCount, long TotalBytes,
-    Guid? ProjectId, string? ProjectName, int FirstVersion, Guid Id);
+    Guid? ProjectId, string? ProjectName, int FirstVersion, Guid Id, Provenance? Provenance);
 
 /// <summary>One skill read by its id: as the list describes it, and one version's files when they were asked for.</summary>
 /// <remarks><c>Content</c> is null unless <c>content=true</c> or a <c>version</c> was asked for.</remarks>
 public sealed record SkillResponse(
     Guid Id, string Name, Guid? ProjectId, string? ProjectName, string? Description, int Version, string ContentHash, DateTimeOffset UpdatedAt,
-    int FileCount, long TotalBytes, int FirstVersion, SkillFilesResponse? Content)
+    int FileCount, long TotalBytes, int FirstVersion, SkillFilesResponse? Content, Provenance? Provenance)
 {
     internal static SkillResponse From(SkillSummary s, SkillFilesResponse? content) => new(
-        s.Id, s.Name, s.ProjectId, s.ProjectName, s.Description, s.Version, s.ContentHash, s.UpdatedAt, s.FileCount, s.TotalBytes, s.FirstVersion, content);
+        s.Id, s.Name, s.ProjectId, s.ProjectName, s.Description, s.Version, s.ContentHash, s.UpdatedAt, s.FileCount, s.TotalBytes, s.FirstVersion, content,
+        s.Provenance);
 }
 
 /// <summary>The JSON body of a rename.</summary>
@@ -653,10 +659,13 @@ public sealed record SkillRenameRequest(string? NewName);
 public sealed record SkillRenameResponse(string OldName, string Name, Guid? ProjectId, Guid Id);
 
 /// <summary>The JSON shape returned when downloading a skill version.</summary>
-/// <remarks><c>ProjectId</c> is null for a global skill. <c>Id</c> is the skill's id (ADR 0009).</remarks>
+/// <remarks>
+/// <c>ProjectId</c> is null for a global skill. <c>Id</c> is the skill's id (ADR 0009). <c>Provenance</c> is where this version
+/// came from (ADR 0012), as <see cref="VersionHistoryItem.Provenance"/> describes it.
+/// </remarks>
 public sealed record SkillFilesResponse(
     string Name, Guid? ProjectId, int Version, string? Description, string ContentHash, DateTimeOffset PushedAt, IReadOnlyList<SkillFileResponse> Files,
-    bool Redacted, Guid Id);
+    bool Redacted, Guid Id, Provenance? Provenance);
 
 /// <summary>One file in <see cref="SkillFilesResponse"/>; <c>Content</c> is base64 in JSON.</summary>
 /// <remarks><c>Binary</c> is true only in a redacted read, for a file that is not UTF-8 text and whose content is left out.</remarks>

@@ -58,6 +58,8 @@ public sealed class SkillQueryService
                     s.CurrentVersion.VersionNumber,
                     s.CurrentVersion.ContentHash,
                     s.CurrentVersion.CreatedAt,
+                    s.CurrentVersion.PushedFromMachineId,
+                    s.CurrentVersion.Provenance,
                     FirstVersion = _db.SkillVersions.Where(v => v.SkillId == s.Id).Min(v => v.VersionNumber),
                     FileCount = s.CurrentVersion.Files.Count,
                     TotalBytes = s.CurrentVersion.Files.Sum(f => f.Size),
@@ -65,7 +67,8 @@ public sealed class SkillQueryService
                 .ToListAsync(cancellationToken);
 
             var skills = rows
-                .Select(r => new SkillSummary(r.Name, r.Description, r.VersionNumber, r.ContentHash.Value, r.CreatedAt, r.FileCount, r.TotalBytes, r.ProjectId, r.ProjectName, r.FirstVersion, r.Id))
+                .Select(r => new SkillSummary(r.Name, r.Description, r.VersionNumber, r.ContentHash.Value, r.CreatedAt, r.FileCount, r.TotalBytes, r.ProjectId, r.ProjectName, r.FirstVersion, r.Id,
+                    Provenance.OrMachine(r.Provenance, r.PushedFromMachineId)))
                 .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(s => s.ProjectName, StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -163,7 +166,8 @@ public sealed class SkillQueryService
                 .ToList();
 
             activity.ResourceVersion(found.VersionNumber).Items(files.Count).Bytes(files.Sum(f => f.Size)).Outcome(ProtostarOutcome.Ok);
-            return new SkillVersionContent(skill.Name, skill.ProjectId, found.VersionNumber, found.Description, found.ContentHash.Value, found.CreatedAt, files, redacted, skill.Id);
+            return new SkillVersionContent(skill.Name, skill.ProjectId, found.VersionNumber, found.Description, found.ContentHash.Value, found.CreatedAt, files, redacted, skill.Id,
+                Provenance.OrMachine(found.Provenance, found.PushedFromMachineId));
         }
         catch (Exception exception)
         {
@@ -211,13 +215,13 @@ public sealed class SkillQueryService
         {
             var versions = await _db.SkillVersions.AsNoTracking()
                 .Where(v => v.SkillId == id)
-                .Select(v => new { v.VersionNumber, v.CreatedAt, v.ContentHash, v.PushedFromMachineId })
+                .Select(v => new { v.VersionNumber, v.CreatedAt, v.ContentHash, v.PushedFromMachineId, v.Provenance })
                 .ToListAsync(cancellationToken);
             var renamedFrom = await tombstones.Where(t => t.RenamedTo == name)
                 .Select(t => new RemovedName(t.Name, t.LastVersion, t.RemovedAt))
                 .ToListAsync(cancellationToken);
             var entries = VersionHistory.OfLive(
-                name, versions.Select(v => new PushedVersion(v.VersionNumber, v.CreatedAt, v.ContentHash.Value, v.PushedFromMachineId)), renamedFrom);
+                name, versions.Select(v => new PushedVersion(v.VersionNumber, v.CreatedAt, v.ContentHash.Value, v.PushedFromMachineId, v.Provenance)), renamedFrom);
             return new ItemHistory(name, projectId, Deleted: false, entries, await ItemHistory.MachineNamesAsync(_db, creatorId, entries, cancellationToken));
         }
 
@@ -504,9 +508,10 @@ public sealed record SkillListFilter(bool IncludeProjects = false, Guid? Project
 /// numbered after the removed skill's (<see cref="SkillTombstone"/>).
 /// </param>
 /// <param name="Id">The skill's id (ADR 0009), which a rename or a move to another project keeps.</param>
+/// <param name="Provenance">Where the current version came from (ADR 0012); <c>null</c> when nothing is known.</param>
 public sealed record SkillSummary(
     string Name, string? Description, int Version, string ContentHash, DateTimeOffset UpdatedAt, int FileCount, long TotalBytes,
-    Guid? ProjectId = null, string? ProjectName = null, int FirstVersion = 1, Guid Id = default);
+    Guid? ProjectId = null, string? ProjectName = null, int FirstVersion = 1, Guid Id = default, Provenance? Provenance = null);
 
 /// <summary>A skill name the creator deleted or renamed away (a <see cref="SkillTombstone"/>).</summary>
 /// <param name="Name">The removed name.</param>
@@ -528,9 +533,10 @@ public sealed record SkillRemoval(
 /// <param name="Files">Every file of the version, ordered by path (ordinal).</param>
 /// <param name="Redacted">True when the files are the redacted read, so they may not hash to <paramref name="ContentHash"/>.</param>
 /// <param name="Id">The skill's id (ADR 0009).</param>
+/// <param name="Provenance">Where that version came from (ADR 0012); <c>null</c> when nothing is known.</param>
 public sealed record SkillVersionContent(
     string Name, Guid? ProjectId, int Version, string? Description, string ContentHash, DateTimeOffset PushedAt, IReadOnlyList<SkillFileData> Files,
-    bool Redacted = false, Guid Id = default);
+    bool Redacted = false, Guid Id = default, Provenance? Provenance = null);
 
 /// <summary>One file of a fetched skill version.</summary>
 /// <param name="Path">The path relative to the skill root, with <c>/</c> separators.</param>

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Mcp;
 
 namespace Protostar.Registry.Api.Search;
@@ -36,9 +37,10 @@ public sealed class SearchTools
     // A hit as the CLI's `search --json` prints it: a session's key as `id`, its parent's as `parentId`, the project's name as `project`.
     private static JsonNode Record(SearchHit hit) => ToolResult.Node(new HitRecord(
         hit.Kind, hit.Key, hit.Harness, hit.ParentKey, hit.Title, hit.Path, hit.Name, hit.Version, hit.Description, hit.ProjectId, hit.ProjectName,
-        hit.MachineId, hit.MachineName, hit.Date, hit.Snippet));
+        hit.MachineId, hit.MachineName, hit.Date, hit.Snippet, hit.Provenance));
 
     private sealed record HitRecord(
         SearchSource Kind, string? Id, string? Harness, string? ParentId, string? Title, string? Path, string? Name, int? Version,
-        string? Description, Guid? ProjectId, string? Project, Guid? MachineId, string? MachineName, DateTimeOffset? Date, string Snippet);
+        string? Description, Guid? ProjectId, string? Project, Guid? MachineId, string? MachineName, DateTimeOffset? Date, string Snippet,
+        Provenance? Provenance);
 }

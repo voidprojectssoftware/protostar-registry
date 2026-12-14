@@ -85,10 +85,14 @@ public sealed class Transcript : AggregateRoot
 
     public DateTimeOffset UpdatedAt { get; private set; }
 
+    /// <summary>Where the transcript was last registered from (ADR 0012); <c>null</c> for one registered before that.</summary>
+    /// <remarks>Never carries a source: <see cref="SourcePath"/> is the transcript's own.</remarks>
+    public Common.Provenance? Provenance { get; private set; }
+
     /// <summary>Registers a transcript the registry has not seen.</summary>
     public static Transcript Register(
         Guid ownerId, HarnessId harness, TranscriptKey key, TranscriptKind kind, TranscriptKey? parentKey,
-        Guid machineId, string sourcePath, string? metadataJson, DateTimeOffset now)
+        Guid machineId, string sourcePath, string? metadataJson, DateTimeOffset now, Common.Provenance? provenance = null)
     {
         if (kind == TranscriptKind.Subagent && parentKey is null)
             throw new ArgumentException("A subagent transcript must name its session.", nameof(parentKey));
@@ -104,6 +108,7 @@ public sealed class Transcript : AggregateRoot
             MachineId = machineId,
             SourcePath = sourcePath,
             MetadataJson = metadataJson,
+            Provenance = provenance,
             Revision = 1,
             CreatedAt = now,
             UpdatedAt = now,
@@ -120,9 +125,11 @@ public sealed class Transcript : AggregateRoot
         Kind == TranscriptKind.Session ? DeletedTranscript.Of(this, now) : throw new SubagentDeleteException(ParentKey!.Value);
 
     /// <summary>Refreshes where the transcript lives and its metadata, for example when it is registered again.</summary>
-    public void Describe(Guid machineId, string sourcePath, string? metadataJson, DateTimeOffset now)
+    /// <remarks>The provenance is the latest registration's, as the machine and path are: a transcript is one file, not a line of versions.</remarks>
+    public void Describe(Guid machineId, string sourcePath, string? metadataJson, DateTimeOffset now, Common.Provenance? provenance = null)
     {
         MachineId = machineId;
+        Provenance = provenance;
         SourcePath = sourcePath;
         MetadataJson = metadataJson ?? MetadataJson;
         UpdatedAt = now;

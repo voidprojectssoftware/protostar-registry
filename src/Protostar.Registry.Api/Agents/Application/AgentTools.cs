@@ -48,6 +48,7 @@ public sealed class AgentTools
         {
             ["id"] = a.Id, ["name"] = a.Name, ["projectId"] = a.ProjectId, ["project"] = a.ProjectName, ["version"] = a.Version,
             ["description"] = a.Description, ["path"] = a.Path, ["updatedAt"] = a.UpdatedAt,
+            ["provenance"] = ToolResult.Provenance(a.Provenance),
         })]));
     }
 
