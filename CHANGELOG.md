@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.6.0...v0.7.0) (2026-12-14)
+
+
+### Features
+
+* **memory:** a pull can record the files a checkout took, so every machine holding a file is listed ([#101](https://github.com/voidprojectssoftware/protostar-registry/issues/101)) ([#114](https://github.com/voidprojectssoftware/protostar-registry/issues/114)) ([f9a2dec](https://github.com/voidprojectssoftware/protostar-registry/commit/f9a2deced94f12d95d7e34da7886738d642f3532))
+
 ## [0.6.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.5.0...v0.6.0) (2026-12-13)
 
 
