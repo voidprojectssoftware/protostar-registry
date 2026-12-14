@@ -21,7 +21,26 @@ internal static class PrefilterCheck
 
         var filtered = SecretRedactor.Redact(text);
         Assert.True(full == filtered, $"The prefilters changed the output for: {text}\nwithout: {full}\nwith:    {filtered}");
+        AssertSpans(text, filtered);
         return filtered;
+    }
+
+    // RedactWithSpans gives the same text as Redact, and its spans account for it: every character outside a marker is the
+    // original's, in order, and each marker replaces exactly the stretch of the original between those.
+    private static void AssertSpans(string text, string redacted)
+    {
+        var view = SecretRedactor.RedactWithSpans(text);
+        Assert.True(view.Text == redacted, $"RedactWithSpans differs from Redact for: {text}\nRedact: {redacted}\nspans:  {view.Text}");
+
+        var (at, original) = (0, 0);
+        foreach (var span in view.Spans)
+        {
+            Assert.Equal(text.Substring(original, span.OriginalStart - original), view.Text[at..span.Start]);
+            Assert.StartsWith("[redacted:", view.Text.Substring(span.Start, span.Length));
+            (at, original) = (span.End, span.OriginalStart + span.OriginalLength);
+        }
+
+        Assert.Equal(text[original..], view.Text[at..]);
     }
 
     /// <summary><see cref="JsonLineRedactor.Redact"/>, checked against the run without prefilters.</summary>

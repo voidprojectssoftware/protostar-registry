@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using YamlDotNet.RepresentationModel;
 
 namespace Protostar.Registry.Api.Common;
@@ -8,7 +9,7 @@ namespace Protostar.Registry.Api.Common;
 /// (a custom agent's file), which read different fields out of the same fence (ADR 0003). Lenient on shape: a UTF-8 BOM
 /// and blank lines before the opening fence are tolerated.
 /// </remarks>
-public static class FrontMatter
+public static partial class FrontMatter
 {
     /// <summary>The front matter of <paramref name="markdown"/> as a YAML mapping, or <c>null</c> when there is none.</summary>
     /// <remarks>
@@ -62,6 +63,48 @@ public static class FrontMatter
             _ => [],
         };
     }
+
+    /// <summary>
+    /// <paramref name="markdown"/> with the top-level <c>name</c> field of its front matter set to <paramref name="name"/>;
+    /// <c>null</c> when it has no front matter or no <c>name</c> field.
+    /// </summary>
+    /// <remarks>
+    /// Only that one line changes; line endings, a leading byte order mark and everything else are kept. The CLI's rule for a
+    /// renamed skill's SKILL.md and an installed agent's file (protostar-cli <c>SkillChangeService.RewriteName</c>), which a
+    /// rename through MCP needs as well (ADR 0007).
+    /// </remarks>
+    public static string? WithName(string markdown, string name)
+    {
+        var bom = markdown.StartsWith('﻿') ? "﻿" : "";
+        var lines = markdown[bom.Length..].Split('\n');
+        if (lines.Length == 0 || lines[0].TrimEnd('\r').Trim() != "---")
+            return null;
+
+        for (var i = 1; i < lines.Length; i++)
+        {
+            var line = lines[i].TrimEnd('\r');
+            if (line.Trim() is "---" or "...")
+                return null;
+            if (!NameField().IsMatch(line))
+                continue;
+
+            var ending = lines[i].EndsWith('\r') ? "\r" : "";
+            lines[i] = $"name: {YamlScalar(name)}{ending}";
+            return bom + string.Join('\n', lines);
+        }
+
+        return null;
+    }
+
+    // A plain scalar when the name is plainly safe in YAML, otherwise a double-quoted one.
+    private static string YamlScalar(string value) =>
+        PlainScalar().IsMatch(value) ? value : "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+
+    [GeneratedRegex(@"^name\s*:")]
+    private static partial Regex NameField();
+
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9 ._-]*$")]
+    private static partial Regex PlainScalar();
 
     private static bool TryExtract(string markdown, out string yaml)
     {

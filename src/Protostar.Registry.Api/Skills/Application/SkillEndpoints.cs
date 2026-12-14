@@ -390,6 +390,15 @@ public static class SkillProblemTypes
     /// <c>projectId</c> for a project skill.
     /// </summary>
     public const string Renamed = "https://protostar.dev/problems/skill-renamed";
+
+    /// <summary>The caller has no skill of that name in that scope, or it has no such version or file (status <c>404</c>).</summary>
+    public const string UnknownSkill = "https://protostar.dev/problems/unknown-skill";
+
+    /// <summary>A skill named without a scope is a skill in more than one (status <c>409</c>); the problem carries <c>skills</c>, the candidates.</summary>
+    public const string AmbiguousSkill = "https://protostar.dev/problems/ambiguous-skill";
+
+    /// <summary>A create or rename named a skill that exists in that scope (status <c>409</c>).</summary>
+    public const string NameTaken = "https://protostar.dev/problems/skill-name-taken";
 }
 
 /// <summary>The JSON shape returned for a single pushed skill (and each entry in a bulk push).</summary>

@@ -7,34 +7,109 @@ using Protostar.Registry.Api.Mcp;
 
 namespace Protostar.Registry.Api.Memory;
 
-/// <summary>The <c>get_memory</c> tool of the MCP endpoint: maps its arguments to <see cref="MemoryService.ReadAsync"/> and fits the files in one result.</summary>
+/// <summary>The memory tools of the MCP endpoint (ADR 0007): each maps its arguments to <see cref="MemoryService"/> or <see cref="MemoryWriteService"/> and shapes the answer.</summary>
 [McpServerToolType]
 public sealed class MemoryTools
 {
-    private readonly MemoryService _memory;
+    private static readonly WriteProblems Problems = new(
+        MemoryProblemTypes.StaleVersion, MemoryProblemTypes.UnknownFile, null, MemoryProblemTypes.FileExists, null, null);
 
-    public MemoryTools(MemoryService memory) => _memory = memory;
+    private readonly MemoryService _memory;
+    private readonly MemoryWriteService _writes;
+
+    public MemoryTools(MemoryService memory, MemoryWriteService writes)
+    {
+        _memory = memory;
+        _writes = writes;
+    }
+
+    [McpServerTool(Name = "list_memory", Title = "List memory", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("List the memory files the developer's agents keep, for every project that has memory or for one, without content: each project " +
+        "with its files, and each file with its versions (newest first: version, the machineId that wrote it, createdAt) and which " +
+        "machine's copy holds which version (copies: machineName, folder, version, deleted). Read a file with get_memory.")]
+    public async Task<CallToolResult> ListMemoryAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("Only this project: its id, or text in its name.")] string? project = null,
+        CancellationToken cancellationToken = default)
+    {
+        var list = await _memory.ListAsync(McpEndpoint.Caller(context), project, cancellationToken);
+        if (list.Refused is { } refused)
+            return Refusal(refused);
+        return ToolResult.Ok(ToolResult.Fitted("projects", [.. list.Projects.Select(p => (JsonNode)new JsonObject
+        {
+            ["projectId"] = p.Summary.ProjectId, ["project"] = p.Summary.ProjectName, ["standIn"] = p.Summary.StandIn ? true : null,
+            ["files"] = new JsonArray([.. p.Files.Files.Select(FileRecord)]),
+        })]));
+    }
+
+    [McpServerTool(Name = "create_memory", Title = "Create a memory file", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Create a new memory file in a project's memory, as version 1, written by this token's machine. Refused when the path is in use. " +
+        "Text containing [redacted: is refused: it comes only from a redacted read. MEMORY.md, the index, is not changed: edit it with edit_memory " +
+        "to list the new file. Machines get the file on their next sync.")]
+    public async Task<CallToolResult> CreateMemoryAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The project: its id, or text in its name.")] string project,
+        [Description("The file's path in the project's memory folder, with / separators, for example notes/deploy.md.")] string path,
+        [Description("The file's text.")] string content,
+        CancellationToken cancellationToken = default) =>
+        WriteResult.From(await _writes.CreateAsync(McpEndpoint.Caller(context), project, path, content, cancellationToken), Problems, "path");
+
+    [McpServerTool(Name = "edit_memory", Title = "Edit a memory file", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Edit one memory file, making a new version written by this token's machine. Give base_version (the version get_memory showed) " +
+        "and edits: replacements, each old_text found exactly once in the text get_memory returned. Secrets you saw as [redacted:...] are kept as " +
+        "they are stored: an old_text may not cover a marker, and new text may not contain [redacted:. content replaces the whole file instead, " +
+        "only when it holds no redacted secret. Refused when the file changed since base_version: read it again.")]
+    public async Task<CallToolResult> EditMemoryAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The project: its id, or text in its name.")] string project,
+        [Description("The file's path in the project's memory folder, as get_memory shows it.")] string path,
+        [Description("The version the edit was made on, from get_memory.")] int base_version,
+        [Description("Replacements, each { old_text, new_text }, all matched in the text as read. Not given with content.")] IReadOnlyList<EditArgument>? edits = null,
+        [Description("The whole new text. Only for a file with no [redacted:...] marker. Not given with edits.")] string? content = null,
+        CancellationToken cancellationToken = default) =>
+        WriteResult.From(
+            await _writes.EditAsync(McpEndpoint.Caller(context), project, path, base_version, WriteResult.Replacements(edits), content, cancellationToken),
+            Problems, "path");
+
+    private static JsonNode FileRecord(MemoryFileView file) => new JsonObject
+    {
+        ["path"] = file.Path,
+        ["deleted"] = file.DeletedAt is null ? null : true,
+        ["erased"] = file.Erased ? true : null,
+        ["versions"] = new JsonArray([.. file.Versions.OrderByDescending(v => v.Version).Select(v => (JsonNode)new JsonObject
+        {
+            ["version"] = v.Version, ["machineId"] = v.MachineId, ["createdAt"] = v.CreatedAt,
+        })]),
+        ["copies"] = new JsonArray([.. file.Copies.Select(c => (JsonNode)new JsonObject
+        {
+            ["machineId"] = c.MachineId, ["machineName"] = c.MachineName, ["folder"] = c.Folder, ["version"] = c.Version,
+            ["deleted"] = c.DeletedAt is null ? null : true,
+        })]),
+    };
 
     [McpServerTool(Name = "get_memory", Title = "Read memory", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read the memory files the developer's agents keep about a project, as the registry has them now, with secrets redacted: each " +
         "file's path, version, the machine that wrote it and its content. Without path, every file of the project; files that do not fit are " +
-        "listed under omitted, to read one at a time with path.")]
+        "listed under omitted, to read one at a time with path. To change a file, pass its version to edit_memory as base_version.")]
     public async Task<CallToolResult> GetMemoryAsync(
         RequestContext<CallToolRequestParams> context,
         [Description("The project: its id, or text in its name. search and list_sessions show projects.")] string project,
         [Description("Only this file, by its path in the project's memory folder (for example MEMORY.md).")] string? path = null,
+        [Description("That file's version to read, which needs path. The current one when left out.")] int? version = null,
         CancellationToken cancellationToken = default)
     {
-        var read = await _memory.ReadAsync(McpEndpoint.Caller(context), project, path, cancellationToken);
-        return read.Outcome switch
+        var read = await _memory.ReadAsync(McpEndpoint.Caller(context), project, path, version, cancellationToken);
+        return read.Outcome == MemoryReadOutcome.Found ? ToolResult.Ok(Record(read.Content!, ToolResult.MaxChars)) : Refusal(read);
+    }
+
+    private static CallToolResult Refusal(MemoryRead read) =>
+        read.Outcome switch
         {
-            MemoryReadOutcome.Found => ToolResult.Ok(Record(read.Content!, ToolResult.MaxChars)),
             MemoryReadOutcome.Invalid => ToolResult.Invalid(read.Message!),
             MemoryReadOutcome.Ambiguous => ToolResult.Problem(MemoryProblemTypes.AmbiguousProject, read.Message!, StatusCodes.Status409Conflict, Projects(read.Projects)),
             MemoryReadOutcome.UnknownProject => ToolResult.Problem(MemoryProblemTypes.UnknownProject, read.Message!, StatusCodes.Status404NotFound, Projects(read.Projects)),
             _ => ToolResult.Problem(MemoryProblemTypes.UnknownFile, read.Message!, StatusCodes.Status404NotFound),
         };
-    }
 
     private static JsonObject Projects(IReadOnlyList<MemoryProjectSummary> projects) => new()
     {

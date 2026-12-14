@@ -7,19 +7,92 @@ using Protostar.Registry.Api.Mcp;
 
 namespace Protostar.Registry.Api.Agents;
 
-/// <summary>The <c>get_agent</c> tool of the MCP endpoint: maps its arguments to <see cref="AgentQueryService.ReadAsync"/> and shapes the file.</summary>
+/// <summary>The agent tools of the MCP endpoint (ADR 0007): each maps its arguments to <see cref="AgentQueryService"/> or <see cref="AgentWriteService"/> and shapes the answer.</summary>
 [McpServerToolType]
 public sealed class AgentTools
 {
-    private readonly AgentQueryService _agents;
+    private const string ScopeHelp =
+        "When the name is both a personal and a project agent, pass personal: true for the personal one, or project for a project one.";
 
-    public AgentTools(AgentQueryService agents) => _agents = agents;
+    private static readonly WriteProblems Problems = new(
+        AgentProblemTypes.StaleVersion, AgentProblemTypes.UnknownAgent, AgentProblemTypes.AmbiguousAgent, AgentProblemTypes.NameTaken,
+        AgentProblemTypes.Deleted, AgentProblemTypes.Renamed);
+
+    private readonly AgentQueryService _agents;
+    private readonly AgentWriteService _writes;
+
+    public AgentTools(AgentQueryService agents, AgentWriteService writes)
+    {
+        _agents = agents;
+        _writes = writes;
+    }
+
+    [McpServerTool(Name = "list_agents", Title = "List custom agents", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("List the developer's custom agents (Claude Code subagent definitions) in the registry, personal and of every project, or of one " +
+        "project: each with name, projectId and project (absent for a personal agent), version (the current one), description, path and updatedAt. " +
+        "Read one with get_agent.")]
+    public async Task<CallToolResult> ListAgentsAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("Only this project's agents: its id, or text in its name.")] string? project = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (agents, refused) = await _agents.ListAsync(McpEndpoint.Caller(context), project, cancellationToken);
+        if (refused is not null)
+            return WriteResult.ProjectRefusal(refused);
+        return ToolResult.Ok(ToolResult.Fitted("agents", [.. agents.Select(a => (JsonNode)new JsonObject
+        {
+            ["name"] = a.Name, ["projectId"] = a.ProjectId, ["project"] = a.ProjectName, ["version"] = a.Version, ["description"] = a.Description,
+            ["path"] = a.Path, ["updatedAt"] = a.UpdatedAt,
+        })]));
+    }
+
+    [McpServerTool(Name = "create_agent", Title = "Create a custom agent", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Create a new custom agent in the registry, personal or in a project, as version 1, from its Markdown file: front matter with name " +
+        "and description (and optionally tools, model), then the system prompt. Refused when the name is in use in that scope, or was deleted or " +
+        "renamed away. Text containing [redacted: is refused: it comes only from a redacted read. Machines get the agent on their next sync.")]
+    public async Task<CallToolResult> CreateAgentAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The agent's whole Markdown file, starting with its front matter.")] string content,
+        [Description("The project to create it in: its id, or text in its name. A personal agent when left out.")] string? project = null,
+        CancellationToken cancellationToken = default) =>
+        WriteResult.From(await _writes.CreateAsync(McpEndpoint.Caller(context), content, project, cancellationToken), Problems);
+
+    [McpServerTool(Name = "edit_agent", Title = "Edit a custom agent", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Edit one of the developer's custom agents, making a new version. Give base_version (the version get_agent showed) and edits: " +
+        "replacements, each old_text found exactly once in the text get_agent returned. Secrets you saw as [redacted:...] are kept as they are " +
+        "stored: an old_text may not cover a marker, and new text may not contain [redacted:. content replaces the whole file instead, only when it " +
+        "holds no redacted secret. A changed name: line is refused; use rename_agent. Refused when the agent changed since base_version: read it " +
+        "again. " + ScopeHelp)]
+    public async Task<CallToolResult> EditAgentAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The agent's name.")] string name,
+        [Description("The version the edit was made on, from get_agent.")] int base_version,
+        [Description("Replacements, each { old_text, new_text }, all matched in the text as read. Not given with content.")] IReadOnlyList<EditArgument>? edits = null,
+        [Description("The whole new file. Only for a file with no [redacted:...] marker. Not given with edits.")] string? content = null,
+        [Description("The agent's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("True for the personal agent of that name. Not given with project. Defaults to false.")] bool personal = false,
+        CancellationToken cancellationToken = default) =>
+        WriteResult.From(
+            await _writes.EditAsync(McpEndpoint.Caller(context), name, project, personal, base_version, WriteResult.Replacements(edits), content, cancellationToken),
+            Problems);
+
+    [McpServerTool(Name = "rename_agent", Title = "Rename a custom agent", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Rename one of the developer's custom agents, keeping its versions. The old name stays reserved, so no machine's old copy brings it " +
+        "back; machines install it under the new name on their next sync. " + ScopeHelp)]
+    public async Task<CallToolResult> RenameAgentAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The agent's name now.")] string name,
+        [Description("The name it takes.")] string new_name,
+        [Description("The agent's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("True for the personal agent of that name. Not given with project. Defaults to false.")] bool personal = false,
+        CancellationToken cancellationToken = default) =>
+        WriteResult.From(await _writes.RenameAsync(McpEndpoint.Caller(context), name, project, personal, new_name, cancellationToken), Problems);
 
     [McpServerTool(Name = "get_agent", Title = "Read a custom agent", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read one of the developer's custom agents (a Claude Code subagent definition) as the registry has it, with secrets redacted: name, " +
         "project, version, description, path (in the agents folder), pushedAt and content, the whole Markdown file with its front matter. Find agents " +
         "with search, kind agent, or get_session_agents (its currentName). When the name is both a personal and a project agent, pass personal: true " +
-        "for the personal one, or project for a project one. Read-only: installing an agent is done with the protostar CLI.")]
+        "for the personal one, or project for a project one. To change it, pass this version to edit_agent as base_version.")]
     public async Task<CallToolResult> GetAgentAsync(
         RequestContext<CallToolRequestParams> context,
         [Description("The agent's name, as search shows it.")] string name,
