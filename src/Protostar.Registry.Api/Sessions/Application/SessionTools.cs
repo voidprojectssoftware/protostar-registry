@@ -72,7 +72,8 @@ public sealed class SessionTools
 
     [McpServerTool(Name = "get_session", Title = "Read a session", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read a backed-up session as a conversation, in order, with secrets redacted: prompts, replies and tool calls (with full, also tool " +
-        "inputs and results, and each subagent's conversation nested where it ran). Each message has an index. A long session comes in pages: " +
+        "inputs and results, and each subagent's conversation nested where it ran). Each message has an index, and the transcript it is in as " +
+        "transcriptId (the registry's id: the session's, or a subagent's) and transcriptKey (its harness key). A long session comes in pages: " +
         "when nextOffset is present, call again with offset set to it. A field longer than 4,000 characters is cut, and its message has truncated: true.")]
     public async Task<CallToolResult> GetSessionAsync(
         RequestContext<CallToolRequestParams> context,
@@ -174,7 +175,7 @@ public sealed class SessionTools
     // One message as get_session shows it: `index` first, then the CLI's `sessions show --json` record, each long text field cut.
     private static JsonObject Message(int index, ShownEntry shown, string harness, bool full)
     {
-        var record = new JsonObject { ["index"] = index, ["type"] = null, ["transcriptId"] = shown.TranscriptKey, ["harness"] = harness };
+        var record = new JsonObject { ["index"] = index, ["type"] = null, ["transcriptId"] = shown.TranscriptId, ["transcriptKey"] = shown.TranscriptKey, ["harness"] = harness };
         if (shown.Entry.At is { } at)
             record["at"] = at;
         if (shown.Entry.Sidechain)

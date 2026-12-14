@@ -75,7 +75,7 @@ public sealed class MemoryTools
             Problems, "path");
 
     [McpServerTool(Name = "preview_delete_memory", Title = "Preview deleting a memory file", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Say what delete_memory would do to one memory file, changing nothing: projectId, project, path, allVersions, outcome (deleted, " +
+    [Description("Say what delete_memory would do to one memory file, changing nothing: id (the file's), projectId, project, path, allVersions, outcome (deleted, " +
         "erased or unchanged), versions (how many the registry holds: kept by a delete, removed by an erase), currentVersion, alreadyDeleted, " +
         "alreadyErased, copies (which machine holds which version; none is deleted), goes and stays (in words), and confirm, the value " +
         "delete_memory needs. Show it to the developer before deleting.")]

@@ -27,6 +27,13 @@ public sealed class AgentTombstone : ITombstone
 
     public Guid Id { get; private set; }
 
+    /// <summary>The removed agent's id (ADR 0009); <c>null</c> for a tombstone from before it was kept.</summary>
+    /// <remarks>
+    /// Kept so the history of a deleted agent still names it by id (<see cref="VersionHistoryResponse"/>). Not a reference: the
+    /// agent row is gone once it is deleted, and a renamed agent keeps this id under its new name.
+    /// </remarks>
+    public Guid? AgentId { get; private set; }
+
     /// <summary>The removed agent's creator, as on <see cref="Agent.CreatorId"/>.</summary>
     public Guid CreatorId { get; private set; }
 
@@ -83,6 +90,7 @@ public sealed class AgentTombstone : ITombstone
         Agent agent, string name, int lastVersion, string? renamedTo, DateTimeOffset now, IReadOnlyList<RemovedAgentVersion>? versions) => new()
     {
         Id = Guid.NewGuid(),
+        AgentId = agent.Id,
         CreatorId = agent.CreatorId,
         ProjectId = agent.ProjectId,
         Name = name,

@@ -17,7 +17,7 @@ public sealed class SyncStateTests
 
     // A line at versions first..current, version n hashing to H('0' + n).
     private static SyncLine Line(Guid? project, int current, int first = 1, string name = "tidy", IReadOnlyDictionary<int, string>? named = null) =>
-        new(project, project is null ? null : "proj", name, first, current, H((char)('0' + current)),
+        new(Guid.Empty, project, project is null ? null : "proj", name, first, current, H((char)('0' + current)),
             Enumerable.Range(first, current - first + 1).ToDictionary(n => n, n => new SyncVersion(H((char)('0' + n)), named?.GetValueOrDefault(n))));
 
     private static SyncFacts Facts(SyncLine? live = null, SyncRemoval? removal = null, IReadOnlyList<SyncLine>? elsewhere = null, bool folderHasOwn = false) =>

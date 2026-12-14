@@ -314,7 +314,7 @@ public sealed class ConfigurationService
         try
         {
             if (!configuration.Rename(creatorId, newName, namesInScope))
-                return ConfigurationChangeResult.Ok(name);
+                return ConfigurationChangeResult.Ok(configuration.Id, name);
         }
         catch (ArgumentException)
         {
@@ -339,7 +339,7 @@ public sealed class ConfigurationService
             return ConfigurationChangeResult.Fail(ConfigurationChangeError.NameTaken, new ConfigurationNameTakenException(newName).Message);
         }
 
-        return ConfigurationChangeResult.Ok(newName);
+        return ConfigurationChangeResult.Ok(configuration.Id, newName);
     }
 
     /// <summary>Deletes the caller's configuration <paramref name="name"/> with every version; its name is remembered.</summary>
@@ -383,7 +383,7 @@ public sealed class ConfigurationService
             return ConfigurationChangeResult.Fail(ConfigurationChangeError.NotFound, Missing(name, harness));
         }
 
-        return ConfigurationChangeResult.Ok(name);
+        return ConfigurationChangeResult.Ok(configuration.Id, name);
     }
 
     /// <summary>What <paramref name="name"/> or <paramref name="machine"/> names among the caller's configurations and machines' snapshots for <paramref name="harness"/>.</summary>
@@ -630,10 +630,14 @@ public enum ConfigurationChangeError
     NameTaken,
 }
 
-/// <summary>The outcome of a rename or delete: the configuration's name afterwards, or why nothing changed.</summary>
-public sealed record ConfigurationChangeResult(string? Name, ConfigurationChangeError? Error, string? Message)
+/// <summary>The outcome of a rename or delete: the configuration's id and name afterwards, or why nothing changed.</summary>
+/// <param name="Name">The configuration's name afterwards; <c>null</c> when nothing changed for an error.</param>
+/// <param name="Error">Why nothing changed; <c>null</c> when it worked.</param>
+/// <param name="Message">The error in words.</param>
+/// <param name="Id">The configuration's id (ADR 0009); <c>null</c> on an error.</param>
+public sealed record ConfigurationChangeResult(string? Name, ConfigurationChangeError? Error, string? Message, Guid? Id = null)
 {
-    public static ConfigurationChangeResult Ok(string name) => new(name, null, null);
+    public static ConfigurationChangeResult Ok(Guid id, string name) => new(name, null, null, id);
 
     public static ConfigurationChangeResult Fail(ConfigurationChangeError error, string message) => new(null, error, message);
 }

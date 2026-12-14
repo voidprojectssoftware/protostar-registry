@@ -278,6 +278,9 @@ namespace Protostar.Registry.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("AgentId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("CreatorId")
                         .HasColumnType("uuid");
 
@@ -1400,6 +1403,9 @@ namespace Protostar.Registry.Api.Migrations
 
                     b.Property<string>("RenamedTo")
                         .HasColumnType("text");
+
+                    b.Property<Guid?>("SkillId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Versions")
                         .IsRequired()

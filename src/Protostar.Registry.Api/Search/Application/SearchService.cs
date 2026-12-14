@@ -181,7 +181,7 @@ public sealed class SearchService
             if (row.TranscriptId is { } transcriptId && transcripts.TryGetValue(transcriptId, out var t))
             {
                 hits.Add(new SearchHit(
-                    SearchSource.Session, t.Harness.Value, t.Key.Value, t.ParentKey?.Value,
+                    t.Id, SearchSource.Session, t.Harness.Value, t.Key.Value, t.ParentKey?.Value,
                     SecretRedactor.RedactOrNull(t.Summary.Title ?? t.Summary.FirstPrompt), null,
                     t.ProjectId, t.ProjectId is { } p ? projectNames.GetValueOrDefault(p) : null,
                     t.MachineId, machineNames.GetValueOrDefault(t.MachineId), t.Summary.LastActivityAt, row.Snippet, row.Rank, null, null, null,
@@ -190,7 +190,7 @@ public sealed class SearchService
             else if (row.MemoryFileId is { } fileId && files.TryGetValue(fileId, out var f))
             {
                 hits.Add(new SearchHit(
-                    SearchSource.Memory, null, null, null, null, f.Path.Value,
+                    f.Id, SearchSource.Memory, null, null, null, null, f.Path.Value,
                     f.ProjectId, projectNames.GetValueOrDefault(f.ProjectId),
                     row.MachineId, row.MachineId is { } m ? machineNames.GetValueOrDefault(m) : null, f.UpdatedAt, row.Snippet, row.Rank, null, null, null,
                     f.Latest is { } latest ? Provenance.OrMachine(latest.Provenance, latest.MachineId) : null));
@@ -198,7 +198,7 @@ public sealed class SearchService
             else if (row.AgentId is { } agentId && agents.TryGetValue(agentId, out var a))
             {
                 hits.Add(new SearchHit(
-                    SearchSource.Agent, null, null, null, null, null,
+                    a.Id, SearchSource.Agent, null, null, null, null, null,
                     a.ProjectId, a.ProjectId is { } p ? projectNames.GetValueOrDefault(p) : null,
                     null, null, a.CreatedAt, row.Snippet, row.Rank, a.Name, a.VersionNumber, SecretRedactor.Redact(a.Description),
                     Provenance.OrMachine(a.Provenance, a.PushedFromMachineId)));
@@ -220,6 +220,10 @@ public sealed class SearchService
 public sealed record SearchQuery(string? Text, string? Kind, string? Project, int Limit);
 
 /// <summary>One matching session, memory file or custom agent.</summary>
+/// <param name="Id">
+/// The id of what matched (ADR 0009): the session's or subagent transcript's (<c>GET /v1/transcripts/{id}</c>), the memory file's
+/// (<c>GET /v1/memories/{id}</c>) or the agent's (<c>GET /v1/agents/{id}</c>).
+/// </param>
 /// <param name="Kind">Session (a session or subagent transcript), memory or agent.</param>
 /// <param name="Harness">For a session, its harness.</param>
 /// <param name="Key">For a session, its key: open it with <c>GET /v1/transcripts/{harness}/{key}</c>.</param>
@@ -241,7 +245,7 @@ public sealed record SearchQuery(string? Text, string? Kind, string? Project, in
 /// machine id for one from before the registry kept this.
 /// </param>
 public sealed record SearchHit(
-    SearchSource Kind, string? Harness, string? Key, string? ParentKey, string? Title, string? Path, Guid? ProjectId, string? ProjectName,
+    Guid Id, SearchSource Kind, string? Harness, string? Key, string? ParentKey, string? Title, string? Path, Guid? ProjectId, string? ProjectName,
     Guid? MachineId, string? MachineName, DateTimeOffset? Date, string Snippet, double Rank, string? Name, int? Version, string? Description,
     Provenance? Provenance = null);
 

@@ -76,7 +76,7 @@ public sealed class ClusterTools
         Change(await _clusters.RemoveAsync(McpEndpoint.Caller(context), cluster, items, cancellationToken));
 
     [McpServerTool(Name = "preview_delete_cluster", Title = "Preview deleting a cluster", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Say what delete_cluster would remove, changing nothing: name, members (each kind, id and name; they all stay), goes and " +
+    [Description("Say what delete_cluster would remove, changing nothing: id and name (the cluster's), members (each kind, id and name; they all stay), goes and " +
         "stays (in words), and confirm, the value delete_cluster needs. Show it to the developer before deleting.")]
     public async Task<CallToolResult> PreviewDeleteClusterAsync(
         RequestContext<CallToolRequestParams> context,

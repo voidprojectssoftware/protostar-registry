@@ -191,7 +191,7 @@ public static class ConfigurationEndpoints
             return Results.Unauthorized();
 
         var result = await configurations.RenameAsync(caller, name, harness, request.NewName ?? "", cancellationToken);
-        return result.Error is null ? Results.Ok(new ConfigurationRenameResponse(name, result.Name!)) : ChangeFailure(result);
+        return result.Error is null ? Results.Ok(new ConfigurationRenameResponse(result.Id!.Value, name, result.Name!)) : ChangeFailure(result);
     }
 
     private static async Task<IResult> DeleteAsync(
@@ -244,5 +244,5 @@ public sealed record ConfigurationSourceResponse(Guid MachineId, string MachineN
 /// <summary>The JSON body of a rename.</summary>
 public sealed record ConfigurationRenameRequest(string? NewName);
 
-/// <summary>The JSON shape returned by a rename: the name before and after.</summary>
-public sealed record ConfigurationRenameResponse(string OldName, string Name);
+/// <summary>The JSON shape returned by a rename: the configuration's id (ADR 0009), which a rename keeps, and its name before and after.</summary>
+public sealed record ConfigurationRenameResponse(Guid Id, string OldName, string Name);

@@ -39,6 +39,17 @@ public sealed class AgentTombstoneTests
     }
 
     [Fact]
+    public void Deleted_and_renamed_tombstones_remember_the_agent_s_id()
+    {
+        var agent = Agent.Create(Guid.NewGuid(), "reviewer", Now);
+        var deleted = AgentTombstone.Deleted(agent, 1, Now);
+        agent.Rename(agent.CreatorId, "critic", []);
+        var renamed = AgentTombstone.Renamed(agent, "reviewer", 1, Now);
+
+        Assert.Equal((agent.Id, agent.Id), (deleted.AgentId, renamed.AgentId));
+    }
+
+    [Fact]
     public void A_rename_tombstone_is_never_for_the_name_the_agent_still_has()
     {
         var agent = Agent.Create(Guid.NewGuid(), "reviewer", Now);

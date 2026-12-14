@@ -6,6 +6,7 @@ Feature: The versions of a skill or an agent can be listed
   GET /v1/skills/{name}/versions and /v1/agents/{name}/versions list the history newest first (registry#167). A rename
   keeps every version, so it is an entry between versions read from the old names' tombstones. A delete removes the
   versions, so a deleted name's history is what its tombstone kept: numbers and content hashes, no time, machine or content.
+  A history carries the id of the skill or agent it is about (ADR 0009), which a rename keeps and a tombstone remembers.
 
   Background:
     Given a running registry
@@ -23,6 +24,7 @@ Feature: The versions of a skill or an agent can be listed
 
   Scenario: Renames are listed between the versions, and the history follows the skill to its new name
     Given alice has pushed the skill "alpha" twice, reaching version 2
+    And alice has noted the id of the skill "alpha"
     And alice has renamed the skill "alpha" to "beta"
     And alice has pushed a new version of the skill "beta" based on version 2
     And alice has renamed the skill "beta" to "gamma"
@@ -34,9 +36,11 @@ Feature: The versions of a skill or an agent can be listed
       | renamed | 2       | alpha | beta  |         | yes     |
       | edited  | 2       |       |       |         | yes     |
       | created | 1       |       |       |         | yes     |
+    And the history names the skill by the id it had
 
   Scenario: A deleted skill's history is what the registry kept of it
     Given alice has pushed the skill "alpha" twice, reaching version 2
+    And alice has noted the id of the skill "alpha"
     And alice has deleted the skill "alpha"
     When alice lists the versions of the skill "alpha"
     Then the history is deleted and reads
@@ -44,6 +48,7 @@ Feature: The versions of a skill or an agent can be listed
       | deleted | 2       |      |    |         | no      |
       | edited  | 2       |      |    |         | no      |
       | created | 1       |      |    |         | no      |
+    And the history names the skill by the id it had
 
   Scenario: A skill that reused a deleted name starts its own history
     Given alice has pushed the skill "alpha" twice, reaching version 2

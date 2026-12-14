@@ -31,7 +31,7 @@ public sealed class McpSteps : IAsyncDisposable
 
     private static readonly string[] HitFields =
     [
-        "kind", "id", "harness", "parentId", "title", "path", "name", "version", "description", "projectId", "project", "machineId", "machineName",
+        "kind", "id", "key", "harness", "parentKey", "title", "path", "name", "version", "description", "projectId", "project", "machineId", "machineName",
         "date", "snippet", "provenance",
     ];
 
@@ -222,11 +222,13 @@ public sealed class McpSteps : IAsyncDisposable
     {
         var hits = (await OkAsync("search", new() { ["query"] = query }))["hits"]!.AsArray();
         var memory = hits.Single(h => h!["kind"]!.GetValue<string>() == "memory")!.AsObject();
-        AssertFields(memory, HitFields, "kind", "projectId", "project", "path", "machineId", "date", "snippet");
+        AssertFields(memory, HitFields, "kind", "id", "projectId", "project", "path", "machineId", "date", "snippet");
+        memory["id"]!.GetValue<Guid>();
         Assert.Contains("«", memory["snippet"]!.GetValue<string>());
         var session = hits.Single(h => h!["kind"]!.GetValue<string>() == "session")!.AsObject();
-        AssertFields(session, HitFields, "kind", "id", "harness", "title", "machineId", "date", "snippet");
-        Assert.Equal(_session, session["id"]!.GetValue<string>());
+        AssertFields(session, HitFields, "kind", "id", "key", "harness", "title", "machineId", "date", "snippet");
+        Assert.Equal(_session, session["key"]!.GetValue<string>());
+        Assert.NotEqual(_session, session["id"]!.GetValue<Guid>().ToString());
     }
 
     [Then("list_sessions lists the session with the fields of the CLI's sessions")]
@@ -290,7 +292,8 @@ public sealed class McpSteps : IAsyncDisposable
         var messages = read["messages"]!.AsArray();
         Assert.Equal("a1", messages[3]!["agentId"]!.GetValue<string>());
         Assert.True(messages[4]!["linked"]!.GetValue<bool>());
-        Assert.Equal($"{_session}.agent-a1", messages[5]!["transcriptId"]!.GetValue<string>());
+        Assert.Equal($"{_session}.agent-a1", messages[5]!["transcriptKey"]!.GetValue<string>());
+        Assert.NotEqual(messages[0]!["transcriptId"]!.GetValue<Guid>(), messages[5]!["transcriptId"]!.GetValue<Guid>());
         Assert.NotNull(messages[2]!["input"]);
     }
 

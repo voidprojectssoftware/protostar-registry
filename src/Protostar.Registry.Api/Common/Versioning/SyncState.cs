@@ -1,6 +1,7 @@
 namespace Protostar.Registry.Api.Common;
 
 /// <summary>What the registry holds of one version line, as the sync state rule reads it: a live skill or agent in one scope.</summary>
+/// <param name="Id">The item's id (ADR 0009).</param>
 /// <param name="ProjectId">The item's project; <c>null</c> for a global skill or personal agent.</param>
 /// <param name="ProjectName">That project's display name; <c>null</c> for a global or personal item.</param>
 /// <param name="Name">The item's exact name.</param>
@@ -9,7 +10,7 @@ namespace Protostar.Registry.Api.Common;
 /// <param name="CurrentHash">The current version's content hash, uppercase hex.</param>
 /// <param name="Versions">Every version's content hashes, by number.</param>
 public sealed record SyncLine(
-    Guid? ProjectId, string? ProjectName, string Name, int FirstVersion, int CurrentVersion, string CurrentHash,
+    Guid Id, Guid? ProjectId, string? ProjectName, string Name, int FirstVersion, int CurrentVersion, string CurrentHash,
     IReadOnlyDictionary<int, SyncVersion> Versions)
 {
     /// <summary>True when a copy hashing to <paramref name="hash"/> is version <paramref name="version"/> of this line, unedited.</summary>

@@ -26,6 +26,13 @@ public sealed class SkillTombstone : ITombstone
 
     public Guid Id { get; private set; }
 
+    /// <summary>The removed skill's id (ADR 0009); <c>null</c> for a tombstone from before it was kept.</summary>
+    /// <remarks>
+    /// Kept so the history of a deleted skill still names it by id (<see cref="VersionHistoryResponse"/>). Not a reference: the
+    /// skill row is gone once it is deleted, and a renamed skill keeps this id under its new name.
+    /// </remarks>
+    public Guid? SkillId { get; private set; }
+
     /// <summary>The removed skill's creator, as on <see cref="Skill.CreatorId"/>.</summary>
     public Guid CreatorId { get; private set; }
 
@@ -82,6 +89,7 @@ public sealed class SkillTombstone : ITombstone
         Skill skill, string name, int lastVersion, string? renamedTo, DateTimeOffset now, IReadOnlyList<RemovedSkillVersion>? versions) => new()
     {
         Id = Guid.NewGuid(),
+        SkillId = skill.Id,
         CreatorId = skill.CreatorId,
         ProjectId = skill.ProjectId,
         Name = name,
