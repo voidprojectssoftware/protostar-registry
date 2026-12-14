@@ -206,7 +206,7 @@ if (args is ["sweep-orphan-blobs", ..])
     await using var scope = app.Services.CreateAsyncScope();
     var result = await scope.ServiceProvider.GetRequiredService<OrphanChunkBlobSweep>().RunAsync(CancellationToken.None);
     Console.WriteLine($"Listed {result.Listed} chunk blobs, deleted {result.Deleted} orphans.");
-    return;
+    return 0;
 }
 
 // Operator entry point, like sweep-orphan-blobs: `dotnet Protostar.Registry.Api.dll reparse-sessions` runs one
@@ -214,13 +214,13 @@ if (args is ["sweep-orphan-blobs", ..])
 // this is for doing it on demand. `reindex-search` (registry#67) is the same pass under its earlier name.
 if (args is ["reparse-sessions" or "reindex-search", ..])
 {
-    await using (var scope = app.Services.CreateAsyncScope())
-        await scope.ServiceProvider.GetRequiredService<RegistryDbContext>().Database.MigrateAsync();
+    if (!await SchemaMigration.MigrateOrRefuseAsync(app.Services))
+        return 1;
     var (transcripts, search) = await ReprocessingService.RunPassAsync(app.Services, CancellationToken.None);
     Console.WriteLine(
         $"Rebuilt {transcripts.Summaries} transcript summaries and indexed {transcripts.Chunks} transcript chunks ({transcripts.Failed} transcripts failed); " +
         $"indexed {search.MemoryFiles} memory files and {search.Agents} agents; removed {search.Superseded} entries of earlier revisions.");
-    return;
+    return 0;
 }
 
 // First, so everything after it (OpenIddict's HTTPS check, issuer, redirects) sees the public scheme and host.
@@ -237,12 +237,10 @@ app.UseAuthorization();
 // Apply pending migrations before serving, in every environment but the database-free test host. It runs
 // before app.Run starts the hosted services (the client seeders, the orphan sweep), so they always see the
 // current schema. EF Core takes a database lock for the duration, so two instances starting together do not
-// both migrate; the registry runs as one instance anyway (docs/deploy/production.md).
-if (!app.Environment.IsEnvironment("Testing"))
-{
-    using var scope = app.Services.CreateScope();
-    await scope.ServiceProvider.GetRequiredService<RegistryDbContext>().Database.MigrateAsync();
-}
+// both migrate; the registry runs as one instance anyway (docs/deploy/production.md). A database a newer build
+// migrated is refused, untouched, with a non-zero exit (SchemaMigration).
+if (!app.Environment.IsEnvironment("Testing") && !await SchemaMigration.MigrateOrRefuseAsync(app.Services))
+    return 1;
 
 if (app.Environment.IsDevelopment())
 {
@@ -293,6 +291,7 @@ app.MapGet("/v1/meta", () => new ApiMeta("protostar-registry", ApiInfo.Version, 
     .Produces<ApiMeta>();
 
 app.Run();
+return 0;
 
 // Exposed for WebApplicationFactory in the integration tests.
 public partial class Program;
