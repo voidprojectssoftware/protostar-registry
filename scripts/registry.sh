@@ -5,7 +5,7 @@
 #   ./registry.sh update [TAG]               back up, then run release TAG (default: the newest release)
 #   ./registry.sh rollback [BACKUP] [--yes]  put back the database, object store and release of a backup
 #                                            taken before an update (default: the newest one)
-#   ./registry.sh backup                     write a backup now, with the registry running
+#   ./registry.sh backup                     write a backup now (the registry stops only for seconds)
 #
 # It works only on the containers and volumes settings.sh names (the documented names unless settings.sh
 # says otherwise), and refuses to run when they are not what home-server.md starts. It never touches any

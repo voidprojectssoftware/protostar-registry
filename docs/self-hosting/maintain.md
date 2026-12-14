@@ -33,7 +33,9 @@ cd ~/protostar-registry && ./registry.sh update          # the newest release; o
 It says which release it moves from and to, then:
 
 1. pulls the new image (a tag that does not exist stops here, with nothing changed);
-2. stops the registry and writes a [backup](#back-up) to `~/protostar-backups/<date>-before-<tag>`;
+2. writes a [backup](#back-up) to `~/protostar-backups/<date>-before-<tag>`. It copies the object store while the
+   registry runs, then stops the registry for the database dump and a last short pass over the object store, so the
+   registry is down for seconds, not for the whole copy; it stays stopped from there until the new release starts;
 3. starts the new release with the [step 6](./home-server.md#6-start-the-registry) command; Postgres and the
    object store keep running, so everyone stays signed in;
 4. waits for `/health` and checks `/v1/meta` names the new version;
@@ -111,8 +113,21 @@ To run the migration as its own step, or read its SQL before it runs, see
 ## Back up
 
 On a home server, `cd ~/protostar-registry && ./registry.sh backup` writes everything below into
-`~/protostar-backups/<date>` while the registry keeps running. By hand, run this on the machine the registry runs
-on. It writes a dated folder with a database dump and a copy of the object store:
+`~/protostar-backups/<date>`. It copies the object store while the registry runs, then stops the registry for the
+database dump and a last pass that copies only what changed meanwhile (seconds), and starts it again.
+
+`registry.sh` keeps the object store as a folder, `objectstore`, in each backup (with `objectstore-owner`, the owner
+its files get back on restore). A file that has not changed since the newest earlier backup is a hard link to that
+backup's copy, so it takes no space and no time: transcript chunks are written once and never changed, so a backup
+mostly costs what was stored since the last one. Each backup folder is still complete on its own; deleting an older
+one frees only the files no other backup shares. Before it starts, it checks `BACKUP_DIR` has room for what this
+backup adds, and stops with nothing changed if not. The first time, it builds a small local image with rsync
+(`protostar-rsync`, from `alpine`); after that a backup needs no network. Copy backups elsewhere with a tool that
+keeps hard links (`rsync -aH`), or each one takes its full size there. `du -sh` over several backup folders counts
+each file once, so it shows what they take together.
+
+By hand, run this on the machine the registry runs on. It writes a dated folder with a database dump and a copy of
+the object store as an archive (a full copy each time):
 
 ```bash
 umask 077    # the backup is readable by you alone
@@ -164,7 +179,14 @@ current data**, so only do it when that data is lost or unwanted.
    until docker exec protostar-postgres pg_isready -h localhost -U registry -d registry; do sleep 1; done
    docker exec -i protostar-postgres pg_restore -U registry -d registry --no-owner < "$BACKUP/registry.dump"
    ```
-5. Put the object store's files back into a new volume, before the object store starts:
+5. Put the object store's files back into a new volume, before the object store starts. A backup `registry.sh`
+   wrote has an `objectstore` folder; copy it, and give the files back their owner:
+   ```bash
+   docker volume create protostar-objectstore
+   docker run --rm -v protostar-objectstore:/data -v "$BACKUP":/backup:ro -e OWNER="$(cat "$BACKUP/objectstore-owner")" \
+     alpine sh -c 'cp -a /backup/objectstore/. /data/ && chown -R "$OWNER" /data'
+   ```
+   A backup taken by hand, or by an older `registry.sh`, has `objectstore.tgz` instead; unpack it:
    ```bash
    docker volume create protostar-objectstore
    docker run --rm -v protostar-objectstore:/data -v "$BACKUP":/backup:ro alpine tar xzf /backup/objectstore.tgz -C /data
