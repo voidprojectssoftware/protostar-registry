@@ -234,18 +234,18 @@ Each issue carries its own "Watch out for" list.
 
 | Story | Issue | What | Depends on |
 |---|---|---|---|
-| 11.1 | registry#STORY_11_1 | Registry spans: `ProtostarTelemetry`, `ProtostarAttributes`, a span in every service method endpoints and tools call, handler and background spans, MCP source, resource attributes, the span and attribute architecture tests | nothing |
-| 11.2 | registry#STORY_11_2 | Object store spans: `TracedBlobStore` | 11.1 |
-| 11.3 | registry#STORY_11_3 | Structured logs: `[LoggerMessage]` everywhere, the domain event log without `{DomainEvent}`, `RecordFailure`'s message rule, JSON console with trace ids, the log architecture test | 11.1 |
-| 11.4 | registry#STORY_11_4 | `Telemetry.feature`: collector container, `CollectedTelemetry`, the four scenarios | 11.1, 11.2, 11.3 |
-| 11.5 | registry#STORY_11_5 | Where it goes: production and compose variables for the observability VM, the AppHost printing how to point a CLI at the dashboard | 11.1 |
-| 11.6 | cli#STORY_11_6 | CLI telemetry core: endpoint detection, nothing loaded when off, the command root span, HttpClient propagation, OTLP logs, one flush deadline, CLI architecture tests | nothing |
-| 11.7 | cli#STORY_11_7 | Hooks, detached pushes and the stdio MCP server: capture spans, `TRACEPARENT` to the child, MCP spans | 11.6 |
-| 11.8 | cli#STORY_11_8 | `protostar telemetry`: show and set the endpoint, so hooks have it without a shell's variables | 11.6 |
-| 11.9 | cli#STORY_11_9 | The cross-program end-to-end test: CLI binary, registry image, collector | 11.4, 11.7 |
-| 11.10 | registry#STORY_11_10 | The OTLP relay: the registry accepts OTLP from a signed-in caller and forwards it | 11.1 |
-| 11.11 | cli#STORY_11_11 | The CLI sends through the relay when told to (`protostar telemetry endpoint registry`) | 11.8, 11.10 |
-| 11.12 | cli#STORY_11_12 | The hook cost check in CI | 11.6 |
+| 11.1 | #170 | Registry spans: `ProtostarTelemetry`, `ProtostarAttributes`, a span in every service method endpoints and tools call, handler and background spans, MCP source, resource attributes, the span and attribute architecture tests | nothing |
+| 11.2 | #171 | Object store spans: `TracedBlobStore` | 11.1 |
+| 11.3 | #172 | Structured logs: `[LoggerMessage]` everywhere, the domain event log without `{DomainEvent}`, `RecordFailure`'s message rule, JSON console with trace ids, the log architecture test | 11.1 |
+| 11.4 | #173 | `Telemetry.feature`: collector container, `CollectedTelemetry`, the four scenarios | 11.1, 11.2, 11.3 |
+| 11.5 | #174 | Where it goes: production and compose variables for the observability VM, the AppHost printing how to point a CLI at the dashboard | 11.1 |
+| 11.6 | protostar-cli#263 | CLI telemetry core: endpoint detection, nothing loaded when off, the command root span, HttpClient propagation, OTLP logs, one flush deadline, CLI architecture tests | nothing |
+| 11.7 | protostar-cli#264 | Hooks, detached pushes and the stdio MCP server: capture spans, `TRACEPARENT` to the child, MCP spans | 11.6 |
+| 11.8 | protostar-cli#265 | `protostar telemetry`: show and set the endpoint, so hooks have it without a shell's variables | 11.6 |
+| 11.9 | protostar-cli#266 | The cross-program end-to-end test: CLI binary, registry image, collector | 11.4, 11.7 |
+| 11.10 | #175 | The OTLP relay: the registry accepts OTLP from a signed-in caller and forwards it | 11.1 |
+| 11.11 | protostar-cli#267 | The CLI sends through the relay when told to (`protostar telemetry endpoint registry`) | 11.8, 11.10 |
+| 11.12 | protostar-cli#268 | The hook cost check in CI | 11.6 |
 
 ## Open questions (new, for the owner)
 
