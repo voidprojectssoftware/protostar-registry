@@ -6,8 +6,16 @@
 # VERSION stamps the assembly (and so /v1/meta). The build context has no git history for MinVer to read,
 # so the workflows compute the version and pass it in; without it MinVer finds no history and
 # falls back to 0.1.0-alpha.0.
+#
+# The workflows publish linux/amd64 and linux/arm64 from one buildx build:
+#
+#   docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=0.2.0 .
+#
+# The app is managed code only and `dotnet publish` names no runtime identifier, so its output runs on either
+# architecture. The SDK stage therefore runs once, on the builder's own platform (no emulated compile), and
+# each target platform's runtime stage copies the same output; the VERSION stamp is the same in both.
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 ARG VERSION=
 WORKDIR /src
 
@@ -28,7 +36,8 @@ WORKDIR /app
 
 # ASP.NET Core keeps its Data Protection keys (the sign-in cookie and the GitHub sign-in's state) under the
 # user's home. Creating the directory owned by the app user lets a named volume mounted there inherit that
-# ownership, so the keys survive container rebuilds (docs/deploy/production.md).
+# ownership, so the keys survive container rebuilds (docs/deploy/production.md). It is the only RUN in a
+# target platform's stage, so it is the one step a cross-platform build runs under QEMU.
 RUN mkdir -p /home/app/.aspnet/DataProtection-Keys && chown -R app:app /home/app/.aspnet
 
 COPY --from=build /app ./
