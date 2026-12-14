@@ -62,7 +62,7 @@ upgrades a database the latest release made to this build (`scripts/upgrade-test
 Never edit, squash or remove a migration that has shipped in a release. Any release must upgrade straight to the
 latest, with no intermediate versions to install first; a migration changed after it shipped would differ from what
 existing databases ran. If that ever has to change, it needs an ADR, and `scripts/registry.sh` must enforce the upgrade
-path.
+path. CI refuses a branch that changes one (`scripts/check-shipped-migrations.sh`; run it locally before pushing).
 
 `dotnet ef migrations remove` connects to the database to check whether a migration was applied; for an
 unapplied migration, delete its two files and `git checkout` the `RegistryDbContextModelSnapshot.cs`
