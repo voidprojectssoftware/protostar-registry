@@ -303,6 +303,83 @@ public sealed class ConfigurationService
         return ConfigurationChangeResult.Ok(name);
     }
 
+    /// <summary>What <paramref name="name"/> or <paramref name="machine"/> names among the caller's configurations and machines' snapshots for <paramref name="harness"/>.</summary>
+    /// <param name="caller">Whose.</param>
+    /// <param name="name">A configuration's name; <c>null</c> with <paramref name="machine"/>.</param>
+    /// <param name="machine">A machine with a snapshot: its whole id, or its name in any case; <c>null</c> with <paramref name="name"/>.</param>
+    /// <param name="harness">The harness; <c>null</c> for <see cref="SnapshotService.DefaultHarness"/>.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    /// <remarks>
+    /// Exactly one of the two is given. A configuration is named as given: whether it exists is decided by the read or write
+    /// that follows. A machine's name finds it only when one of the caller's machines with a snapshot has that name; when
+    /// several do, the refusal lists them so the caller can name one by id.
+    /// </remarks>
+    public async Task<ConfigurationTarget> FindTargetAsync(
+        RegistryCaller caller, string? name, string? machine, string? harness, CancellationToken cancellationToken)
+    {
+        harness ??= SnapshotService.DefaultHarness;
+        if (string.IsNullOrEmpty(name) == string.IsNullOrEmpty(machine))
+        {
+            return ConfigurationTarget.Unknown(
+                ConfigurationTargetOutcome.Invalid,
+                "Name a configuration with name, or a machine's snapshot with machine (its id or name, as list_config shows), not both.");
+        }
+
+        if (!string.IsNullOrEmpty(name))
+        {
+            return Configuration.IsValidName(name)
+                ? ConfigurationTarget.Configuration(name)
+                : ConfigurationTarget.Unknown(ConfigurationTargetOutcome.Invalid, Configuration.InvalidName);
+        }
+
+        var snapshots = (await _snapshots.ListAsync(caller, cancellationToken)).Where(s => s.Harness == harness).ToList();
+        if (Guid.TryParse(machine, out var machineId))
+        {
+            return snapshots.FirstOrDefault(s => s.MachineId == machineId) is { } byId
+                ? ConfigurationTarget.Machine(byId)
+                : ConfigurationTarget.Unknown(ConfigurationTargetOutcome.UnknownSnapshot, $"You have no snapshot of machine {machineId} for {harness}.", snapshots);
+        }
+
+        var named = snapshots.Where(s => string.Equals(s.MachineName, machine, StringComparison.OrdinalIgnoreCase)).ToList();
+        return named.Count switch
+        {
+            1 => ConfigurationTarget.Machine(named[0]),
+            0 => ConfigurationTarget.Unknown(
+                ConfigurationTargetOutcome.UnknownSnapshot, $"None of your machines called '{machine}' has a snapshot for {harness}.", snapshots),
+            _ => ConfigurationTarget.Unknown(
+                ConfigurationTargetOutcome.AmbiguousMachine, $"{named.Count} of your machines with a snapshot are called '{machine}'. Name one by its id.", named),
+        };
+    }
+
+    /// <summary>One version of the caller's configuration <paramref name="name"/>, or of their snapshot of <paramref name="machine"/>, with its document.</summary>
+    /// <param name="caller">Who reads.</param>
+    /// <param name="name">A configuration's name; <c>null</c> with <paramref name="machine"/>.</param>
+    /// <param name="machine">A machine's id or name, as <see cref="FindTargetAsync"/> finds it; <c>null</c> with <paramref name="name"/>.</param>
+    /// <param name="harness">The harness; <c>null</c> for <see cref="SnapshotService.DefaultHarness"/>.</param>
+    /// <param name="version">The version; <c>null</c> for the current one.</param>
+    /// <param name="redacted">Pass every value and file through the secret patterns, as <see cref="ConfigurationDocument.ToJson"/> describes.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    public async Task<ConfigurationRead> ReadAsync(
+        RegistryCaller caller, string? name, string? machine, string? harness, int? version, bool redacted, CancellationToken cancellationToken)
+    {
+        var target = await FindTargetAsync(caller, name, machine, harness, cancellationToken);
+        if (target.Outcome != ConfigurationTargetOutcome.Found)
+            return new ConfigurationRead(target, null, null);
+
+        if (target.Name is { } configurationName)
+        {
+            var configuration = await GetContentAsync(caller, configurationName, harness, version, redacted, cancellationToken);
+            return configuration.Value is { } content
+                ? new ConfigurationRead(target, content, null)
+                : new ConfigurationRead(ConfigurationTarget.Unknown(ConfigurationTargetOutcome.UnknownConfiguration, configuration.Missing!), null, null);
+        }
+
+        var snapshot = await _snapshots.GetContentAsync(caller, target.Snapshot!.MachineId, harness, version, redacted, cancellationToken);
+        return snapshot.Value is { } stored
+            ? new ConfigurationRead(target, null, stored)
+            : new ConfigurationRead(ConfigurationTarget.Unknown(ConfigurationTargetOutcome.UnknownSnapshot, snapshot.Missing!), null, null);
+    }
+
     private Task<Configuration?> FindAsync(Guid creatorId, string harness, string name, CancellationToken cancellationToken) =>
         _db.Configurations.FirstOrDefaultAsync(c => c.CreatorId == creatorId && c.Harness == harness && c.Name == name, cancellationToken);
 
@@ -371,12 +448,15 @@ public sealed record ConfigurationPushResult(
         new(false, null, ConfigurationPushError.Stale, message, []) { CurrentVersion = currentVersion };
 
     public static ConfigurationPushResult Removed(ConfigurationTombstone tombstone, int baseVersion) =>
-        new(false, null, ConfigurationPushError.Removed, tombstone.RenamedTo is { } renamedTo
-            ? $"This edit was based on version {baseVersion} of '{tombstone.Name}', which was renamed to '{renamedTo}' at version {tombstone.LastVersion}. Nothing was stored."
-            : $"This edit was based on version {baseVersion} of '{tombstone.Name}', which was deleted at version {tombstone.LastVersion}. Nothing was stored.", [])
+        Removed(tombstone.Name, tombstone.LastVersion, tombstone.RenamedTo, baseVersion);
+
+    public static ConfigurationPushResult Removed(string name, int lastVersion, string? renamedTo, int baseVersion) =>
+        new(false, null, ConfigurationPushError.Removed, renamedTo is not null
+            ? $"This edit was based on version {baseVersion} of '{name}', which was renamed to '{renamedTo}' at version {lastVersion}. Nothing was stored."
+            : $"This edit was based on version {baseVersion} of '{name}', which was deleted at version {lastVersion}. Nothing was stored.", [])
         {
-            LastVersion = tombstone.LastVersion,
-            RenamedTo = tombstone.RenamedTo,
+            LastVersion = lastVersion,
+            RenamedTo = renamedTo,
         };
 }
 

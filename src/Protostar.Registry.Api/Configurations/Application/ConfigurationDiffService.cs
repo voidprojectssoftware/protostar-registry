@@ -53,6 +53,30 @@ public sealed class ConfigurationDiffService
         return new ConfigurationDiffResult(new ConfigurationDiffOutcome(harness, l.Described!, r.Described!, diff), null, null, []);
     }
 
+    /// <summary>Compares two stored sides named as an agent names them, a configuration by name or a machine by id or name, with <see cref="DiffAsync"/>.</summary>
+    /// <param name="caller">Whose configurations and snapshots the sides name.</param>
+    /// <param name="harness">The harness both sides are for; <c>null</c> for <see cref="SnapshotService.DefaultHarness"/>.</param>
+    /// <param name="left">The first side.</param>
+    /// <param name="right">The second side.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <remarks>Each side is found with <see cref="ConfigurationService.FindTargetAsync"/>, then the comparison is the one every client gets.</remarks>
+    public async Task<ConfigurationTargetDiff> DiffTargetsAsync(
+        RegistryCaller caller, string? harness, ConfigurationDiffTarget left, ConfigurationDiffTarget right, CancellationToken cancellationToken)
+    {
+        var l = await _configurations.FindTargetAsync(caller, left.Configuration, left.Machine, harness, cancellationToken);
+        if (l.Outcome != ConfigurationTargetOutcome.Found)
+            return new ConfigurationTargetDiff(l with { Message = $"The {DiffSideName.Left} side: {l.Message}" }, null);
+        var r = await _configurations.FindTargetAsync(caller, right.Configuration, right.Machine, harness, cancellationToken);
+        if (r.Outcome != ConfigurationTargetOutcome.Found)
+            return new ConfigurationTargetDiff(r with { Message = $"The {DiffSideName.Right} side: {r.Message}" }, null);
+
+        return new ConfigurationTargetDiff(null, await DiffAsync(caller, harness, Side(l, left.Version), Side(r, right.Version), cancellationToken));
+
+        static ConfigurationDiffRequestSide Side(ConfigurationTarget target, int? version) => target.Name is { } name
+            ? new ConfigurationDiffRequestSide(null, version, null, null, name)
+            : new ConfigurationDiffRequestSide(target.Snapshot!.MachineId, version, null);
+    }
+
     private sealed record ResolvedSide(ConfigurationDiffSide? Side, ConfigurationDiffSideDescription? Described, ConfigurationDiffResult? Error);
 
     private async Task<ResolvedSide> SideAsync(

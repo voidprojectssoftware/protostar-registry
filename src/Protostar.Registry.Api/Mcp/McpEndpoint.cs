@@ -6,6 +6,7 @@ using ModelContextProtocol.Server;
 using OpenIddict.Abstractions;
 using Protostar.Registry.Api.Agents;
 using Protostar.Registry.Api.Clusters;
+using Protostar.Registry.Api.Configurations;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Memory;
 using Protostar.Registry.Api.Projects;
@@ -66,6 +67,7 @@ public static class McpEndpoint
             .WithTools<ClusterTools>()
             .WithTools<ProjectTools>()
             .WithTools<MachineTools>()
+            .WithTools<ConfigurationTools>()
             .WithRequestFilters(filters => filters.AddCallToolFilter(ReadOnlyTokens.Filter));
 
         services.AddOptions<McpOriginOptions>().Bind(configuration.GetSection(McpOriginOptions.Section));
