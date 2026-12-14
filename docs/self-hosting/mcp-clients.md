@@ -48,6 +48,9 @@ The token Claude Code receives is issued for `/mcp` and nothing else: the regist
 direction, `/mcp` refuses the token from a `protostar auth login`, which was not issued for it. Each client signs in for what
 it uses.
 
+What a read-write sign-in writes, such as a memory file, is listed as written by a machine named `protostar-mcp`: all the
+Claude Codes you sign in this way count as that one machine, as containers sharing one access token do.
+
 ## Use an access token
 
 [Create an access token](./containers.md#1-create-a-token) on a machine that is signed in (`--read-only` for one that can

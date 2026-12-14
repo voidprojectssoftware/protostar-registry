@@ -223,6 +223,11 @@ The registry is both the authorization server and the resource server. It follow
   would be unsafe: anyone could start a claude.ai connector to someone else's registry and send its sign-in link to a
   user who is signed in there, and with no page asking that user, the code would go to the stranger's claude.ai session.
   Stopping that is the consent page's job. So claude.ai waits for CIMD and the consent page (10.13), and nothing in 10.3 needs to change for it.
+- **Which machine a browser sign-in writes as (story 10.3).** A write needs a machine (memory versions name one; #129). A
+  sign-in for `/mcp` granted `registry` acts as a machine named after its OAuth client, registered at sign-in, whose id
+  (`Machine.IdForClient`, an RFC 9562 version 8 id from the user and client id) goes into the token as `machine_id`, as an
+  access token carries its own. Every Claude Code a user signs in with `protostar-mcp` is one machine, as containers sharing
+  an access token are; claude.ai becomes its own once 10.13 gives it a client. A read-only sign-in registers none (ADR 0006).
 - **No token passthrough.** The registry never forwards a token: tools call services in process.
 
 ### Tools: parity with the CLI's verbs
