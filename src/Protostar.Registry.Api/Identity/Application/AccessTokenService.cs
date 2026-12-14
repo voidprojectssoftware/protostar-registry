@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Protostar.Registry.Api.Infrastructure;
@@ -17,6 +18,23 @@ public sealed class AccessTokenService
     /// <see cref="AccessToken"/> does not allow, and a name a working token already has.
     /// </remarks>
     public async Task<AccessTokenCreateResult> CreateAsync(RegistryCaller caller, CreateAccessTokenRequest request, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AccessTokenService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.AccessToken, name: request.Name).Caller(caller);
+        try
+        {
+            var result = await CreateTokenAsync(caller, request, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<AccessTokenCreateResult> CreateTokenAsync(RegistryCaller caller, CreateAccessTokenRequest request, CancellationToken cancellationToken)
     {
         if (!await _db.Users.AnyAsync(u => u.Id == caller.UserId, cancellationToken))
             return new AccessTokenCreateResult(null, AccessTokenCreateFailure.UnknownOwner, null);
@@ -63,11 +81,42 @@ public sealed class AccessTokenService
     }
 
     /// <summary>The owner's tokens that have not been revoked, expired ones included, by name.</summary>
-    public Task<List<AccessToken>> ListAsync(RegistryCaller caller, CancellationToken cancellationToken) =>
-        _db.AccessTokens.AsNoTracking().Where(t => t.OwnerId == caller.UserId && t.RevokedAt == null).OrderBy(t => t.Name).ToListAsync(cancellationToken);
+    public async Task<List<AccessToken>> ListAsync(RegistryCaller caller, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AccessTokenService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.AccessToken).Caller(caller);
+        try
+        {
+            var tokens = await _db.AccessTokens.AsNoTracking().Where(t => t.OwnerId == caller.UserId && t.RevokedAt == null).OrderBy(t => t.Name).ToListAsync(cancellationToken);
+            activity.Items(tokens.Count).Outcome(ProtostarOutcome.Ok);
+            return tokens;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     /// <summary>Revokes one of the owner's tokens; <c>false</c> when they have no unrevoked token with that id.</summary>
     public async Task<bool> RevokeAsync(RegistryCaller caller, Guid id, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AccessTokenService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.AccessToken, id: id).Caller(caller);
+        try
+        {
+            var result = await RevokeTokenAsync(caller, id, cancellationToken);
+            _ = result ? activity.Outcome(ProtostarOutcome.Ok) : activity.Refused("not-found");
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<bool> RevokeTokenAsync(RegistryCaller caller, Guid id, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
         var token = await _db.AccessTokens.SingleOrDefaultAsync(t => t.OwnerId == ownerId && t.Id == id && t.RevokedAt == null, cancellationToken);
@@ -81,11 +130,37 @@ public sealed class AccessTokenService
     /// <summary>The token <paramref name="caller"/> sent the request with and its owner's login; <c>null</c> for a signed-in client.</summary>
     public async Task<(AccessToken Token, string Login)?> DescribeAsync(RegistryCaller caller, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<AccessTokenService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.AccessToken, id: caller.AccessTokenId).Caller(caller);
+        try
+        {
+            var result = await DescribeTokenAsync(caller, cancellationToken);
+            _ = result is null ? activity.Outcome(ProtostarOutcome.Skipped) : activity.Outcome(ProtostarOutcome.Ok);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<(AccessToken Token, string Login)?> DescribeTokenAsync(RegistryCaller caller, CancellationToken cancellationToken)
+    {
         if (caller.AccessTokenId is not { } id)
             return null;
         var token = await _db.AccessTokens.AsNoTracking().SingleAsync(t => t.Id == id, cancellationToken);
         var login = await _db.Users.Where(u => u.Id == token.OwnerId).Select(u => u.Login).SingleAsync(cancellationToken);
         return (token, login);
+    }
+
+    // Tags the span with the token created (its id, never its value), or why none was.
+    private static void Record(Activity? activity, AccessTokenCreateResult result)
+    {
+        if (result.Created is { } created)
+            activity.ResourceId(created.Token.Id).Outcome(ProtostarOutcome.Created);
+        else if (result.Failure is { } failure)
+            activity.Refused(failure);
     }
 }
 

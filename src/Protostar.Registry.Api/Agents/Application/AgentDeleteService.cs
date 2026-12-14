@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Clusters;
 using Protostar.Registry.Api.Common;
@@ -36,6 +37,24 @@ public sealed class AgentDeleteService
     public async Task<DeleteStep<AgentFind, AgentDeletePreview>> PreviewAsync(
         RegistryCaller caller, string? name, string? project, bool personal, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<AgentDeleteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller);
+        try
+        {
+            var result = await PreviewAgentAsync(caller, name, project, personal, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<DeleteStep<AgentFind, AgentDeletePreview>> PreviewAgentAsync(
+        RegistryCaller caller, string? name, string? project, bool personal, CancellationToken cancellationToken)
+    {
         var find = await _queries.FindAsync(caller, name, project, personal, cancellationToken);
         if (find.Agent is not { } agent)
             return DeleteStep<AgentFind, AgentDeletePreview>.NotFound(find);
@@ -57,6 +76,24 @@ public sealed class AgentDeleteService
     public async Task<DeleteStep<AgentFind, AgentDeletePreview>> DeleteAsync(
         RegistryCaller caller, string? name, string? project, bool personal, string? confirm, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<AgentDeleteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller);
+        try
+        {
+            var result = await DeleteAgentAsync(caller, name, project, personal, confirm, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<DeleteStep<AgentFind, AgentDeletePreview>> DeleteAgentAsync(
+        RegistryCaller caller, string? name, string? project, bool personal, string? confirm, CancellationToken cancellationToken)
+    {
         var preview = await PreviewAsync(caller, name, project, personal, cancellationToken);
         if (preview.Preview is not { } goes)
             return preview;
@@ -65,6 +102,17 @@ public sealed class AgentDeleteService
 
         var deleted = await _changes.DeleteAsync(caller, goes.ProjectId, goes.Name, cancellationToken);
         return deleted.Error is null ? preview : DeleteStep<AgentFind, AgentDeletePreview>.Refused(preview.Find, DeleteRefusal.NotFound, deleted.Message!);
+    }
+
+    // Tags the span with the item a preview or delete found, or why it stopped.
+    private static void Record(Activity? activity, DeleteStep<AgentFind, AgentDeletePreview> step)
+    {
+        if (step.Preview is { } preview)
+            activity.ResourceName(preview.Name).Project(preview.ProjectId).Outcome(ProtostarOutcome.Ok);
+        else if (step.Refusal != DeleteRefusal.None)
+            activity.Refused(step.Refusal);
+        else
+            activity.Refused(step.Find.Outcome);
     }
 }
 

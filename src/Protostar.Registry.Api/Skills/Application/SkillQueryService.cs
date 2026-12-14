@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -31,53 +32,76 @@ public sealed class SkillQueryService
     /// <summary>The skills <paramref name="caller"/> has pushed that <paramref name="filter"/> selects, with their current versions, ordered by name.</summary>
     public async Task<IReadOnlyList<SkillSummary>> ListAsync(RegistryCaller caller, SkillListFilter filter, CancellationToken cancellationToken)
     {
-        var creatorId = caller.UserId;
-        var query = _db.Skills.AsNoTracking().Where(s => s.CreatorId == creatorId && s.CurrentVersion != null);
-        query = filter switch
+        using var activity = ProtostarTelemetry.StartService<SkillQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill).Caller(caller).Project(filter.ProjectId);
+        try
         {
-            { ProjectId: { } projectId } => query.Where(s => s.ProjectId == projectId),
-            { IncludeProjects: true } => query,
-            _ => query.Where(s => s.ProjectId == null),
-        };
-
-        var rows = await query
-            .Select(s => new
+            var creatorId = caller.UserId;
+            var query = _db.Skills.AsNoTracking().Where(s => s.CreatorId == creatorId && s.CurrentVersion != null);
+            query = filter switch
             {
-                s.Name,
-                s.ProjectId,
-                ProjectName = _db.Projects.Where(p => p.Id == s.ProjectId).Select(p => p.Name).FirstOrDefault(),
-                s.CurrentVersion!.Description,
-                s.CurrentVersion.VersionNumber,
-                s.CurrentVersion.ContentHash,
-                s.CurrentVersion.CreatedAt,
-                FirstVersion = _db.SkillVersions.Where(v => v.SkillId == s.Id).Min(v => v.VersionNumber),
-                FileCount = s.CurrentVersion.Files.Count,
-                TotalBytes = s.CurrentVersion.Files.Sum(f => f.Size),
-            })
-            .ToListAsync(cancellationToken);
+                { ProjectId: { } projectId } => query.Where(s => s.ProjectId == projectId),
+                { IncludeProjects: true } => query,
+                _ => query.Where(s => s.ProjectId == null),
+            };
 
-        return rows
-            .Select(r => new SkillSummary(r.Name, r.Description, r.VersionNumber, r.ContentHash.Value, r.CreatedAt, r.FileCount, r.TotalBytes, r.ProjectId, r.ProjectName, r.FirstVersion))
-            .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(s => s.ProjectName, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+            var rows = await query
+                .Select(s => new
+                {
+                    s.Name,
+                    s.ProjectId,
+                    ProjectName = _db.Projects.Where(p => p.Id == s.ProjectId).Select(p => p.Name).FirstOrDefault(),
+                    s.CurrentVersion!.Description,
+                    s.CurrentVersion.VersionNumber,
+                    s.CurrentVersion.ContentHash,
+                    s.CurrentVersion.CreatedAt,
+                    FirstVersion = _db.SkillVersions.Where(v => v.SkillId == s.Id).Min(v => v.VersionNumber),
+                    FileCount = s.CurrentVersion.Files.Count,
+                    TotalBytes = s.CurrentVersion.Files.Sum(f => f.Size),
+                })
+                .ToListAsync(cancellationToken);
+
+            var skills = rows
+                .Select(r => new SkillSummary(r.Name, r.Description, r.VersionNumber, r.ContentHash.Value, r.CreatedAt, r.FileCount, r.TotalBytes, r.ProjectId, r.ProjectName, r.FirstVersion))
+                .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.ProjectName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            activity.Items(skills.Count).Outcome(ProtostarOutcome.Ok);
+            return skills;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>The names <paramref name="caller"/> deleted or renamed away that <paramref name="filter"/> selects, ordered by name.</summary>
     /// <remarks>Listed with the skills so a client can tell a copy of a removed skill from a skill the registry never had, at no extra request.</remarks>
     public async Task<IReadOnlyList<SkillRemoval>> ListRemovedAsync(RegistryCaller caller, SkillListFilter filter, CancellationToken cancellationToken)
     {
-        var creatorId = caller.UserId;
-        var query = _db.SkillTombstones.AsNoTracking().Where(t => t.CreatorId == creatorId);
-        query = filter switch
+        using var activity = ProtostarTelemetry.StartService<SkillQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill).Caller(caller).Project(filter.ProjectId);
+        try
         {
-            { ProjectId: { } projectId } => query.Where(t => t.ProjectId == projectId),
-            { IncludeProjects: true } => query,
-            _ => query.Where(t => t.ProjectId == null),
-        };
+            var creatorId = caller.UserId;
+            var query = _db.SkillTombstones.AsNoTracking().Where(t => t.CreatorId == creatorId);
+            query = filter switch
+            {
+                { ProjectId: { } projectId } => query.Where(t => t.ProjectId == projectId),
+                { IncludeProjects: true } => query,
+                _ => query.Where(t => t.ProjectId == null),
+            };
 
-        var rows = await query.Select(t => new SkillRemoval(t.Name, t.ProjectId, t.LastVersion, t.RenamedTo, t.RemovedAt, t.Versions)).ToListAsync(cancellationToken);
-        return rows.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            var rows = await query.Select(t => new SkillRemoval(t.Name, t.ProjectId, t.LastVersion, t.RenamedTo, t.RemovedAt, t.Versions)).ToListAsync(cancellationToken);
+            activity.Items(rows.Count).Outcome(ProtostarOutcome.Ok);
+            return rows.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>
@@ -98,33 +122,51 @@ public sealed class SkillQueryService
     public async Task<SkillVersionContent?> GetContentAsync(
         RegistryCaller caller, Guid? projectId, string name, int? version, bool redacted, CancellationToken cancellationToken)
     {
-        var creatorId = caller.UserId;
-        var skill = await _db.Skills
-            .AsNoTracking()
-            .Where(s => s.CreatorId == creatorId && s.ProjectId == projectId && s.Name == name)
-            .Select(s => new { s.Id, s.Name, s.ProjectId, s.CurrentVersionId })
-            .FirstOrDefaultAsync(cancellationToken);
-        if (skill is null)
-            return null;
+        using var activity = ProtostarTelemetry.StartService<SkillQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name, version: version).Caller(caller).Project(projectId);
+        try
+        {
+            var creatorId = caller.UserId;
+            var skill = await _db.Skills
+                .AsNoTracking()
+                .Where(s => s.CreatorId == creatorId && s.ProjectId == projectId && s.Name == name)
+                .Select(s => new { s.Id, s.Name, s.ProjectId, s.CurrentVersionId })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (skill is null)
+            {
+                activity.Refused(SkillFindOutcome.NotFound);
+                return null;
+            }
 
-        var query = _db.SkillVersions.AsNoTracking().Include(v => v.Files).Where(v => v.SkillId == skill.Id);
-        query = version is { } number
-            ? query.Where(v => v.VersionNumber == number)
-            : query.Where(v => v.Id == skill.CurrentVersionId);
+            activity.ResourceId(skill.Id);
+            var query = _db.SkillVersions.AsNoTracking().Include(v => v.Files).Where(v => v.SkillId == skill.Id);
+            query = version is { } number
+                ? query.Where(v => v.VersionNumber == number)
+                : query.Where(v => v.Id == skill.CurrentVersionId);
 
-        // At most one row matches (a version number is unique within a skill), so a single query with the
-        // files joined in is enough: no split query, and no ordering is needed for FirstOrDefault.
-        var found = await query.FirstOrDefaultAsync(cancellationToken);
-        if (found is null)
-            return null;
+            // At most one row matches (a version number is unique within a skill), so a single query with the
+            // files joined in is enough: no split query, and no ordering is needed for FirstOrDefault.
+            var found = await query.FirstOrDefaultAsync(cancellationToken);
+            if (found is null)
+            {
+                activity.Refused(SkillFindOutcome.NotFound);
+                return null;
+            }
 
-        var files = found.Files
-            .OrderBy(f => f.RelativePath.Value, StringComparer.Ordinal)
-            .Select(f => new SkillFileData(f.RelativePath.Value, f.Size, f.Sha256.Value, f.Content))
-            .Select(f => redacted ? Redact(f) : f)
-            .ToList();
+            var files = found.Files
+                .OrderBy(f => f.RelativePath.Value, StringComparer.Ordinal)
+                .Select(f => new SkillFileData(f.RelativePath.Value, f.Size, f.Sha256.Value, f.Content))
+                .Select(f => redacted ? Redact(f) : f)
+                .ToList();
 
-        return new SkillVersionContent(skill.Name, skill.ProjectId, found.VersionNumber, found.Description, found.ContentHash.Value, found.CreatedAt, files, redacted);
+            activity.ResourceVersion(found.VersionNumber).Items(files.Count).Bytes(files.Sum(f => f.Size)).Outcome(ProtostarOutcome.Ok);
+            return new SkillVersionContent(skill.Name, skill.ProjectId, found.VersionNumber, found.Description, found.ContentHash.Value, found.CreatedAt, files, redacted);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>The caller's skills, of every project or of the one <paramref name="project"/> names (its name or id, or text in its name or origin).</summary>
@@ -132,13 +174,34 @@ public sealed class SkillQueryService
     public async Task<(IReadOnlyList<SkillSummary> Skills, ProjectFind? Refused)> ListAsync(
         RegistryCaller caller, string? project, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(project))
-            return (await ListAsync(caller, new SkillListFilter(IncludeProjects: true), cancellationToken), null);
+        using var activity = ProtostarTelemetry.StartService<SkillQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill).Caller(caller);
+        try
+        {
+            if (string.IsNullOrWhiteSpace(project))
+            {
+                var all = await ListAsync(caller, new SkillListFilter(IncludeProjects: true), cancellationToken);
+                activity.Items(all.Count).Outcome(ProtostarOutcome.Ok);
+                return (all, null);
+            }
 
-        var found = await _projects.FindAsync(caller, project, cancellationToken);
-        return found.Project is { } match
-            ? (await ListAsync(caller, new SkillListFilter(ProjectId: match.ProjectId), cancellationToken), null)
-            : ([], found);
+            var found = await _projects.FindAsync(caller, project, cancellationToken);
+            if (found.Project is not { } match)
+            {
+                activity.Refused(found.Outcome);
+                return ([], found);
+            }
+
+            activity.Project(match.ProjectId);
+            var skills = await ListAsync(caller, new SkillListFilter(ProjectId: match.ProjectId), cancellationToken);
+            activity.Items(skills.Count).Outcome(ProtostarOutcome.Ok);
+            return (skills, null);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>One of the caller's skills found by name as an agent asks for it, or why it was not found.</summary>
@@ -152,6 +215,21 @@ public sealed class SkillQueryService
     /// comes back with the candidates. The rule <see cref="Agents.AgentQueryService.FindAsync"/> has for agents.
     /// </remarks>
     public async Task<SkillFind> FindAsync(RegistryCaller caller, string? name, string? project, bool global, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SkillQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill).Caller(caller);
+        try
+        {
+            return Record(activity, await FindSkillAsync(caller, name, project, global, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<SkillFind> FindSkillAsync(RegistryCaller caller, string? name, string? project, bool global, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(name))
             return SkillFind.Refused(SkillFindOutcome.Invalid, "name is required: a skill's name from list_skills.");
@@ -180,10 +258,44 @@ public sealed class SkillQueryService
             : new SkillFind(SkillFindOutcome.Found, null, matches[0], []);
     }
 
+    // Tags the span with the skill found, or the refusal.
+    private static SkillFind Record(Activity? activity, SkillFind find)
+    {
+        if (find.Skill is { } skill)
+        {
+            activity.ResourceName(skill.Name).ResourceVersion(skill.Version).Project(skill.ProjectId).Outcome(ProtostarOutcome.Ok);
+            return find;
+        }
+
+        activity.Refused(find.Outcome);
+        return find;
+    }
+
     /// <summary>One version of one of the caller's skills, redacted, as an agent reads it: every file's path and size, and one file's text.</summary>
     /// <param name="path">The file whose text to return, relative to the skill's root; <c>SKILL.md</c> when <c>null</c> or blank.</param>
     /// <remarks>Finds the skill as <see cref="FindAsync"/> does.</remarks>
     public async Task<SkillRead> ReadAsync(
+        RegistryCaller caller, string? name, string? project, bool global, int? version, string? path, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SkillQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, version: version).Caller(caller);
+        try
+        {
+            var read = await ReadSkillAsync(caller, name, project, global, version, path, cancellationToken);
+            if (read.Content is { } content)
+                activity.ResourceName(content.Name).ResourceVersion(content.Version).Project(content.ProjectId).Outcome(ProtostarOutcome.Ok);
+            else
+                activity.Refused(read.Find.Outcome);
+            return read;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<SkillRead> ReadSkillAsync(
         RegistryCaller caller, string? name, string? project, bool global, int? version, string? path, CancellationToken cancellationToken)
     {
         if (version is < 1)

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Protostar.Registry.Api.Common;
@@ -31,6 +32,23 @@ public sealed class AgentChangeService
     /// <param name="newName">The name it takes.</param>
     /// <param name="cancellationToken">Cancels the rename.</param>
     public async Task<AgentChangeResult> RenameAsync(RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AgentChangeService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller).Project(projectId);
+        try
+        {
+            var result = await RenameAgentAsync(caller, projectId, name, newName, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<AgentChangeResult> RenameAgentAsync(RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken)
     {
         var creatorId = caller.UserId;
         var agent = await FindAsync(creatorId, projectId, name, cancellationToken);
@@ -81,6 +99,23 @@ public sealed class AgentChangeService
     /// <remarks>The versions are not loaded: the database cascades them from the agent row in the same statement.</remarks>
     public async Task<AgentChangeResult> DeleteAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<AgentChangeService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller).Project(projectId);
+        try
+        {
+            var result = await DeleteAgentAsync(caller, projectId, name, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<AgentChangeResult> DeleteAgentAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
+    {
         var creatorId = caller.UserId;
         var agent = await FindAsync(creatorId, projectId, name, cancellationToken);
         if (agent is null)
@@ -103,6 +138,15 @@ public sealed class AgentChangeService
         }
 
         return AgentChangeResult.Ok(name);
+    }
+
+    // Tags the span with how a rename or delete ended; a rename's new name is the skill's name now.
+    private static void Record(Activity? activity, AgentChangeResult result)
+    {
+        if (result.Error is { } error)
+            activity.Refused(error);
+        else
+            activity.Outcome(ProtostarOutcome.Ok);
     }
 
     private Task<Agent?> FindAsync(Guid creatorId, Guid? projectId, string name, CancellationToken cancellationToken) =>
