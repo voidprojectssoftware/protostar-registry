@@ -14,6 +14,8 @@ permissions:
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -30,7 +32,82 @@ jobs:
       - name: Test
         run: dotnet test -c Release --no-build
 
-      # The image the edge and release workflows push, built (not pushed) so a broken Dockerfile fails here
-      # rather than after merge.
-      - name: Build container image
-        run: docker build -t protostar-registry:ci .
+      # The images the edge and release workflows push, for both platforms, built the same way (one native
+      # `dotnet publish`, QEMU only for the runtime stage's mkdir) but not pushed, so a broken Dockerfile or
+      # a platform that no longer builds fails here rather than after merge. The arm64 image is then saved
+      # for image-arm64 to run; the second build reuses the first's layers.
+      - name: Compute version
+        id: version
+        run: echo "version=$(dotnet msbuild src/Protostar.Registry.Api/Protostar.Registry.Api.csproj -t:MinVer -getProperty:MinVerVersion)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build container images (linux/amd64, linux/arm64)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="$VERSION" .
+          docker buildx build --platform linux/arm64 --build-arg VERSION="$VERSION" \
+            --output type=docker,dest=protostar-registry-arm64.tar -t protostar-registry:ci-arm64 .
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: protostar-registry-arm64
+          path: protostar-registry-arm64.tar
+          retention-days: 1
+
+  # Runs the arm64 image built above on a real arm64 machine, as the trial stack in
+  # docs/self-hosting/try-it-locally.md does (Postgres, RustFS, the registry in Development mode), and checks
+  # that it is healthy and reports the version build-test stamped into it.
+  image-arm64:
+    needs: build-test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.build-test.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: protostar-registry-arm64
+
+      - name: Load the image
+        run: |
+          docker load -i protostar-registry-arm64.tar
+          echo "host: $(uname -m), image: $(docker image inspect -f '{{.Os}}/{{.Architecture}}' protostar-registry:ci-arm64)"
+          test "$(uname -m)" = aarch64
+          test "$(docker image inspect -f '{{.Architecture}}' protostar-registry:ci-arm64)" = arm64
+
+      - name: Start Postgres, RustFS and the registry
+        run: |
+          docker network create protostar
+          docker run -d --name protostar-postgres --network protostar \
+            -e POSTGRES_USER=registry -e POSTGRES_PASSWORD=try-it -e POSTGRES_DB=registry \
+            postgres:18
+          docker run -d --name protostar-objectstore --network protostar \
+            -e RUSTFS_ACCESS_KEY=try-it-access -e RUSTFS_SECRET_KEY=try-it-secret \
+            rustfs/rustfs:1.0.5
+          docker run -d --name protostar-registry --network protostar \
+            -p 127.0.0.1:7443:8080 \
+            -e ASPNETCORE_ENVIRONMENT=Development \
+            -e "ConnectionStrings__registrydb=Host=protostar-postgres;Database=registry;Username=registry;Password=try-it;GSS Encryption Mode=Disable" \
+            -e ObjectStore__ServiceUrl=http://protostar-objectstore:9000 \
+            -e ObjectStore__AccessKey=try-it-access \
+            -e ObjectStore__SecretKey=try-it-secret \
+            protostar-registry:ci-arm64
+
+      - name: Check /health and /v1/meta
+        run: |
+          timeout 180 bash -c 'until curl -s http://127.0.0.1:7443/health | grep -q Healthy; do sleep 2; done'
+          curl -s http://127.0.0.1:7443/health; echo
+          meta=$(curl -s http://127.0.0.1:7443/v1/meta)
+          echo "$meta"
+          echo "expected version: $VERSION"
+          echo "$meta" | jq -e --arg v "$VERSION" '.service == "protostar-registry" and .version == $v'
+
+      - name: Registry logs
+        if: always()
+        run: docker logs protostar-registry

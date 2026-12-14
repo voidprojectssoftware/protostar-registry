@@ -18,8 +18,9 @@ this mode for anything you want to keep. For a registry you keep, use
 
 ## Before you start
 
-- **Docker** (Docker Desktop on macOS or Windows, or Docker Engine on Linux). On a Mac with Apple Silicon the
-  registry runs under emulation; see [What it runs on](./index.md#what-it-runs-on).
+- **Docker** (Docker Desktop on macOS or Windows, or Docker Engine on Linux). On a Mac with Apple Silicon or
+  another arm64 machine, use a release newer than v0.7.0, the first published for arm64; see
+  [What it runs on](./index.md#what-it-runs-on).
 - A shell: these commands are for bash or zsh on Linux and macOS. On Windows, run them in WSL 2.
 - No other containers named `protostar-postgres`, `protostar-objectstore` or `protostar-registry` (from an
   earlier try, for example): the commands below use those names. `docker ps -a --filter name=protostar-` lists

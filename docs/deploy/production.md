@@ -14,10 +14,10 @@ browser / CLI --https--> reverse proxy (TLS, e.g. Nginx Proxy Manager) --http-->
 
 ## The image
 
-`ghcr.io/voidprojectssoftware/protostar-registry`, `linux/amd64` only, built from the [`Dockerfile`](../../Dockerfile)
-at the repository root. An arm64 host runs it under emulation or not at all
-([What it runs on](../self-hosting/index.md#what-it-runs-on)); a native `linux/arm64` image is
-[#117](https://github.com/voidprojectssoftware/protostar-registry/issues/117).
+`ghcr.io/voidprojectssoftware/protostar-registry`, built from the [`Dockerfile`](../../Dockerfile) at the
+repository root for `linux/amd64` and `linux/arm64`: each tag below names both, and Docker pulls the one for
+the host. Releases up to and including v0.7.0, and `:sha-<short>` tags pushed before arm64 was added, are
+`linux/amd64` only ([What it runs on](../self-hosting/index.md#what-it-runs-on)).
 
 | Tag | Pushed when | Moves? |
 |---|---|---|

@@ -2,9 +2,10 @@ name: release-please
 
 # Release automation. On every push to main, release-please maintains a "Release PR" that bumps the
 # version (from Conventional Commits) and updates the changelog. Merging that Release PR creates the
-# vX.Y.Z tag and a GitHub Release; the publish-image job then builds the image from the Dockerfile and
-# pushes it to GHCR as :vX.Y.Z and :latest, with X.Y.Z stamped into the app (the version MinVer would read
-# from the tag; the Docker build context has no git history, so it is passed in).
+# vX.Y.Z tag and a GitHub Release; the publish-image job then builds the image from the Dockerfile for
+# linux/amd64 and linux/arm64 and pushes it to GHCR as :vX.Y.Z and :latest, with X.Y.Z stamped into the app
+# (the version MinVer would read from the tag; the Docker build context has no git history, so it is passed
+# in).
 on:
   push:
     branches: [main]
@@ -40,15 +41,21 @@ jobs:
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
 
+      # Only the runtime stage's mkdir runs under emulation; `dotnet publish` runs once, natively (Dockerfile).
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
       - name: Build and push release image
         env:
           TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
           IMAGE: ghcr.io/voidprojectssoftware/protostar-registry
         run: |
-          docker build \
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
             --build-arg VERSION="${TAG_NAME#v}" \
             --label org.opencontainers.image.source="https://github.com/${{ github.repository }}" \
             --label org.opencontainers.image.revision="$(git rev-parse HEAD)" \
             --label org.opencontainers.image.version="${TAG_NAME#v}" \
             -t "$IMAGE:$TAG_NAME" -t "$IMAGE:latest" .
-          docker push --all-tags "$IMAGE"
