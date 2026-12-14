@@ -104,18 +104,19 @@ public sealed record SyncStateAnswer(
     /// <summary>The answer for <paramref name="copy"/> from the domain's <paramref name="answer"/>.</summary>
     public static SyncStateAnswer From(SyncItemKind kind, SyncCopy copy, SyncAnswer answer) => new(
         kind, copy.Name, copy.ProjectId, copy.BaseVersion, answer.State, answer.Edited,
-        answer.Line is { } line ? new SyncItemCurrent(line.Name, line.ProjectId, line.CurrentVersion, line.CurrentHash, line.FirstVersion) : null,
+        answer.Line is { } line ? new SyncItemCurrent(line.Id, line.Name, line.ProjectId, line.CurrentVersion, line.CurrentHash, line.FirstVersion) : null,
         answer.State == SyncStateKind.MovedToProject && answer.Line is { ProjectId: { } moved } to ? new SyncProjectRef(moved, to.ProjectName) : null,
         answer.LastVersion, answer.RenamedTo, answer.CopyOfVersion, answer.LeftBehind);
 }
 
 /// <summary>The registry's item an answer is about.</summary>
+/// <param name="Id">Its id (ADR 0009).</param>
 /// <param name="Name">Its name.</param>
 /// <param name="ProjectId">Its project; none for a global skill or personal agent.</param>
 /// <param name="Version">Its current version.</param>
 /// <param name="ContentHash">That version's content hash, uppercase hex.</param>
 /// <param name="FirstVersion">Its first version: 1, or above it when it reused a removed item's name.</param>
-public sealed record SyncItemCurrent(string Name, Guid? ProjectId, int Version, string ContentHash, int FirstVersion);
+public sealed record SyncItemCurrent(Guid Id, string Name, Guid? ProjectId, int Version, string ContentHash, int FirstVersion);
 
 /// <summary>A project, by id and display name.</summary>
 public sealed record SyncProjectRef(Guid Id, string? Name);

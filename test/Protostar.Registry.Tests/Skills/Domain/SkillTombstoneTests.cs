@@ -35,6 +35,17 @@ public sealed class SkillTombstoneTests
     }
 
     [Fact]
+    public void Deleted_and_renamed_tombstones_remember_the_skill_s_id()
+    {
+        var skill = SkillAt(2, "greet-user");
+        var deleted = SkillTombstone.Deleted(skill, 2, Now);
+        skill.Rename(skill.CreatorId, "hello", ["greet-user"]);
+        var renamed = SkillTombstone.Renamed(skill, "greet-user", 2, Now);
+
+        Assert.Equal((skill.Id, skill.Id), (deleted.SkillId, renamed.SkillId));
+    }
+
+    [Fact]
     public void Renamed_remembers_the_old_name_and_names_the_new_one()
     {
         var skill = SkillAt(2, "greet-user");

@@ -14,6 +14,7 @@ public sealed class VersionHistorySteps
     private HttpResponseMessage? _response;
     private JsonObject? _history;
     private Guid? _projectId;
+    private Guid? _noted;
 
     public VersionHistorySteps(RegistryScenario scenario) => _scenario = scenario;
 
@@ -42,6 +43,13 @@ public sealed class VersionHistorySteps
         _projectId = pushed["projectId"]!.GetValue<Guid>();
     }
 
+    [Given("alice has noted the id of the skill {string}")]
+    public async Task GivenAliceHasNotedTheSkillId(string name)
+    {
+        var skills = (await Alice.GetJsonAsync("/v1/skills"))["skills"]!.AsArray();
+        _noted = skills.Single(s => s!["name"]!.GetValue<string>() == name)!["id"]!.GetValue<Guid>();
+    }
+
     [When("{word} lists the versions of the skill {string}")]
     public Task WhenListsTheSkillVersions(string login, string name) => ListAsync(login, $"/v1/skills/{name}/versions");
 
@@ -59,6 +67,10 @@ public sealed class VersionHistorySteps
 
     [Then("the history is deleted and reads")]
     public void ThenTheHistoryIsDeletedAndReads(Table expected) => AssertHistory(deleted: true, expected);
+
+    [Then("the history names the skill by the id it had")]
+    public void ThenTheHistoryNamesTheSkillByItsId() =>
+        Assert.Equal(_noted ?? throw new InvalidOperationException("No id was noted in this scenario."), History["id"]!.GetValue<Guid>());
 
     [Then("every version in the history has a push time and a content hash")]
     public void ThenEveryVersionHasATimeAndHash()

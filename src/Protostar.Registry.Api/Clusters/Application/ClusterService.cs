@@ -538,14 +538,16 @@ public sealed record ClusterResult(
 }
 
 /// <summary>What deleting a cluster removes and what stays: the delete preview the CLI's question and <c>delete_cluster</c> share.</summary>
+/// <param name="Id">The cluster's id (ADR 0009).</param>
 /// <param name="Name">The cluster's name.</param>
 /// <param name="Confirm">What <c>confirm</c> must be to delete it: its name.</param>
 /// <param name="Members">Its members, which stay in the registry: only the cluster goes.</param>
 /// <param name="Goes">What the delete removes, in a sentence.</param>
 /// <param name="Stays">What it leaves, in a sentence.</param>
-public sealed record ClusterDeletePreview(string Name, string Confirm, IReadOnlyList<ClusterItem> Members, string Goes, string Stays)
+public sealed record ClusterDeletePreview(Guid Id, string Name, string Confirm, IReadOnlyList<ClusterItem> Members, string Goes, string Stays)
 {
     internal static ClusterDeletePreview Of(ClusterView cluster) => new(
+        cluster.Id,
         cluster.Name,
         cluster.Name,
         cluster.Members,

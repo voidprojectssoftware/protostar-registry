@@ -209,7 +209,7 @@ public sealed class ConfigurationTools
         var result = await _configurations.RenameAsync(McpEndpoint.Caller(context), name, harness, new_name, cancellationToken);
         return result.Error switch
         {
-            null => ToolResult.Ok(new JsonObject { ["oldName"] = name, ["name"] = result.Name, ["change"] = result.Name == name ? "unchanged" : "renamed" }),
+            null => ToolResult.Ok(new JsonObject { ["id"] = result.Id, ["oldName"] = name, ["name"] = result.Name, ["change"] = result.Name == name ? "unchanged" : "renamed" }),
             ConfigurationChangeError.NotFound => ToolResult.Problem(ConfigurationProblemTypes.UnknownConfiguration, result.Message!, StatusCodes.Status404NotFound),
             ConfigurationChangeError.NameTaken => ToolResult.Problem(ConfigurationProblemTypes.NameTaken, result.Message!, StatusCodes.Status409Conflict),
             _ => ToolResult.Problem(ConfigurationProblemTypes.Invalid, result.Message!, StatusCodes.Status400BadRequest),

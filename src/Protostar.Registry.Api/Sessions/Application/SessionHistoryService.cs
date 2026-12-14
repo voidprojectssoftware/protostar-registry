@@ -281,7 +281,7 @@ public sealed class SessionHistoryService
                     continue;
 
                 var entry = links.Link(read, out var call);
-                yield return new ShownEntry(key, entry.Sidechain ? 1 : 0, entry);
+                yield return new ShownEntry(transcript.Id, key, entry.Sidechain ? 1 : 0, entry);
 
                 if (entry is ToolResultEntry { AgentId: { } agentId } && unread.Remove(Conversations.SubagentKey(key, agentId), out var ran))
                 {
@@ -303,15 +303,15 @@ public sealed class SessionHistoryService
         RegistryCaller caller, TranscriptView subagent, SubagentCall? call, bool linked, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var key = subagent.Transcript.Key.Value;
-        yield return new ShownEntry(key, 1, new SubagentStartEntry(key, call?.AgentType, call?.Description ?? subagent.Title, linked));
+        yield return new ShownEntry(subagent.Transcript.Id, key, 1, new SubagentStartEntry(key, call?.AgentType, call?.Description ?? subagent.Title, linked));
         var links = new ConversationLinks();
         await foreach (var line in LinesAsync(caller, subagent.Transcript, cancellationToken))
         {
             foreach (var entry in Conversations.Read(subagent.Transcript.Harness, line))
-                yield return new ShownEntry(key, 1, links.Link(entry, out _));
+                yield return new ShownEntry(subagent.Transcript.Id, key, 1, links.Link(entry, out _));
         }
 
-        yield return new ShownEntry(key, 1, new SubagentEndEntry(key));
+        yield return new ShownEntry(subagent.Transcript.Id, key, 1, new SubagentEndEntry(key));
     }
 
     private async IAsyncEnumerable<string> LinesAsync(RegistryCaller caller, Transcript transcript, [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -366,6 +366,7 @@ public sealed record SessionUses<T>(SessionLookup Lookup, IReadOnlyList<T> Uses)
 public sealed record SessionConversation(SessionLookup Lookup, IAsyncEnumerable<(int Index, ShownEntry Entry)> Messages);
 
 /// <summary>One entry of a read conversation, and where it sits.</summary>
-/// <param name="TranscriptKey">The key of the transcript the entry came from: the session's, or a subagent's.</param>
+/// <param name="TranscriptId">The id of the transcript the entry came from (ADR 0009): the session's, or a subagent's.</param>
+/// <param name="TranscriptKey">That transcript's harness key.</param>
 /// <param name="Depth">0 for the session itself, 1 inside a subagent.</param>
-public sealed record ShownEntry(string TranscriptKey, int Depth, ConversationEntry Entry);
+public sealed record ShownEntry(Guid TranscriptId, string TranscriptKey, int Depth, ConversationEntry Entry);

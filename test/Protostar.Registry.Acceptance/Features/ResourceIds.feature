@@ -17,20 +17,17 @@ Feature: Every resource the API returns carries its id
       | AgentRemovedVersionItem        | a version number and hash inside a removed name                                                  |
       | ApiMeta                        | about the registry itself                                                                        |
       | ClusterChangeResponse          | envelope: the cluster (with its id) and the names changed                                        |
-      | ClusterDeletePreview           | not yet: a cluster delete preview names the cluster by name; follow-up for clusters              |
       | ClusterItemName                | a name inside a cluster change                                                                   |
       | ConfigurationDiffResponse      | a computed comparison, stored nowhere                                                            |
       | ConfigurationDiffSideResponse  | a side of a diff: names its machine, and its snapshot as snapshotId                              |
       | ConfigurationListResponse      | envelope: the named configurations (each with its id) and the removed names                      |
       | ConfigurationRemovedItem       | a removed name, not a configuration: a tombstone never takes over an id                          |
-      | ConfigurationRenameResponse    | not yet: a named configuration's rename answers names only; follow-up for named configurations   |
       | ConfigurationSourceResponse    | where a configuration version was copied from: a machine and its snapshot version                |
       | CreatedAccessTokenResponse     | envelope: the access token (with its id) and its value, shown once                               |
       | CurrentAccessTokenResponse     | envelope: the access token (with its id) and the login                                           |
       | EntryDifferenceResponse        | one entry of a computed comparison                                                               |
       | MachineSpecificResponse        | a reason inside a computed comparison                                                            |
       | MemoryCopyView                 | one machine's copy of a memory file, named by machineId inside the file                          |
-      | MemoryDeletePreview            | not yet: a memory delete preview names the file by project and path; follow-up for memory        |
       | MemoryMoveOrigin               | where a moved memory file was (project and path); the file's id is on the move answer         |
       | MemoryProjectContentResponse   | envelope: a project's memory files (each with its id), named by projectId                        |
       | MemoryProjectFilesResponse     | envelope: a project's memory files (each with its id), named by projectId                        |
@@ -45,14 +42,12 @@ Feature: Every resource the API returns carries its id
       | ProjectRenameResponse          | envelope: the rename's outcome and the project, which carries its id                             |
       | ProjectSuggestion              | a suggestion naming a project by projectId                                                       |
       | ProjectViewResponse            | a folder's view: the project the folder resolves to, named by projectId                          |
-      | SearchHit                      | not yet: a hit names its transcript by harness and key, its skill or agent by name; follow-up    |
       | SkillBulkPushResponse          | envelope: one answer per skill pushed, each with its id                                          |
       | SkillFileResponse              | a file inside a skill version, named by its path                                                 |
       | SkillListResponse              | envelope: the skills and the removed names                                                       |
       | SkillRemovedItem               | a removed name, not a skill: a tombstone never takes over an id; the skill it named keeps its own |
       | SkillRemovedVersionItem        | a version number and hash inside a removed name                                                  |
       | SnapshotListResponse           | envelope: the snapshots, each with its id                                                        |
-      | SyncItemCurrent                | not yet: names the skill or agent a copy is about by name and project; follow-up                 |
       | SyncStateAnswer                | how one local copy stands, answering a question about it; not a resource                         |
       | SyncStateResponse              | envelope: one answer per copy asked about                                                        |
       | TokenResponse                  | an OAuth token answer, shaped by RFC 6749                                                        |
@@ -61,4 +56,3 @@ Feature: Every resource the API returns carries its id
       | TranscriptSkillResponse        | a use of a skill in a transcript, naming the skill as skillId                                    |
       | UserInfoResponse               | OpenID Connect userinfo, shaped by the standard (sub is the user's id)                           |
       | VersionHistoryItem             | one version in a history, named by its number within its item; not a resource                   |
-      | VersionHistoryResponse         | not yet: a skill's or agent's history, which outlives it when deleted, by name and project; follow-up |

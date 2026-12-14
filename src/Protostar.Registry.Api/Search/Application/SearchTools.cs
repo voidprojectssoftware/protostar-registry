@@ -17,9 +17,10 @@ public sealed class SearchTools
 
     [McpServerTool(Name = "search", Title = "Search history and memory", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Search the developer's backed-up sessions and memory, from every project and machine, by what they say. Returns hits best first: " +
-        "kind (session or memory), id (a session's id, for get_session), project, machineName, date and a snippet with each match between « and ». " +
+        "kind (session or memory), id (the session's id, for get_session, or the memory file's, for get_memory), key (a session's harness " +
+        "key), project, machineName, date and a snippet with each match between « and ». " +
         "With kind agent, searches the developer's custom agents (Claude Code subagent definitions) by what they do instead: each hit has name, " +
-        "version, description and project, for get_agent. Secrets are redacted by the registry.")]
+        "version, description, project and id, for get_agent. Secrets are redacted by the registry.")]
     public async Task<CallToolResult> SearchAsync(
         RequestContext<CallToolRequestParams> context,
         [Description("The words to find. All are required; \"quoted words\" are a phrase, `or` gives an alternative, -word excludes.")] string query,
@@ -34,13 +35,14 @@ public sealed class SearchTools
             : ToolResult.Invalid(result.Problem!);
     }
 
-    // A hit as the CLI's `search --json` prints it: a session's key as `id`, its parent's as `parentId`, the project's name as `project`.
+    // A hit as the CLI's `search --json` prints it: the id of what matched as `id` (ADR 0009), a session's harness key as `key` and its
+    // parent's as `parentKey`, the project's name as `project`.
     private static JsonNode Record(SearchHit hit) => ToolResult.Node(new HitRecord(
-        hit.Kind, hit.Key, hit.Harness, hit.ParentKey, hit.Title, hit.Path, hit.Name, hit.Version, hit.Description, hit.ProjectId, hit.ProjectName,
+        hit.Kind, hit.Id, hit.Key, hit.Harness, hit.ParentKey, hit.Title, hit.Path, hit.Name, hit.Version, hit.Description, hit.ProjectId, hit.ProjectName,
         hit.MachineId, hit.MachineName, hit.Date, hit.Snippet, hit.Provenance));
 
     private sealed record HitRecord(
-        SearchSource Kind, string? Id, string? Harness, string? ParentId, string? Title, string? Path, string? Name, int? Version,
+        SearchSource Kind, Guid Id, string? Key, string? Harness, string? ParentKey, string? Title, string? Path, string? Name, int? Version,
         string? Description, Guid? ProjectId, string? Project, Guid? MachineId, string? MachineName, DateTimeOffset? Date, string Snippet,
         Provenance? Provenance);
 }

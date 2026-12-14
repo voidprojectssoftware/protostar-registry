@@ -222,18 +222,18 @@ public sealed class SkillQueryService
                 .ToListAsync(cancellationToken);
             var entries = VersionHistory.OfLive(
                 name, versions.Select(v => new PushedVersion(v.VersionNumber, v.CreatedAt, v.ContentHash.Value, v.PushedFromMachineId, v.Provenance)), renamedFrom);
-            return new ItemHistory(name, projectId, Deleted: false, entries, await ItemHistory.MachineNamesAsync(_db, creatorId, entries, cancellationToken));
+            return new ItemHistory(id, name, projectId, Deleted: false, entries, await ItemHistory.MachineNamesAsync(_db, creatorId, entries, cancellationToken));
         }
 
         var deleted = await tombstones.Where(t => t.Name == name && t.RenamedTo == null)
-            .Select(t => new { t.Name, t.LastVersion, t.RemovedAt, t.Versions })
+            .Select(t => new { t.SkillId, t.Name, t.LastVersion, t.RemovedAt, t.Versions })
             .FirstOrDefaultAsync(cancellationToken);
         if (deleted is null)
             return null;
 
         var kept = VersionHistory.OfDeleted(
             new RemovedName(deleted.Name, deleted.LastVersion, deleted.RemovedAt), deleted.Versions.Select(v => (v.Number, v.ContentHash)));
-        return new ItemHistory(name, projectId, Deleted: true, kept, new Dictionary<Guid, string>());
+        return new ItemHistory(deleted.SkillId, name, projectId, Deleted: true, kept, new Dictionary<Guid, string>());
     }
 
     /// <summary>The caller's skill with id <paramref name="id"/>, described by its current version, and one version's files when asked for.</summary>

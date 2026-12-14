@@ -118,6 +118,7 @@ public sealed class MemoryDeleteService
 }
 
 /// <summary>What deleting or erasing a memory file removes and what stays: the delete preview the CLI's question and <c>delete_memory</c> share.</summary>
+/// <param name="Id">The file's id (ADR 0009), which a delete keeps.</param>
 /// <param name="ProjectId">The file's project.</param>
 /// <param name="Project">That project's name.</param>
 /// <param name="Path">The file's path in the project's memory folder.</param>
@@ -135,7 +136,7 @@ public sealed class MemoryDeleteService
 /// <param name="Goes">What the delete removes, in a sentence or two.</param>
 /// <param name="Stays">What it leaves, in a sentence or two.</param>
 public sealed record MemoryDeletePreview(
-    Guid ProjectId, string Project, string Path, string Confirm, bool AllVersions, string Outcome, int Versions, int? CurrentVersion,
+    Guid Id, Guid ProjectId, string Project, string Path, string Confirm, bool AllVersions, string Outcome, int Versions, int? CurrentVersion,
     bool AlreadyDeleted, bool AlreadyErased, IReadOnlyList<MemoryCopyView> Copies, string Goes, string Stays)
 {
     internal static MemoryDeletePreview Of(Guid projectId, string projectName, MemoryFileView file, bool allVersions)
@@ -157,7 +158,7 @@ public sealed record MemoryDeletePreview(
             : $"No machine's local file is deleted: {string.Join(", ", holders)} {(holders.Count == 1 ? "keeps its copy" : "keep their copies")}" +
               (allVersions ? ", which the owner removes by hand if it holds a secret." : ".");
         return new(
-            projectId, projectName, file.Path, file.Path, allVersions, unchanged ? "unchanged" : allVersions ? "erased" : "deleted", versions,
+            file.Id, projectId, projectName, file.Path, file.Path, allVersions, unchanged ? "unchanged" : allVersions ? "erased" : "deleted", versions,
             versions == 0 ? null : file.Versions.Max(v => v.Version), deleted, file.Erased, file.Copies, goes, stays);
     }
 

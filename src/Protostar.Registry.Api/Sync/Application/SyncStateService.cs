@@ -193,7 +193,7 @@ public sealed class SyncStateService
                 var rows = byItem[i.Id];
                 var current = rows.MaxBy(v => v.Number)!;
                 return new SyncLine(
-                    i.ProjectId, i.ProjectId is { } p ? projectNames.GetValueOrDefault(p) : null, i.Name, rows.Min(v => v.Number), current.Number, current.Hash,
+                    i.Id, i.ProjectId, i.ProjectId is { } p ? projectNames.GetValueOrDefault(p) : null, i.Name, rows.Min(v => v.Number), current.Number, current.Hash,
                     rows.ToDictionary(v => v.Number, v => new SyncVersion(v.Hash, named.GetValueOrDefault(v.VersionId))));
             })
             .ToList();

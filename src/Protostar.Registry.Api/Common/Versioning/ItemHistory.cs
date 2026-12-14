@@ -4,13 +4,17 @@ using Protostar.Registry.Api.Infrastructure;
 namespace Protostar.Registry.Api.Common;
 
 /// <summary>A skill's or agent's history as its query service reads it: the entries, and the names of the machines that pushed them.</summary>
+/// <param name="Id">
+/// The item's id (ADR 0009). For a deleted item, the id it had, as its tombstone kept it; <c>null</c> for one deleted before
+/// tombstones kept it.
+/// </param>
 /// <param name="Name">The name asked for: the item's name now, or the name it was deleted under.</param>
 /// <param name="ProjectId">Its project; <c>null</c> for a global skill or personal agent.</param>
 /// <param name="Deleted">True when no item has the name and it was deleted under it, so the entries are what its tombstone kept.</param>
 /// <param name="Entries">The history, newest first (<see cref="VersionHistory"/>).</param>
 /// <param name="MachineNames">The caller's registered machines among the entries' machines, by id; a machine not registered has no name.</param>
 public sealed record ItemHistory(
-    string Name, Guid? ProjectId, bool Deleted, IReadOnlyList<VersionHistoryEntry> Entries, IReadOnlyDictionary<Guid, string> MachineNames)
+    Guid? Id, string Name, Guid? ProjectId, bool Deleted, IReadOnlyList<VersionHistoryEntry> Entries, IReadOnlyDictionary<Guid, string> MachineNames)
 {
     /// <summary>The names of <paramref name="ownerId"/>'s registered machines that pushed a version in <paramref name="entries"/>, by id.</summary>
     /// <remarks>A version's machine is what the client said, never checked against the registered machines, so an id may have no name.</remarks>
@@ -25,11 +29,18 @@ public sealed record ItemHistory(
 }
 
 /// <summary>The JSON shape returned by <c>GET /v1/skills/{name}/versions</c> and <c>GET /v1/agents/{name}/versions</c>.</summary>
-/// <remarks><c>Versions</c> is newest first; see <see cref="VersionHistoryItem"/> for what each entry carries.</remarks>
-public sealed record VersionHistoryResponse(string Name, Guid? ProjectId, bool Deleted, IReadOnlyList<VersionHistoryItem> Versions)
+/// <remarks>
+/// <para><c>Versions</c> is newest first; see <see cref="VersionHistoryItem"/> for what each entry carries.</para>
+/// <para>
+/// <c>Id</c> is the skill's or agent's id (ADR 0009). A deleted one keeps the id it had, so a client that recorded it can match
+/// the history to it; it is <c>null</c> only for an item deleted before the registry kept that.
+/// </para>
+/// </remarks>
+public sealed record VersionHistoryResponse(Guid? Id, string Name, Guid? ProjectId, bool Deleted, IReadOnlyList<VersionHistoryItem> Versions)
 {
     /// <summary>Shapes <paramref name="history"/> for the wire.</summary>
     public static VersionHistoryResponse From(ItemHistory history) => new(
+        history.Id,
         history.Name,
         history.ProjectId,
         history.Deleted,
