@@ -126,7 +126,8 @@ public sealed class RegistryUser
     /// <param name="content">Its JSONL.</param>
     /// <param name="parentKey">For a subagent, the session it ran in; <c>null</c> for a session.</param>
     /// <param name="project">The facts of the folder it ran in, to file it under that folder's project; optional.</param>
-    public async Task BackUpTranscriptAsync(string key, byte[] content, string? parentKey = null, JsonObject? project = null)
+    /// <param name="encoding">The <c>Content-Encoding</c> to upload with, <c>gzip</c> or <c>zstd</c>; <c>null</c> sends it raw.</param>
+    public async Task BackUpTranscriptAsync(string key, byte[] content, string? parentKey = null, JsonObject? project = null, string? encoding = null)
     {
         var machineId = await EnsureMachineAsync();
         var registered = await Http.PutAsJsonAsync($"/v1/transcripts/{Harness}/{key}", new
@@ -140,7 +141,7 @@ public sealed class RegistryUser
         Assert.True(registered.IsSuccessStatusCode, $"Registering the transcript answered {(int)registered.StatusCode}: {await registered.Content.ReadAsStringAsync()}");
         var position = (await registered.Content.ReadFromJsonAsync<JsonObject>())!;
 
-        var appended = await AppendAsync(key, content, position["revision"]!.GetValue<int>(), position["length"]!.GetValue<long>());
+        var appended = await AppendAsync(key, content, position["revision"]!.GetValue<int>(), position["length"]!.GetValue<long>(), encoding);
         Assert.True(appended.IsSuccessStatusCode, $"Appending to the transcript answered {(int)appended.StatusCode}: {await appended.Content.ReadAsStringAsync()}");
     }
 
@@ -149,13 +150,32 @@ public sealed class RegistryUser
         AppendAsync(key, Encoding.UTF8.GetBytes(PromptLine(key, prompt).ToJsonString() + "\n"), revision, offset);
 
     /// <summary>Appends <paramref name="content"/>, whole JSONL lines, to the session <paramref name="key"/>, at the given position.</summary>
-    public async Task<HttpResponseMessage> AppendAsync(string key, byte[] content, int revision, long offset)
+    /// <param name="encoding">
+    /// <c>gzip</c> or <c>zstd</c> to compress the body with it and say so in <c>Content-Encoding</c>; any other value is sent as the header
+    /// over the raw bytes; <c>null</c> sends them raw with no header.
+    /// </param>
+    public async Task<HttpResponseMessage> AppendAsync(string key, byte[] content, int revision, long offset, string? encoding = null)
     {
         var machineId = await EnsureMachineAsync();
-        var body = new ByteArrayContent(content);
+        var body = new ByteArrayContent(encoding switch
+        {
+            "gzip" => Gzip(content),
+            "zstd" => new ZstdSharp.Compressor(3).Wrap(content).ToArray(),
+            _ => content,
+        });
         body.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        if (encoding is not null)
+            body.Headers.ContentEncoding.Add(encoding);
         return await Http.PostAsync(
             $"/v1/transcripts/{Harness}/{key}/content?revision={revision}&offset={offset}&machineId={machineId}", body);
+    }
+
+    private static byte[] Gzip(byte[] content)
+    {
+        using var output = new MemoryStream();
+        using (var gzip = new System.IO.Compression.GZipStream(output, System.IO.Compression.CompressionLevel.Fastest))
+            gzip.Write(content);
+        return output.ToArray();
     }
 
     /// <summary>A Claude Code transcript line in which the user typed <paramref name="prompt"/> in the session <paramref name="key"/>.</summary>

@@ -16,7 +16,7 @@ namespace Protostar.Registry.Api.Sessions;
 /// </para>
 /// <para>
 /// A page of a conversation is read from the start of the transcript and skipped to its offset (CLI ADR 0001's re-read),
-/// now in process instead of over HTTP. A transcript is stored as gzip chunks, one per append, so a byte range inside one
+/// now in process instead of over HTTP. A transcript is stored as compressed chunks, one per append, so a byte range inside one
 /// means nothing, and which chunk holds message <c>n</c> depends on <c>full</c> and on where subagents nest. Reading stops
 /// at the end of the page, so the chunks after it are never fetched.
 /// </para>

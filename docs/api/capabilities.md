@@ -16,7 +16,8 @@
                    "memory-write", "skill-redacted-read", "memory-pulled-copies",
                    "pushing-machine", "session-delete", "memory-delete", "config-snapshots",
                    "memory-stand-in", "mcp-endpoint", "config-diff", "...",
-                   "memory-base-relations", "project-lookup", "meta-limits", "memory-template", "cluster-coverage"],
+                   "memory-base-relations", "project-lookup", "meta-limits", "memory-template", "cluster-coverage",
+                   "zstd-chunk-upload", "transcript-stored-bytes"],
   "limits": { "memoryFileBytes": 262144, "memoryFilesPerRequest": 100, "memoryRequestBytes": 36001109,
               "memoryPathLength": 500, "transcriptKeyPrefixMinLength": 4 }
 }
@@ -104,6 +105,8 @@ be added or dropped unnoticed, and cannot stay listed after its feature is gone.
 | `meta-limits` | `/v1/meta` carries `limits`, the registry's own bounds read from where they are enforced (registry#133): `memoryFileBytes` (262144), `memoryFilesPerRequest` (100, sent and deleted together), `memoryRequestBytes` (the largest push body, base64 included), `memoryPathLength` (500) and `transcriptKeyPrefixMinLength` (4). |
 | `memory-template` | `GET /v1/memories/template?path=` answers `{path, text}`, what a new memory note starts from (registry#133): today an empty note, as `memories create` started from. A path that cannot name a memory file is `400`; a path in use is refused by the create itself. The MCP tool `get_memory_template` answers the same. Read-only tokens may ask. |
 | `cluster-coverage` | `GET /v1/clusters/{name}/coverage` answers every item a cluster covers, by id (registry#133, [ADR 0005](../architecture/decisions/0005-clusters-reference-their-members.md)): `skills` and `agents`, each `{id, name, projectId, project, via}`, where `via` is `member` for a personal item in the cluster itself and `project` for every skill and agent of a member project, made before or after it joined; `projects`, whose memory and sessions it covers too; and `configuration`, the one it carries or null. A machine's own choices, such as items it leaves alone, are not part of it. An unknown cluster is `404` `unknown-cluster`. The MCP tool `get_cluster_coverage` answers the same. Read-only tokens may ask. |
+| `zstd-chunk-upload` | A transcript chunk may be appended with `Content-Encoding: zstd` as well as `gzip` (registry#201, [ADR 0014](../architecture/decisions/0014-transcript-chunks-are-stored-as-zstd.md)). The 16 MiB bound and `X-Content-SHA256` apply to the uncompressed bytes, as for gzip. Any other `Content-Encoding` (other than `identity`) is refused with `400`; before this a registry stored such a body as if it were raw. However a chunk arrives, the registry stores it as zstd. |
+| `transcript-stored-bytes` | Every transcript the registry answers (`GET /v1/transcripts`, `GET /v1/transcripts/{harness}/{key}` and its subagents, the by-id routes) carries `storedBytes`: what its current revision takes in the object store, compressed, beside `length`, its raw size (registry#201). |
 
 ## Adding a capability
 

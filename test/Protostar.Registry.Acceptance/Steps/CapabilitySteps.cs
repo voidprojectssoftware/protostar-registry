@@ -91,6 +91,8 @@ public sealed class CapabilitySteps
             ["meta-limits"] = UseMetaLimitsAsync,
             ["memory-template"] = UseMemoryTemplateAsync,
             ["cluster-coverage"] = UseClusterCoverageAsync,
+            ["zstd-chunk-upload"] = UseZstdChunkUploadAsync,
+            ["transcript-stored-bytes"] = UseTranscriptStoredBytesAsync,
         };
     }
 
@@ -707,6 +709,22 @@ public sealed class CapabilitySteps
         await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/clusters/probe/members", new { items = new[] { new { name = "probe", kind = "skill" } } }), HttpStatusCode.OK);
         var skill = Assert.Single((await user.GetJsonAsync("/v1/clusters/probe/coverage"))["skills"]!.AsArray())!;
         Assert.Equal(("probe", "member"), (skill["name"]!.GetValue<string>(), skill["via"]!.GetValue<string>()));
+    }
+
+    private static async Task UseZstdChunkUploadAsync(RegistryUser user)
+    {
+        var key = Guid.NewGuid().ToString();
+        var content = Encoding.UTF8.GetBytes(user.PromptLine(key, "sent as zstd").ToJsonString() + "\n");
+        await user.BackUpTranscriptAsync(key, content, encoding: "zstd");
+        var read = await user.Http.GetByteArrayAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}/content");
+        Assert.Equal(content, read);
+    }
+
+    private static async Task UseTranscriptStoredBytesAsync(RegistryUser user)
+    {
+        var key = await user.BackUpSessionAsync("how much does this take");
+        var transcript = (await user.GetJsonAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}"))["transcript"]!;
+        Assert.InRange(transcript["storedBytes"]!.GetValue<long>(), 1, long.MaxValue);
     }
 
     private static async Task UseVersionProvenanceAsync(RegistryUser user)

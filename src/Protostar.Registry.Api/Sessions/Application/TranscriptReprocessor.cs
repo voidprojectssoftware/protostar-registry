@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Protostar.Registry.Api.Infrastructure;
@@ -185,12 +184,7 @@ public sealed class TranscriptReprocessor
 
     private async Task<byte[]> ReadChunkAsync(TranscriptChunk chunk, CancellationToken cancellationToken)
     {
-        using var compressed = new MemoryStream(chunk.StoredBytes);
-        await _blobs.CopyToAsync(chunk.BlobKey, compressed, cancellationToken);
-        compressed.Position = 0;
-        using var raw = new MemoryStream(chunk.Length);
-        await using (var gzip = new GZipStream(compressed, CompressionMode.Decompress))
-            await gzip.CopyToAsync(raw, cancellationToken);
+        using var raw = await TranscriptService.ReadStoredChunkAsync(_blobs, chunk, cancellationToken);
         return raw.ToArray();
     }
 }

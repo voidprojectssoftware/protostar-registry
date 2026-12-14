@@ -168,7 +168,7 @@ public sealed class Transcript : AggregateRoot
     /// rejected with the current position so the client can resume from it.
     /// </remarks>
     public TranscriptAppendOutcome Append(
-        int revision, long offset, ReadOnlySpan<byte> content, string blobKey, int storedBytes,
+        int revision, long offset, ReadOnlySpan<byte> content, string blobKey, ChunkEncoding encoding, int storedBytes,
         Guid machineId, ITranscriptParser parser, DateTimeOffset now)
     {
         if (!AcceptsChunkAt(revision, offset))
@@ -190,7 +190,7 @@ public sealed class Transcript : AggregateRoot
             Summary = TranscriptSummary.Empty;
         }
 
-        var chunk = TranscriptChunk.Create(Id, Revision, Length, content, blobKey, storedBytes, machineId, now);
+        var chunk = TranscriptChunk.Create(Id, Revision, Length, content, blobKey, encoding, storedBytes, machineId, now);
         Length += content.Length;
         ChunkCount++;
         var facts = parser.Parse(content);
@@ -260,8 +260,11 @@ public sealed class TranscriptChunk
     /// <summary>Lowercase hex SHA-256 of the uncompressed bytes.</summary>
     public string Sha256 { get; private set; } = default!;
 
-    /// <summary>The blob holding the bytes, gzip-compressed.</summary>
+    /// <summary>The blob holding the bytes, compressed as <see cref="Encoding"/> says.</summary>
     public string BlobKey { get; private set; } = default!;
+
+    /// <summary>How the blob is compressed: <see cref="ChunkEncoding.Gzip"/> for every chunk stored before registry#201.</summary>
+    public ChunkEncoding Encoding { get; private set; }
 
     /// <summary>Compressed length, as stored.</summary>
     public int StoredBytes { get; private set; }
@@ -272,7 +275,7 @@ public sealed class TranscriptChunk
     public DateTimeOffset CreatedAt { get; private set; }
 
     internal static TranscriptChunk Create(
-        Guid transcriptId, int revision, long offset, ReadOnlySpan<byte> content, string blobKey, int storedBytes,
+        Guid transcriptId, int revision, long offset, ReadOnlySpan<byte> content, string blobKey, ChunkEncoding encoding, int storedBytes,
         Guid machineId, DateTimeOffset now) => new()
         {
             Id = Guid.NewGuid(),
@@ -282,6 +285,7 @@ public sealed class TranscriptChunk
             Length = content.Length,
             Sha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(content)),
             BlobKey = blobKey,
+            Encoding = encoding,
             StoredBytes = storedBytes,
             MachineId = machineId,
             CreatedAt = now,

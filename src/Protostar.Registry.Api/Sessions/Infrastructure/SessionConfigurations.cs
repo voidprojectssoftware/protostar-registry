@@ -128,6 +128,13 @@ public sealed class TranscriptChunkConfiguration : IEntityTypeConfiguration<Tran
         builder.Property(c => c.Sha256).HasMaxLength(64).IsFixedLength().IsRequired();
         builder.Property(c => c.BlobKey).HasMaxLength(300).IsRequired();
 
+        // Stored as its lowercase name, the Content-Encoding token, so a row reads the same in psql. Every row that existed
+        // before the column is gzip: the migration fills them with that and keeps no default for new rows.
+        builder.Property(c => c.Encoding)
+            .HasConversion(e => e == ChunkEncoding.Zstd ? "zstd" : "gzip", v => v == "zstd" ? ChunkEncoding.Zstd : ChunkEncoding.Gzip)
+            .HasMaxLength(10)
+            .IsRequired();
+
         // At most one chunk can start at a given offset of a revision.
         builder.HasIndex(c => new { c.TranscriptId, c.Revision, c.Offset }).IsUnique();
 
