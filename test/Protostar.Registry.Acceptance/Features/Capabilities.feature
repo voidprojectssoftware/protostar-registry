@@ -69,6 +69,11 @@ Feature: The registry says which features it serves
       | rename-rewrites-name     |
       | name-lookup              |
       | create-templates         |
+      | memory-base-relations    |
+      | project-lookup           |
+      | meta-limits              |
+      | memory-template          |
+      | cluster-coverage         |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -134,3 +139,8 @@ Feature: The registry says which features it serves
       | rename-rewrites-name     |
       | name-lookup              |
       | create-templates         |
+      | memory-base-relations    |
+      | project-lookup           |
+      | meta-limits              |
+      | memory-template          |
+      | cluster-coverage         |

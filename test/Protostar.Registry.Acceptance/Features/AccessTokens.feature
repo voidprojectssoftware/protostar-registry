@@ -58,6 +58,7 @@ Feature: A container signs in with an access token
       | DELETE | /v1/clusters/{name}                          | write     |
       | GET    | /v1/clusters/{name}                          | read      |
       | GET    | /v1/clusters/{name}/delete-preview           | read      |
+      | GET    | /v1/clusters/{name}/coverage                 | read      |
       | POST   | /v1/clusters/{name}/members                  | write     |
       | POST   | /v1/clusters/{name}/members/remove           | write     |
       | POST   | /v1/clusters/{name}/rename                   | write     |
@@ -73,6 +74,8 @@ Feature: A container signs in with an access token
       | PUT    | /v1/memories/{id:guid}                       | write     |
       | DELETE | /v1/memories/{id:guid}                       | write     |
       | POST   | /v1/memories/{id:guid}/move                  | write     |
+      | POST   | /v1/memories/relations                       | read      |
+      | GET    | /v1/memories/template                        | read      |
       | GET    | /v1/memory                                   | read      |
       | POST   | /v1/memory                                   | write     |
       | GET    | /v1/memory/{projectId:guid}                  | read      |
@@ -85,6 +88,7 @@ Feature: A container signs in with an access token
       | GET    | /v1/projects/{project}                       | read      |
       | PATCH  | /v1/projects/{project}                       | write     |
       | POST   | /v1/projects/link                            | write     |
+      | POST   | /v1/projects/lookup                          | read      |
       | POST   | /v1/projects/resolve                         | read      |
       | POST   | /v1/projects/unlink                          | write     |
       | GET    | /v1/search                                   | read      |
