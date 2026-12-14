@@ -23,6 +23,9 @@ public sealed class ClusterSteps
 
     private RegistryUser Alice => _scenario.User("alice");
 
+    /// <summary>The body of the last cluster request that changed members: what it did, or its problem.</summary>
+    internal JsonNode Answer => _answer;
+
     private JsonObject FullClone => _fullClone ?? throw new InvalidOperationException("alice has no full clone in this scenario.");
 
     private JsonObject Repository => RegistryUser.GitFolder("/home/alice/src/demo", _rootCommit);
