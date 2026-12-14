@@ -54,12 +54,12 @@ public sealed class OrphanChunkBlobSweep
             foreach (var key in orphans)
             {
                 await _blobs.DeleteAsync(key, cancellationToken);
-                _logger.LogInformation("Deleted orphaned chunk blob {BlobKey}", key);
+                _logger.DeletedOrphanChunkBlob(key);
                 deleted++;
             }
         }
 
-        _logger.LogInformation("Orphaned chunk blob sweep listed {Listed} blobs and deleted {Deleted}", listed, deleted);
+        _logger.OrphanSweepFinished(listed, deleted);
         return new OrphanChunkBlobSweepResult(listed, deleted);
     }
 }
@@ -99,7 +99,7 @@ public sealed class OrphanChunkBlobSweepService : BackgroundService
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 ProtostarTelemetry.RecordFailure(activity, ex);
-                _logger.LogError(ex, "Orphaned chunk blob sweep failed; retrying in {Interval}", _interval);
+                _logger.OrphanSweepFailed(ex, _interval);
             }
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));

@@ -4,7 +4,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.ServiceDiscovery;
+using Microsoft.Extensions.Logging.Console;
 using OpenTelemetry;
+using OpenTelemetry.Logs;
+using Protostar.Registry.ServiceDefaults;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -24,6 +27,8 @@ public static class Extensions
     /// <param name="serviceVersion">The <c>service.version</c> resource attribute: the build's version.</param>
     public static TBuilder AddServiceDefaults<TBuilder>(this TBuilder builder, string? serviceVersion = null) where TBuilder : IHostApplicationBuilder
     {
+        builder.ConfigureConsoleLogging();
+
         builder.ConfigureOpenTelemetry(serviceVersion);
 
         builder.AddDefaultHealthChecks();
@@ -45,6 +50,37 @@ public static class Extensions
         //     options.AllowedSchemes = ["https"];
         // });
 
+        return builder;
+    }
+
+    /// <summary>Sets the console's format: JSON lines with the trace and span ids outside Development, the simple format in it.</summary>
+    /// <remarks>
+    /// <para>
+    /// Every log scope carries the current trace and span ids (<see cref="ActivityTrackingOptions"/>), and the JSON formatter
+    /// writes scopes, so a line in <c>docker logs</c> or Loki can be found from a trace and the other way round. Development
+    /// keeps the simple, readable format. Where the console writes (stdout, or stderr for <c>migrate</c>, whose
+    /// <c>--script</c> writes SQL to stdout) is <see cref="ConsoleLoggerOptions.LogToStandardErrorThreshold"/>, which
+    /// does not depend on the format.
+    /// </para>
+    /// <para>
+    /// In every environment the console provider is <see cref="RedactingConsoleLoggerProvider"/>, which writes a library
+    /// exception without its message, as the OTLP records are written (<see cref="ForeignExceptionLogProcessor"/>).
+    /// </para>
+    /// </remarks>
+    public static TBuilder ConfigureConsoleLogging<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
+    {
+        builder.Logging.Configure(options => options.ActivityTrackingOptions = ActivityTrackingOptions.TraceId | ActivityTrackingOptions.SpanId);
+        if (!builder.Environment.IsDevelopment())
+        {
+            builder.Logging.AddJsonConsole(options =>
+            {
+                options.IncludeScopes = true;
+                options.UseUtcTimestamp = true;
+                options.TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss.fffZ";
+            });
+        }
+
+        builder.Services.RedactConsoleExceptions();
         return builder;
     }
 
@@ -72,6 +108,9 @@ public static class Extensions
             logging.IncludeFormattedMessage = true;
             logging.IncludeScopes = true;
         });
+
+        // Before UseOtlpExporter adds the exporter, so a library exception's message is gone before a record is exported.
+        builder.Services.ConfigureOpenTelemetryLoggerProvider(logging => logging.AddProcessor(new ForeignExceptionLogProcessor()));
 
         var serviceName = builder.Configuration["OTEL_SERVICE_NAME"] is { Length: > 0 } configured ? configured : ServiceName;
         builder.Services.AddOpenTelemetry()

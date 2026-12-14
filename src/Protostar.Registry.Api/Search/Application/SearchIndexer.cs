@@ -133,8 +133,7 @@ public sealed class IndexAppendedChunk : IDomainEventHandler<TranscriptChunkAppe
         {
             // The append succeeded and the indexing did not: this handler's span is the failure's.
             ProtostarTelemetry.RecordFailure(activity, ex);
-            _logger.LogWarning(ex, "Could not index chunk {ChunkId} of transcript {TranscriptId}; reprocessing will retry it",
-                domainEvent.ChunkId, domainEvent.TranscriptId);
+            _logger.ChunkNotIndexed(ex, domainEvent.ChunkId, domainEvent.TranscriptId);
         }
     }
 }
@@ -164,7 +163,7 @@ public sealed class IndexChangedMemoryFile : IDomainEventHandler<MemoryFileChang
         catch (Exception ex) when (ex is DbUpdateException or Npgsql.NpgsqlException)
         {
             ProtostarTelemetry.RecordFailure(activity, ex);
-            _logger.LogWarning(ex, "Could not index memory file {MemoryFileId}; the search backfill will retry it", domainEvent.MemoryFileId);
+            _logger.MemoryFileNotIndexed(ex, domainEvent.MemoryFileId);
         }
     }
 }
@@ -194,7 +193,7 @@ public sealed class IndexPushedAgent : IDomainEventHandler<AgentVersionPushed>
         catch (Exception ex) when (ex is DbUpdateException or Npgsql.NpgsqlException)
         {
             ProtostarTelemetry.RecordFailure(activity, ex);
-            _logger.LogWarning(ex, "Could not index agent {AgentId}; the search backfill will retry it", domainEvent.AgentId);
+            _logger.AgentNotIndexed(ex, domainEvent.AgentId);
         }
     }
 }

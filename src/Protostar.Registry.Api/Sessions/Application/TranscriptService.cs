@@ -748,7 +748,7 @@ public sealed class TranscriptService
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Could not delete chunk blob {BlobKey} of a deleted session; the orphan sweep will", blobKey);
+                _logger.DeletedSessionBlobNotDeleted(ex, blobKey);
             }
         }
 

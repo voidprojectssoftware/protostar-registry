@@ -82,7 +82,7 @@ public sealed class TranscriptReprocessor
                 {
                     failed.Add(id);
                     result += new TranscriptReprocessResult(0, 0, 1);
-                    _logger.LogWarning(ex, "Reprocessing could not finish transcript {TranscriptId}; it will be retried on the next pass", id);
+                    _logger.TranscriptNotReprocessed(ex, id);
                 }
             }
 
@@ -92,9 +92,7 @@ public sealed class TranscriptReprocessor
             await Task.Delay(_options.BatchPause, cancellationToken);
         }
 
-        _logger.LogInformation(
-            "Reprocessing rebuilt {Summaries} transcript summaries and indexed {Chunks} chunks; {Failed} transcripts failed",
-            result.Summaries, result.Chunks, result.Failed);
+        _logger.ReprocessingFinished(result.Summaries, result.Chunks, result.Failed);
         return result;
     }
 
@@ -283,7 +281,7 @@ public sealed class ReprocessingService : BackgroundService
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 ProtostarTelemetry.RecordFailure(activity, ex);
-                _logger.LogError(ex, "Reprocessing failed; retrying in {Interval}", _interval);
+                _logger.ReprocessingFailed(ex, _interval);
             }
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));

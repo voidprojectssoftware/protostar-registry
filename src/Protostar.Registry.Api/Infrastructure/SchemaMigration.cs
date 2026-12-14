@@ -78,10 +78,7 @@ public static class SchemaMigration
         var pending = (await database.GetPendingMigrationsAsync(cancellationToken)).ToList();
         if (pending.Count == 0)
             return true;
-        logger.LogCritical(
-            "{Setting} is validate and the database is missing {Count} migration(s) this build needs: {Migrations}. Refusing to " +
-            "start, and nothing was changed. Apply them first (run this image with the argument migrate), or set {Setting} to apply.",
-            ModeSetting, pending.Count, string.Join(", ", pending), ModeSetting);
+        logger.MigrationsMissing(ModeSetting, pending.Count, string.Join(", ", pending));
         return false;
     }
 
@@ -97,9 +94,10 @@ public static class SchemaMigration
 
         var pending = (await database.GetPendingMigrationsAsync(cancellationToken)).ToList();
         await database.MigrateAsync(cancellationToken);
-        logger.LogInformation(
-            pending.Count == 0 ? "The database is up to date; nothing to apply." : "Applied {Count} migration(s): {Migrations}.",
-            pending.Count, string.Join(", ", pending));
+        if (pending.Count == 0)
+            logger.NothingToMigrate();
+        else
+            logger.MigrationsApplied(pending.Count, string.Join(", ", pending));
         return 0;
     }
 
@@ -141,11 +139,7 @@ public static class SchemaMigration
         var unknown = UnknownMigrations(database.GetMigrations(), await database.GetAppliedMigrationsAsync(cancellationToken));
         if (unknown.Count == 0)
             return true;
-        logger.LogCritical(
-            "This database was migrated by a newer registry than this one ({Version}). It has {Count} migration(s) this " +
-            "build does not know: {Migrations}. Refusing to start, and nothing was changed. Run the newer release " +
-            "again, or restore the backup taken before updating to it (on a home server: ./registry.sh rollback).",
-            ApiInfo.Version, unknown.Count, string.Join(", ", unknown));
+        logger.NewerSchema(ApiInfo.Version, unknown.Count, string.Join(", ", unknown));
         return false;
     }
 

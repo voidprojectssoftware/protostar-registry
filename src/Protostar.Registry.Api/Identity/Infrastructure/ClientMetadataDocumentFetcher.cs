@@ -83,7 +83,7 @@ public sealed class ClientMetadataDocumentFetcher
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException && !cancellationToken.IsCancellationRequested)
         {
-            _logger.LogInformation(ex, "Fetching the client metadata document {ClientId} failed.", clientId);
+            _logger.ClientMetadataDocumentNotFetched(ex, clientId);
             return (null, ex.InnerException is RefusedAddressException
                 ? "The client's metadata document is on a private or reserved address, which the registry does not fetch from."
                 : "The client's metadata document could not be fetched in time.");
