@@ -60,6 +60,7 @@ Feature: The registry says which features it serves
       | agent-versions           |
       | cluster-configurations   |
       | memory-follows-link      |
+      | memory-move              |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -116,3 +117,4 @@ Feature: The registry says which features it serves
       | agent-versions           |
       | cluster-configurations   |
       | memory-follows-link      |
+      | memory-move              |

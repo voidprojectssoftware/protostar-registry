@@ -325,6 +325,15 @@ internal static class ApiCapabilities
     /// </summary>
     public const string MemoryFollowsLink = "memory-follows-link";
 
+    /// <summary>
+    /// <c>POST /v1/memories/{id}/move</c> moves one memory file to another project (<c>project</c>: id, name or whole origin, as ADR 0010 names one), optionally to a new
+    /// <c>path</c>, keeping its id (registry#161); the MCP tool <c>move_memory</c> does the same. The file's copies stay behind with the
+    /// old project's folders and its current version becomes the written one. A path the destination already has is refused
+    /// (<c>409</c> <c>memory-path-taken</c>, with that file's <c>id</c>) unless <c>merge</c> is <c>true</c>, which merges by the ADR 0008
+    /// rules; the moved id then reads the merged file.
+    /// </summary>
+    public const string MemoryMove = "memory-move";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -357,5 +366,6 @@ internal static class ApiCapabilities
         SkillVersions, AgentVersions,
         ClusterConfigurations,
         MemoryFollowsLink,
+        MemoryMove,
     ];
 }
