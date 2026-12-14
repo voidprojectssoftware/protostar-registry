@@ -144,6 +144,37 @@ public sealed class ProjectService
         : machineId == Guid.Empty ? "machineId is required: the id of the machine the folder is on."
         : facts.Problem("facts");
 
+    /// <summary>Replaces the stand-in for a harness memory folder with <paramref name="replacementId"/>, now that the folder is placed (ADR 0008).</summary>
+    /// <param name="ownerId">The caller.</param>
+    /// <param name="standIn">The stand-in's identity (<see cref="ProjectIdentity.ForHarnessFolder"/>).</param>
+    /// <param name="replacementId">The project the folder resolved to.</param>
+    /// <param name="cancellationToken">Cancels the lookup, the dispatch and the save.</param>
+    /// <returns>Whether a stand-in was replaced; false when there was none, or it is the replacement.</returns>
+    /// <remarks>
+    /// The same path as <see cref="ForgetFolderProjectsAsync"/>: <see cref="ProjectReplaced"/> is dispatched before the delete,
+    /// so the stand-in's memory and cluster memberships follow it first, and a crash between the two leaves an empty stand-in
+    /// that the next push replaces. Call it before tracking changes of your own: the handlers save, and so does this.
+    /// </remarks>
+    public async Task<bool> ReplaceStandInAsync(Guid ownerId, ProjectIdentity standIn, Guid replacementId, CancellationToken cancellationToken)
+    {
+        if (standIn.HarnessFolderKey is not { } key)
+            throw new ArgumentException("Only a harness folder's identity has a stand-in.", nameof(standIn));
+        var project = await _db.Projects.Include(p => p.Keys)
+            .Where(p => p.OwnerId == ownerId && p.Id != replacementId)
+            .SingleOrDefaultAsync(p => p.Keys.Any(k => k.Kind == ProjectKeyKind.HarnessFolder && k.Key == key), cancellationToken);
+        if (project is null || !project.StandsOnlyForFolders)
+            return false;
+
+        project.ReplaceWith(replacementId);
+        var replaced = project.DomainEvents.ToList();
+        project.ClearDomainEvents();
+        await _events.DispatchAsync(replaced, cancellationToken);
+
+        _db.Projects.Remove(project);
+        await _db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     /// <summary>The project <paramref name="identity"/> belongs to, without creating or attaching anything.</summary>
     /// <remarks>For a folder outside git that is not linked, also the projects it looks like (never applied).</remarks>
     private async Task<ProjectView> ShowAsync(Guid ownerId, ProjectIdentity identity, CancellationToken cancellationToken)

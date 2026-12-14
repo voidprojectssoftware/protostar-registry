@@ -22,7 +22,8 @@ public sealed class MemoryFileConfiguration : IEntityTypeConfiguration<MemoryFil
         // Hashes only, never content. The default fills the files that existed before deletes did.
         builder.Property(f => f.ErasedHashes).HasDefaultValueSql("'{}'::text[]");
 
-        // A project with memory is never deleted from under it: forgetting an empty folder project checks for memory first.
+        // A project with memory is never deleted from under it: forgetting an empty folder project checks for memory first,
+        // and replacing a stand-in moves its memory first (MemoryFollowsReplacedProject).
         builder.HasOne<Project>()
             .WithMany()
             .HasForeignKey(f => f.ProjectId)

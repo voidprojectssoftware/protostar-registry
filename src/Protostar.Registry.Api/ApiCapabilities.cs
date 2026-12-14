@@ -202,6 +202,15 @@ internal static class ApiCapabilities
     /// </summary>
     public const string ConfigSnapshots = "config-snapshots";
 
+    /// <summary>
+    /// A memory push (<c>POST /v1/memory</c>) takes <c>harnessFolder</c> (<c>harness</c> and <c>name</c>, the harness's own name for the
+    /// memory folder). Without <c>project</c> it files the memory under a stand-in project for that folder on that machine, named
+    /// <c>&lt;name&gt; (folder not found)</c>, the same one every time, and marked <c>standIn: true</c> in <c>GET /v1/memory</c>. With <c>project</c> as well, the folder is placed: the files of its
+    /// stand-in move to the project the facts resolve to (a path that project already has keeps both histories in one file),
+    /// this machine's copies are filed under the checkout, and the stand-in is deleted (ADR 0008).
+    /// </summary>
+    public const string MemoryStandIn = "memory-stand-in";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -221,5 +230,6 @@ internal static class ApiCapabilities
         SessionDelete,
         MemoryDelete,
         ConfigSnapshots,
+        MemoryStandIn,
     ];
 }

@@ -358,6 +358,116 @@ public sealed class MemoryFile : AggregateRoot
         return erased;
     }
 
+    /// <summary>Files this file under <paramref name="projectId"/>, the project that replaced its stand-in (ADR 0008).</summary>
+    /// <remarks>For a file the replacement has no file at this path for; otherwise <see cref="Absorb"/> it. Versions, numbers and copies stay as they are.</remarks>
+    public void MoveTo(Guid projectId, DateTimeOffset now)
+    {
+        if (projectId == ProjectId)
+            return;
+        ProjectId = projectId;
+        UpdatedAt = now;
+        RaiseDomainEvent(new MemoryFileChanged(OwnerId, Id));
+    }
+
+    /// <summary>Takes in <paramref name="other"/>, the same path's file in a stand-in this file's project replaced, so nothing it held is lost (ADR 0008).</summary>
+    /// <returns>Each of <paramref name="other"/>'s version numbers, with the number its content has in this file now.</returns>
+    /// <exception cref="InvalidOperationException">The two files are of different owners or paths, or are one file.</exception>
+    /// <remarks>
+    /// <para>
+    /// The result is what this file would hold had the stand-in's pushes been filed here from the start. Each of the other
+    /// file's versions, oldest first, is matched by content: content this file already has keeps that version's number, new
+    /// content becomes the next number here, with its sender, its time and its base (renumbered) kept. No content of either
+    /// file is dropped, and none is stored twice.
+    /// </para>
+    /// <para>
+    /// The other file's copies come across pointing at the renumbered versions, unless this file already has a copy for the same
+    /// machine and folder, in which case the one changed last is kept. <see cref="Current"/> is then decided as always: the
+    /// most recently changed present copy, so another machine pulls the stand-in's version only if it is the newest, and then
+    /// as a parallel edit, never over its own.
+    /// </para>
+    /// <para>
+    /// The rules of <see cref="Record"/> hold. Content erased from either file is never taken in, and an erased file takes
+    /// nothing in. New content brings a file deleted from the registry back; old content does not, and then the copies are
+    /// left out, as a push of that content records none. A file the stand-in deleted from the registry gives only its
+    /// history. A later write (<see cref="Write"/>) in the other file stays the written version.
+    /// </para>
+    /// </remarks>
+    public IReadOnlyDictionary<int, int> Absorb(MemoryFile other, DateTimeOffset now)
+    {
+        if (other.Id == Id || other.OwnerId != OwnerId || other.Path != Path)
+            throw new InvalidOperationException($"Only another file at {Path.Value} of the same owner can be taken into this one.");
+
+        foreach (var hash in other.ErasedHashes.Where(h => !ErasedHashes.Contains(h)))
+            ErasedHashes.Add(hash);
+
+        var numbers = new Dictionary<int, int>();
+        if (IsErased)
+            return numbers;
+
+        var added = false;
+        foreach (var version in other._versions.OrderBy(v => v.Number))
+        {
+            if (ErasedHashes.Contains(version.Sha256.Value))
+                continue;
+            if (_versions.FirstOrDefault(v => v.Sha256 == version.Sha256) is { } same)
+            {
+                numbers[version.Number] = same.Number;
+                continue;
+            }
+
+            int? baseNumber = version.BaseNumber is { } b && numbers.TryGetValue(b, out var renumbered) ? renumbered : null;
+            var taken = MemoryFileVersion.Create(Id, NextNumber(), version.Content, version.Sha256, version.MachineId, baseNumber, version.CreatedAt);
+            _versions.Add(taken);
+            numbers[version.Number] = taken.Number;
+            added = true;
+        }
+
+        if (added)
+            DeletedAt = null;
+
+        if (other.DeletedAt is null && DeletedAt is null)
+        {
+            foreach (var copy in other._copies.Where(c => numbers.ContainsKey(c.VersionNumber)))
+            {
+                var mine = CopyOn(copy.MachineId, copy.Folder);
+                if (mine is null)
+                    _copies.Add(MemoryFileCopy.Create(Id, copy.MachineId, copy.Folder, numbers[copy.VersionNumber], copy.UpdatedAt, copy.DeletedAt));
+                else if (mine.UpdatedAt < copy.UpdatedAt)
+                    mine.Mirror(copy, numbers[copy.VersionNumber]);
+            }
+
+            if (other.WrittenAt is { } writtenAt && other.WrittenVersion is { } written && numbers.ContainsKey(written) && !(WrittenAt >= writtenAt))
+                (WrittenVersion, WrittenAt) = (numbers[written], writtenAt);
+        }
+
+        UpdatedAt = now;
+        RaiseDomainEvent(new MemoryFileChanged(OwnerId, Id));
+        return numbers;
+    }
+
+    /// <summary>Files <paramref name="machineId"/>'s copy kept by <paramref name="from"/> under <paramref name="to"/> instead. Returns whether a copy moved.</summary>
+    /// <remarks>
+    /// A stand-in's copies are filed by the harness folder's name, since no one knew its directory (ADR 0008); once the
+    /// folder is placed they belong to its checkout, so the next push from there finds them, and a deletion there is
+    /// recorded on them. If a copy is already filed under <paramref name="to"/>, the one changed last is kept. Nothing
+    /// else changes: the copy says what that checkout held, and when.
+    /// </remarks>
+    public bool RefileCopy(Guid machineId, string from, string to)
+    {
+        if (from == to || CopyOn(machineId, from) is not { } moving)
+            return false;
+        if (CopyOn(machineId, to) is { } there)
+        {
+            if (there.UpdatedAt < moving.UpdatedAt)
+                there.Mirror(moving, moving.VersionNumber);
+            _copies.Remove(moving);
+            return true;
+        }
+
+        moving.FileUnder(to);
+        return true;
+    }
+
     // The next version number: after every kept version and every erased one.
     private int NextNumber() => Math.Max(_versions.Count == 0 ? 0 : _versions.Max(v => v.Number), ErasedThrough ?? 0) + 1;
 
@@ -459,15 +569,27 @@ public sealed class MemoryFileCopy
 
     public DateTimeOffset UpdatedAt { get; private set; }
 
-    internal static MemoryFileCopy Create(Guid memoryFileId, Guid machineId, string folder, int versionNumber, DateTimeOffset now) => new()
+    internal static MemoryFileCopy Create(Guid memoryFileId, Guid machineId, string folder, int versionNumber, DateTimeOffset now, DateTimeOffset? deletedAt = null) => new()
     {
         Id = Guid.NewGuid(),
         MemoryFileId = memoryFileId,
         MachineId = machineId,
         Folder = folder,
         VersionNumber = versionNumber,
+        DeletedAt = deletedAt,
         UpdatedAt = now,
     };
+
+    /// <summary>Takes <paramref name="source"/>'s state, at <paramref name="versionNumber"/>: the same checkout's later word, from a file being absorbed.</summary>
+    internal void Mirror(MemoryFileCopy source, int versionNumber)
+    {
+        VersionNumber = versionNumber;
+        DeletedAt = source.DeletedAt;
+        UpdatedAt = source.UpdatedAt;
+    }
+
+    /// <summary>Files the copy under <paramref name="folder"/>, keeping what it says the checkout held and when.</summary>
+    internal void FileUnder(string folder) => Folder = folder;
 
     /// <summary>Points the copy at <paramref name="versionNumber"/>, present. Returns whether anything changed.</summary>
     internal bool Holds(int versionNumber, DateTimeOffset now)
