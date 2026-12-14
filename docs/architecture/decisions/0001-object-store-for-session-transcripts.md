@@ -70,5 +70,7 @@ section, plus Postgres. Where the shared registry runs is undecided (#23).
 - **Postgres rows (`bytea` or large objects).** Rejected: hundreds of MB per transcript and gigabytes per
   user would bloat the database and its backups, and every read would pass through the database.
 - **The API's local disk.** Rejected: ties content to one host and its disk, and gives nothing an S3
-  store does not, since an S3-compatible server can run on that same host.
+  store does not, since an S3-compatible server can run on that same host. *Update (#202, 2026-12-14):* the owner asked for
+  storage to be a provider, and ADR 0013 adds a folder as a second adapter for one-host registries, beside S3,
+  which stays the default. The objection still holds for anything bigger than one host.
 - **MinIO as the development store.** Rejected: its images are no longer published.

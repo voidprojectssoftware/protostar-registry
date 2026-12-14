@@ -85,6 +85,10 @@ public static class ProtostarAttributes
     /// </remarks>
     public const string AwsS3Key = "aws.s3.key";
 
+    /// <summary>The key a filesystem object store call read, wrote or deleted (ADR 0013).</summary>
+    /// <remarks>The filesystem counterpart of <see cref="AwsS3Key"/>, with the same reason to be safe: keys are made of ids. Never the file's path.</remarks>
+    public const string BlobKey = "protostar.blob.key";
+
     /// <summary>The values of <see cref="ResourceKind"/>.</summary>
     public static class ResourceKinds
     {

@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 
 namespace Protostar.Registry.Api.Infrastructure;
 
-/// <summary>The object store with a Client span around every call: <c>S3.PutObject</c>, <c>S3.GetObject</c>, <c>S3.ListObjectsV2</c>, <c>S3.DeleteObject</c> (ADR 0011).</summary>
+/// <summary>The object store with a span around every call (ADR 0011): <c>S3.PutObject</c>, <c>S3.GetObject</c>, <c>S3.ListObjectsV2</c>, <c>S3.DeleteObject</c>, or <c>FileSystem.*</c> for the filesystem adapter.</summary>
 /// <remarks>
 /// <para>
 /// The AWS SDK's own telemetry provider is a no-op, so without this a store call shows only as the SDK's bare HttpClient
@@ -18,27 +18,34 @@ namespace Protostar.Registry.Api.Infrastructure;
 /// <c>aws.s3.key</c> here, or record only the key's id-only prefix.
 /// </para>
 /// <para>
-/// Registered by <see cref="ObjectStoreRegistration.AddObjectStore"/> around <see cref="S3BlobStore"/>, which is never an
-/// <see cref="IBlobStore"/> service itself; <c>TelemetryArchitectureTests</c> refuses any other code that reaches
-/// <see cref="S3BlobStore"/> or the AWS SDK.
+/// <b>The filesystem adapter</b> (ADR 0013) makes no remote call, so its spans are Internal, named for the port's operation
+/// (<c>FileSystem.Put</c>, <c>FileSystem.CopyTo</c>, <c>FileSystem.ListPage</c>, <c>FileSystem.Delete</c>), and carry the key as
+/// <c>protostar.blob.key</c> and the same sizes and counts, never the folder's path.
+/// </para>
+/// <para>
+/// Registered by <see cref="ObjectStoreRegistration.AddObjectStore"/> around the configured adapter, which is never an
+/// <see cref="IBlobStore"/> service itself; <c>TelemetryArchitectureTests</c> refuses any other code that reaches an adapter
+/// or the AWS SDK.
 /// </para>
 /// </remarks>
 public sealed class TracedBlobStore : IBlobStore
 {
     private readonly IBlobStore _inner;
     private readonly string _bucket;
+    private readonly bool _s3;
 
     public TracedBlobStore(IBlobStore inner, IOptions<ObjectStoreOptions> options)
     {
         ArgumentNullException.ThrowIfNull(inner);
         _inner = inner;
         _bucket = options.Value.Bucket;
+        _s3 = ObjectStoreProviders.Normalize(options.Value.Provider) == ObjectStoreProviders.S3;
     }
 
     /// <inheritdoc />
     public async Task PutAsync(string key, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
     {
-        using var activity = Start("S3.PutObject", "PutObject", key);
+        using var activity = Start(Operation.Put, key);
         activity.Bytes(content.Length);
         try
         {
@@ -54,7 +61,7 @@ public sealed class TracedBlobStore : IBlobStore
     /// <inheritdoc />
     public async Task CopyToAsync(string key, Stream destination, CancellationToken cancellationToken)
     {
-        using var activity = Start("S3.GetObject", "GetObject", key);
+        using var activity = Start(Operation.CopyTo, key);
         var start = destination.CanSeek ? destination.Position : -1;
         try
         {
@@ -72,7 +79,7 @@ public sealed class TracedBlobStore : IBlobStore
     /// <inheritdoc />
     public async Task<BlobPage> ListPageAsync(string prefix, string? continuationToken, CancellationToken cancellationToken)
     {
-        using var activity = Start("S3.ListObjectsV2", "ListObjectsV2", key: null);
+        using var activity = Start(Operation.ListPage, key: null);
         try
         {
             var page = await _inner.ListPageAsync(prefix, continuationToken, cancellationToken);
@@ -89,7 +96,7 @@ public sealed class TracedBlobStore : IBlobStore
     /// <inheritdoc />
     public async Task DeleteAsync(string key, CancellationToken cancellationToken)
     {
-        using var activity = Start("S3.DeleteObject", "DeleteObject", key);
+        using var activity = Start(Operation.Delete, key);
         try
         {
             await _inner.DeleteAsync(key, cancellationToken);
@@ -101,14 +108,37 @@ public sealed class TracedBlobStore : IBlobStore
         }
     }
 
-    // The span name is a constant per operation, never built from the key.
-    private Activity? Start(string name, string operation, string? key)
+    private enum Operation { Put, CopyTo, ListPage, Delete }
+
+    // The span name is a constant per operation and adapter, never built from the key.
+    private Activity? Start(Operation operation, string? key)
     {
+        if (!_s3)
+        {
+            var local = ProtostarTelemetry.Source.StartActivity(operation switch
+            {
+                Operation.Put => "FileSystem.Put",
+                Operation.CopyTo => "FileSystem.CopyTo",
+                Operation.ListPage => "FileSystem.ListPage",
+                _ => "FileSystem.Delete",
+            }, ActivityKind.Internal);
+            if (key is not null)
+                local?.SetTag(ProtostarAttributes.BlobKey, key);
+            return local;
+        }
+
+        var (name, method) = operation switch
+        {
+            Operation.Put => ("S3.PutObject", "PutObject"),
+            Operation.CopyTo => ("S3.GetObject", "GetObject"),
+            Operation.ListPage => ("S3.ListObjectsV2", "ListObjectsV2"),
+            _ => ("S3.DeleteObject", "DeleteObject"),
+        };
         var activity = ProtostarTelemetry.Source.StartActivity(name, ActivityKind.Client);
         if (activity is null)
             return null;
         activity.SetTag(ProtostarAttributes.RpcSystemName, "aws-api");
-        activity.SetTag(ProtostarAttributes.RpcMethod, operation);
+        activity.SetTag(ProtostarAttributes.RpcMethod, method);
         activity.SetTag(ProtostarAttributes.AwsS3Bucket, _bucket);
         if (key is not null)
             activity.SetTag(ProtostarAttributes.AwsS3Key, key);
