@@ -40,14 +40,19 @@ public sealed class SkillChangeService
     /// Also store the current version with its SKILL.md <c>name:</c> set to the new name, as the next version, in the same transaction
     /// (capability <c>rename-rewrites-name</c>, registry#181). A client that does not ask gets the rename alone, as before.
     /// </param>
+    /// <param name="machineId">
+    /// The machine the rename comes from, kept on the version a rewritten name stores, as a push keeps its <c>machineId</c>; the
+    /// caller's own machine, when its credential names one, wins (registry#215).
+    /// </param>
     public async Task<SkillChangeResult> RenameAsync(
-        RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken, bool rewriteName = false)
+        RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken, bool rewriteName = false,
+        Guid? machineId = null)
     {
         using var activity = ProtostarTelemetry.StartService<SkillChangeService>();
         activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller).Project(projectId);
         try
         {
-            var result = await RenameSkillAsync(caller, projectId, name, newName, rewriteName, cancellationToken);
+            var result = await RenameSkillAsync(caller, projectId, name, newName, rewriteName, caller.MachineId ?? machineId, cancellationToken);
             Record(activity, result);
             return result;
         }
@@ -59,7 +64,7 @@ public sealed class SkillChangeService
     }
 
     private async Task<SkillChangeResult> RenameSkillAsync(
-        RegistryCaller caller, Guid? projectId, string name, string newName, bool rewriteName, CancellationToken cancellationToken)
+        RegistryCaller caller, Guid? projectId, string name, string newName, bool rewriteName, Guid? pushedFrom, CancellationToken cancellationToken)
     {
         var creatorId = caller.UserId;
         var skill = rewriteName
@@ -95,10 +100,10 @@ public sealed class SkillChangeService
         SkillVersionPushOutcome? named = null;
         if (rewriteName)
         {
-            var provenance = await PushProvenance.CaptureAsync(_db, caller, caller.MachineId, cancellationToken);
+            var provenance = await PushProvenance.CaptureAsync(_db, caller, pushedFrom, cancellationToken);
             try
             {
-                named = skill.NameManifest(creatorId, DateTimeOffset.UtcNow, caller.MachineId, provenance);
+                named = skill.NameManifest(creatorId, DateTimeOffset.UtcNow, pushedFrom, provenance);
             }
             catch (SkillSizeExceededException ex)
             {
@@ -151,16 +156,18 @@ public sealed class SkillChangeService
     /// here. A skill named like an id keeps working by its name, as it did before ids: a value that is not one of the caller's skill ids
     /// is taken as a name.
     /// </remarks>
+    /// <param name="machineId">As for <see cref="RenameAsync"/>.</param>
     public async Task<SkillChangeResult> RenameByIdAsync(
-        RegistryCaller caller, string id, Guid? projectId, string newName, CancellationToken cancellationToken, bool rewriteName = false)
+        RegistryCaller caller, string id, Guid? projectId, string newName, CancellationToken cancellationToken, bool rewriteName = false,
+        Guid? machineId = null)
     {
         using var activity = ProtostarTelemetry.StartService<SkillChangeService>();
         activity.Resource(ProtostarAttributes.ResourceKinds.Skill, IdOf(id)).Caller(caller).Project(projectId);
         try
         {
             var result = await LocateAsync(caller.UserId, id, projectId, cancellationToken) is { } skill
-                ? await RenameAsync(caller, skill.ProjectId, skill.Name, newName, cancellationToken, rewriteName)
-                : await RenameAsync(caller, projectId, id, newName, cancellationToken, rewriteName);
+                ? await RenameAsync(caller, skill.ProjectId, skill.Name, newName, cancellationToken, rewriteName, machineId)
+                : await RenameAsync(caller, projectId, id, newName, cancellationToken, rewriteName, machineId);
             Record(activity, result);
             return result;
         }

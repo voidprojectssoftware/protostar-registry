@@ -389,7 +389,7 @@ public static class AgentEndpoints
         if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.RenameByIdAsync(caller, id, projectId, request.NewName ?? "", cancellationToken, request.RewriteName == true);
+        var result = await changes.RenameByIdAsync(caller, id, projectId, request.NewName ?? "", cancellationToken, request.RewriteName == true, request.MachineId);
         return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
     }
 
@@ -415,7 +415,7 @@ public static class AgentEndpoints
         if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken, request.RewriteName == true);
+        var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken, request.RewriteName == true, request.MachineId);
         return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
     }
 
@@ -592,7 +592,11 @@ public sealed record AgentContentResponse(
 /// <c>true</c> to have the registry also store the agent's file with its <c>name:</c> set to the new name, as the next version, in the same
 /// transaction (capability <c>rename-rewrites-name</c>). Left out, the rename changes the name alone, as before.
 /// </param>
-public sealed record AgentRenameRequest(string? NewName, bool? RewriteName = null);
+/// <param name="MachineId">
+/// The machine the rename comes from, kept on the version a rewritten name stores, as a push's <c>machineId</c> is (capability
+/// <c>version-events</c>, registry#215); a credential that names its machine wins. Left out, that version names the credential's machine or none.
+/// </param>
+public sealed record AgentRenameRequest(string? NewName, bool? RewriteName = null, Guid? MachineId = null);
 
 /// <summary>The JSON shape returned by a rename: the name before and after, the project, and the agent's id, which the rename kept.</summary>
 public sealed record AgentRenameResponse(string OldName, string Name, Guid? ProjectId, Guid Id)

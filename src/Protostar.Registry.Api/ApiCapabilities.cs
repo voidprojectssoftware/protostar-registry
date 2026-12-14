@@ -467,7 +467,8 @@ internal static class ApiCapabilities
     /// (registry#215): a rename or delete is in the <c>events</c> of the version current then, each with <c>change</c>
     /// (<c>renamed</c> or <c>deleted</c>), <c>at</c>, and a rename's <c>from</c> and <c>to</c>. The version a rename stored to set the
     /// item's <c>name:</c> line has <c>change</c> <c>renamed</c> with <c>from</c> and <c>to</c>. A deleted item's list carries
-    /// <c>deletedAt</c>. Before this a rename and a delete were entries of their own, with no <c>contentHash</c>.
+    /// <c>deletedAt</c>. Before this a rename and a delete were entries of their own, with no <c>contentHash</c>. A rename takes an
+    /// optional <c>machineId</c> and reads <c>Protostar-Provenance</c>, kept on the version a rewritten name stores, as a push does.
     /// </summary>
     public const string VersionEvents = "version-events";
 

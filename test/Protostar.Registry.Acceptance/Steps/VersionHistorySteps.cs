@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Protostar.Registry.Acceptance.Support;
 using Reqnroll;
@@ -50,6 +51,34 @@ public sealed class VersionHistorySteps
         _noted = skills.Single(s => s!["name"]!.GetValue<string>() == name)!["id"]!.GetValue<Guid>();
     }
 
+    [Given("alice has created the agent {string} from her laptop on ubuntu 22.04")]
+    public async Task GivenAliceHasCreatedTheAgentFromHerLaptop(string name)
+    {
+        var machine = await Alice.EnsureMachineAsync();
+        await WithUbuntuAsync(() => AssertStatusAsync(Alice.PushAgentAsync(name, baseVersion: 0, machineId: machine), HttpStatusCode.Created));
+    }
+
+    // As the CLI renames (registry#181): the registry stores the next version with the file's name line set, from this machine.
+    [Given("alice has renamed the agent {string} to {string} from her laptop on ubuntu 22.04, setting its name line")]
+    public async Task GivenAliceHasRenamedTheAgentFromHerLaptop(string name, string newName)
+    {
+        var machineId = await Alice.EnsureMachineAsync();
+        var renamed = await WithUbuntuAsync(() => AssertStatusAsync(
+            Alice.Http.PostAsJsonAsync($"/v1/agents/{name}/rename", new { newName, rewriteName = true, machineId }), HttpStatusCode.OK));
+        Assert.True(renamed["nameRewritten"]!.GetValue<bool>());
+    }
+
+    [Given("alice has renamed the skill {string} to {string}, setting its name line")]
+    public async Task GivenAliceHasRenamedTheSkillSettingItsNameLine(string name, string newName)
+    {
+        var renamed = await AssertStatusAsync(Alice.Http.PostAsJsonAsync($"/v1/skills/{name}/rename", new { newName, rewriteName = true }), HttpStatusCode.OK);
+        Assert.True(renamed["nameRewritten"]!.GetValue<bool>());
+    }
+
+    [When("alice deletes the agent {string}")]
+    public async Task WhenAliceDeletesTheAgent(string name) =>
+        Assert.Equal(HttpStatusCode.NoContent, (await Alice.Http.DeleteAsync($"/v1/agents/{name}")).StatusCode);
+
     [When("{word} lists the versions of the skill {string}")]
     public Task WhenListsTheSkillVersions(string login, string name) => ListAsync(login, $"/v1/skills/{name}/versions");
 
@@ -72,10 +101,18 @@ public sealed class VersionHistorySteps
     public void ThenTheHistoryNamesTheSkillByItsId() =>
         Assert.Equal(_noted ?? throw new InvalidOperationException("No id was noted in this scenario."), History["id"]!.GetValue<Guid>());
 
+    [Then("the history says when it was deleted")]
+    public void ThenTheHistorySaysWhenItWasDeleted() => Assert.NotNull(History["deletedAt"]);
+
+    [Then("every version in the history says it came from ubuntu 22.04")]
+    public void ThenEveryVersionSaysUbuntu() =>
+        Assert.All(Versions(), v => Assert.Equal(("linux", "ubuntu 22.04"), (
+            v["provenance"]!["operatingSystem"]!.GetValue<string>(), v["provenance"]!["operatingSystemVersion"]!.GetValue<string>())));
+
     [Then("every version in the history has a push time and a content hash")]
     public void ThenEveryVersionHasATimeAndHash()
     {
-        foreach (var entry in Versions().Where(v => v["change"]!.GetValue<string>() is "created" or "edited"))
+        foreach (var entry in Versions())
         {
             Assert.NotNull(entry["at"]);
             Assert.Matches("^[0-9A-F]{64}$", entry["contentHash"]!.GetValue<string>());
@@ -100,20 +137,43 @@ public sealed class VersionHistorySteps
     private void AssertHistory(bool deleted, Table expected)
     {
         Assert.Equal(deleted, History["deleted"]!.GetValue<bool>());
-        var want = expected.Rows.Select(r => string.Join(" | ", r["change"], r["version"], r["from"], r["to"], r["machine"], r["content"])).ToList();
+        var want = expected.Rows.Select(r => string.Join(" | ", r["change"], r["version"], r["from"], r["to"], r["machine"], r["content"], r["events"])).ToList();
         var got = Versions().Select(v => string.Join(" | ",
             v["change"]!.GetValue<string>(),
             v["version"]!.GetValue<int>(),
             v["from"]?.GetValue<string>() ?? "",
             v["to"]?.GetValue<string>() ?? "",
             v["machine"]?["name"]?.GetValue<string>() ?? "",
-            v["contentAvailable"]!.GetValue<bool>() ? "yes" : "no")).ToList();
+            v["contentAvailable"]!.GetValue<bool>() ? "yes" : "no",
+            Events(v))).ToList();
         Assert.Equal(want, got);
+    }
+
+    // A version's events as the tables write them: "renamed alpha->beta", "deleted", joined by "; ". Each must say when.
+    private static string Events(JsonNode version) => string.Join("; ", version["events"]!.AsArray().Select(e =>
+    {
+        Assert.NotNull(e!["at"]);
+        return e["change"]!.GetValue<string>() == "renamed"
+            ? $"renamed {e["from"]!.GetValue<string>()}->{e["to"]!.GetValue<string>()}"
+            : e["change"]!.GetValue<string>();
+    }));
+
+    private async Task<T> WithUbuntuAsync<T>(Func<Task<T>> request)
+    {
+        Alice.Http.DefaultRequestHeaders.TryAddWithoutValidation("Protostar-Provenance", "os=linux; os-version=ubuntu%2022.04; cli=0.40.0");
+        try
+        {
+            return await request();
+        }
+        finally
+        {
+            Alice.Http.DefaultRequestHeaders.Remove("Protostar-Provenance");
+        }
     }
 
     private async Task DownloadEachAsync(Func<int, string> path)
     {
-        foreach (var entry in Versions().Where(v => v["change"]!.GetValue<string>() is "created" or "edited"))
+        foreach (var entry in Versions())
         {
             var number = entry["version"]!.GetValue<int>();
             var version = await AssertStatusAsync(Alice.Http.GetAsync(path(number)), HttpStatusCode.OK);

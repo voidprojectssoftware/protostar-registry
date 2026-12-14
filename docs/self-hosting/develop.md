@@ -31,6 +31,16 @@ protostar auth login --provider dev             # the CLI's default registry is 
 On Linux, if the CLI reports a certificate error, `export SSL_CERT_DIR=$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs`
 first.
 
+### More than one dev user
+
+The Local dev user is `dev`. To try the registry as several people, each with an account of their own, sign in
+through `/login/challenge?provider=dev&user=NAME`: `user=priya` signs in as `priya` (shown as `priya (dev)`), a
+different account from `dev` and from every other name. A name is lower-case letters, digits and `-`, at most 32
+characters. With the CLI, run `protostar auth login --provider dev --no-browser`, and open the printed address in
+a browser that first visited `/login/challenge?provider=dev&user=NAME&returnUrl=/`, or send the printed
+authorize path as the `returnUrl` (URL-encoded) so one visit does both. Like the dev sign-in itself, this exists
+only in Development; a registry in any other environment has no dev provider.
+
 ## See a CLI command and the registry in one trace
 
 The dashboard receives the registry's traces and logs already. A CLI that sends its own (protostar-cli after

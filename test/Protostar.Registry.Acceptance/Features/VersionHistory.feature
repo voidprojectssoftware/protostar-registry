@@ -3,10 +3,12 @@ Feature: The versions of a skill or an agent can be listed
   I want to see every version of one, when and where it was pushed, and when it was renamed or deleted
   So that I can find an older version to read or compare without guessing its number
 
-  GET /v1/skills/{name}/versions and /v1/agents/{name}/versions list the history newest first (registry#167). A rename
-  keeps every version, so it is an entry between versions read from the old names' tombstones. A delete removes the
-  versions, so a deleted name's history is what its tombstone kept: numbers and content hashes, no time, machine or content.
-  A history carries the id of the skill or agent it is about (ADR 0009), which a rename keeps and a tombstone remembers.
+  GET /v1/skills/{name}/versions and /v1/agents/{name}/versions list the history newest first (registry#167), one entry per
+  version (registry#215). A rename keeps every version, so it is an event on the version current then, read from the old
+  names' tombstones; a rename that set the item's own name line stored a version to do it, and that version is the rename.
+  A delete removes the versions, so a deleted name's history is what its tombstone kept: numbers and content hashes, no
+  time, machine or content, with the delete as an event on the last. A history carries the id of the skill or agent it is
+  about (ADR 0009), which a rename keeps and a tombstone remembers.
 
   Background:
     Given a running registry
@@ -16,13 +18,13 @@ Feature: The versions of a skill or an agent can be listed
     Given alice has pushed the skill "alpha" from her laptop, then edited it from her laptop
     When alice lists the versions of the skill "alpha"
     Then the history is not deleted and reads
-      | change  | version | from | to | machine      | content |
-      | edited  | 2       |      |    | alice-laptop | yes     |
-      | created | 1       |      |    | alice-laptop | yes     |
+      | change  | version | from | to | machine      | content | events |
+      | edited  | 2       |      |    | alice-laptop | yes     |        |
+      | created | 1       |      |    | alice-laptop | yes     |        |
     And every version in the history has a push time and a content hash
     And alice can download each listed version of the skill "alpha" by its number
 
-  Scenario: Renames are listed between the versions, and the history follows the skill to its new name
+  Scenario: Renames are events on the versions current then, and the history follows the skill to its new name
     Given alice has pushed the skill "alpha" twice, reaching version 2
     And alice has noted the id of the skill "alpha"
     And alice has renamed the skill "alpha" to "beta"
@@ -30,12 +32,10 @@ Feature: The versions of a skill or an agent can be listed
     And alice has renamed the skill "beta" to "gamma"
     When alice lists the versions of the skill "gamma"
     Then the history is not deleted and reads
-      | change  | version | from  | to    | machine | content |
-      | renamed | 3       | beta  | gamma |         | yes     |
-      | edited  | 3       |       |       |         | yes     |
-      | renamed | 2       | alpha | beta  |         | yes     |
-      | edited  | 2       |       |       |         | yes     |
-      | created | 1       |       |       |         | yes     |
+      | change  | version | from  | to    | machine | content | events |
+      | edited  | 3       |       |       |         | yes     | renamed beta->gamma |
+      | edited  | 2       |       |       |         | yes     | renamed alpha->beta |
+      | created | 1       |       |       |         | yes     |        |
     And the history names the skill by the id it had
 
   Scenario: A deleted skill's history is what the registry kept of it
@@ -44,11 +44,11 @@ Feature: The versions of a skill or an agent can be listed
     And alice has deleted the skill "alpha"
     When alice lists the versions of the skill "alpha"
     Then the history is deleted and reads
-      | change  | version | from | to | machine | content |
-      | deleted | 2       |      |    |         | no      |
-      | edited  | 2       |      |    |         | no      |
-      | created | 1       |      |    |         | no      |
+      | change  | version | from | to | machine | content | events |
+      | edited  | 2       |      |    |         | no      | deleted |
+      | created | 1       |      |    |         | no      |        |
     And the history names the skill by the id it had
+    And the history says when it was deleted
 
   Scenario: A skill that reused a deleted name starts its own history
     Given alice has pushed the skill "alpha" twice, reaching version 2
@@ -56,16 +56,16 @@ Feature: The versions of a skill or an agent can be listed
     And alice has pushed a new version of the skill "alpha" based on version 0
     When alice lists the versions of the skill "alpha"
     Then the history is not deleted and reads
-      | change  | version | from | to | machine | content |
-      | created | 3       |      |    |         | yes     |
+      | change  | version | from | to | machine | content | events |
+      | created | 3       |      |    |         | yes     |        |
 
   Scenario: A global skill and a project skill of the same name have separate histories
     Given alice has pushed the skill "alpha" twice, reaching version 2
     And alice has pushed the skill "alpha" in the project of a folder
     When alice lists the versions of the skill "alpha" in that project
     Then the history is not deleted and reads
-      | change  | version | from | to | machine      | content |
-      | created | 1       |      |    | alice-laptop | yes     |
+      | change  | version | from | to | machine      | content | events |
+      | created | 1       |      |    | alice-laptop | yes     |        |
 
   Scenario: Only the owner sees a history
     Given alice has pushed the skill "alpha" twice, reaching version 2
@@ -82,8 +82,34 @@ Feature: The versions of a skill or an agent can be listed
     And alice has renamed the agent "reviewer" to "critic"
     When alice lists the versions of the agent "critic"
     Then the history is not deleted and reads
-      | change  | version | from     | to     | machine | content |
-      | renamed | 2       | reviewer | critic |         | yes     |
-      | edited  | 2       |          |        |         | yes     |
-      | created | 1       |          |        |         | yes     |
+      | change  | version | from | to | machine | content | events                 |
+      | edited  | 2       |      |    |         | yes     | renamed reviewer->critic |
+      | created | 1       |      |    |         | yes     |                        |
     And alice can download each listed version of the agent "critic" by its number
+
+  Scenario: Create, rename and delete of an agent: one entry per version, and the rename that set the name line is that version
+    Given alice has created the agent "sofia-reviewer" from her laptop on ubuntu 22.04
+    And alice has renamed the agent "sofia-reviewer" to "sofia-sql-reviewer" from her laptop on ubuntu 22.04, setting its name line
+    When alice lists the versions of the agent "sofia-sql-reviewer"
+    Then the history is not deleted and reads
+      | change  | version | from           | to                 | machine      | content | events |
+      | renamed | 2       | sofia-reviewer | sofia-sql-reviewer | alice-laptop | yes     |        |
+      | created | 1       |                |                    | alice-laptop | yes     |        |
+    And every version in the history says it came from ubuntu 22.04
+    When alice deletes the agent "sofia-sql-reviewer"
+    And alice lists the versions of the agent "sofia-sql-reviewer"
+    Then the history is deleted and reads
+      | change  | version | from | to | machine | content | events  |
+      | edited  | 2       |      |    |         | no      | deleted |
+      | created | 1       |      |    |         | no      |         |
+    And the history says when it was deleted
+
+  Scenario: A skill renamed with its name line set reads the same way
+    Given alice has pushed the skill "alpha" twice, reaching version 2
+    And alice has renamed the skill "alpha" to "beta", setting its name line
+    When alice lists the versions of the skill "beta"
+    Then the history is not deleted and reads
+      | change  | version | from  | to   | machine | content | events |
+      | renamed | 3       | alpha | beta |         | yes     |        |
+      | edited  | 2       |       |      |         | yes     |        |
+      | created | 1       |       |      |         | yes     |        |

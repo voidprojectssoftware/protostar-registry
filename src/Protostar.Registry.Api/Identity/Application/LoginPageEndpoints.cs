@@ -32,6 +32,8 @@ public static class LoginPageEndpoints
         login.MapGet("/challenge", (
             [Description("The provider's hint (for example `github`) or scheme name.")] string provider,
             [Description("Where to continue after sign-in. Must be a path on this registry; anything else falls back to `/`.")] string? returnUrl,
+            [Description("Development only, with `provider=dev`: sign in as this dev user (`priya` signs in as `priya`, external id " +
+                "`dev-priya`) instead of `dev`. Lower-case letters, digits and `-`, at most 32 characters.")] string? user,
             AuthProviders providers) =>
         {
             var target = providers.ByHint(provider)
@@ -41,16 +43,26 @@ public static class LoginPageEndpoints
             if (target is null)
                 return Results.Text($"Unknown identity provider '{provider}'.", "text/plain", statusCode: StatusCodes.Status400BadRequest);
 
-            return Results.Challenge(
-                new AuthenticationProperties { RedirectUri = LocalReturnUrl(returnUrl) },
-                [target.Scheme]);
+            var properties = new AuthenticationProperties { RedirectUri = LocalReturnUrl(returnUrl) };
+            if (!string.IsNullOrEmpty(user))
+            {
+                if (target.Scheme != DevelopmentSignInHandler.SchemeName)
+                    return Results.Text("Only the dev provider takes a user.", "text/plain", statusCode: StatusCodes.Status400BadRequest);
+                if (DevelopmentSignInHandler.UserProblem(user) is { } problem)
+                    return Results.Text(problem, "text/plain", statusCode: StatusCodes.Status400BadRequest);
+                properties.Items[DevelopmentSignInHandler.UserItem] = user;
+            }
+
+            return Results.Challenge(properties, [target.Scheme]);
         })
             .WithName("ChallengeProvider")
             .WithSummary("Sign in with one provider")
-            .WithDescription("Sends the browser to the chosen identity provider, then back to `returnUrl`.")
+            .WithDescription("Sends the browser to the chosen identity provider, then back to `returnUrl`. In Development, " +
+                "`provider=dev&user=NAME` signs in as the dev user NAME, so several people can share one development registry.")
             .ProducesRedirect("To the identity provider's sign-in page.")
             .Produces<string>(StatusCodes.Status400BadRequest, "text/plain")
-            .WithResponseDescription(StatusCodes.Status400BadRequest, "No provider has that hint or scheme name.");
+            .WithResponseDescription(StatusCodes.Status400BadRequest,
+                "No provider has that hint or scheme name, or `user` was given to a provider other than dev or is not a dev user's name.");
     }
 
     /// <summary>
@@ -77,6 +89,11 @@ public static class LoginPageEndpoints
                 $"<a class=\"provider\" href=\"{href}\">Continue with {HtmlEncoder.Default.Encode(provider.DisplayName)}</a>");
         }
 
+        // The dev link signs in as `dev`; a named dev user is the same link with `&user=NAME` (registry#215).
+        var devNote = providers.OffersDevelopmentSignIn
+            ? "<p class=\"note\">Development: add <code>&amp;user=NAME</code> to the dev link to sign in as another dev user.</p>"
+            : "";
+
         return $$"""
             <!doctype html>
             <html lang="en">
@@ -95,6 +112,7 @@ public static class LoginPageEndpoints
                             background: #21262d; color: #e6edf3; text-decoration: none;
                             border: 1px solid #30363d; }
                 .provider:hover { background: #30363d; }
+                .note { margin-top: 1rem; font-size: .85rem; }
               </style>
             </head>
             <body>
@@ -102,6 +120,7 @@ public static class LoginPageEndpoints
                 <h1>protostar</h1>
                 <p>Choose how to sign in.</p>
                 {{buttons}}
+                {{devNote}}
               </main>
             </body>
             </html>

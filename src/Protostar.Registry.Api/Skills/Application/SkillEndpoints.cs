@@ -383,7 +383,7 @@ public static class SkillEndpoints
         if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.RenameByIdAsync(caller, id, projectId, request.NewName ?? "", cancellationToken, request.RewriteName == true);
+        var result = await changes.RenameByIdAsync(caller, id, projectId, request.NewName ?? "", cancellationToken, request.RewriteName == true, request.MachineId);
         return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
     }
 
@@ -419,7 +419,7 @@ public static class SkillEndpoints
         if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken, request.RewriteName == true);
+        var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken, request.RewriteName == true, request.MachineId);
         return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
     }
 
@@ -742,7 +742,11 @@ public sealed record SkillResponse(
 /// <c>true</c> to have the registry also store the skill's SKILL.md with its <c>name:</c> set to the new name, as the next version, in the
 /// same transaction (capability <c>rename-rewrites-name</c>). Left out, the rename changes the name alone, as before.
 /// </param>
-public sealed record SkillRenameRequest(string? NewName, bool? RewriteName = null);
+/// <param name="MachineId">
+/// The machine the rename comes from, kept on the version a rewritten name stores, as a push's <c>machineId</c> is (capability
+/// <c>version-events</c>, registry#215); a credential that names its machine wins. Left out, that version names the credential's machine or none.
+/// </param>
+public sealed record SkillRenameRequest(string? NewName, bool? RewriteName = null, Guid? MachineId = null);
 
 /// <summary>The JSON shape returned by a rename: the skill's name before and after, its project, and its id, which the rename kept.</summary>
 /// <remarks><c>ProjectId</c> is null for a global skill. <c>Name</c> equals <c>OldName</c> when the rename was a no-op.</remarks>
