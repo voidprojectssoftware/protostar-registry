@@ -313,6 +313,49 @@ public sealed class TranscriptService
         return TranscriptResult<Transcript>.Ok(transcript);
     }
 
+    /// <summary>Records that a transcript's session ended, with no chunk to carry the news, and queues it for compaction.</summary>
+    /// <remarks>
+    /// The <c>Protostar-Session-Ended</c> header rides an append, but a session often ends with nothing new to append: the
+    /// last turn's push already sent it (registry#221). This queues the transcript exactly as the header does, off the
+    /// request. It changes no row, so it is idempotent: a repeat, or a transcript with nothing to compact, costs a dequeue.
+    /// A transcript the caller does not own, or a harness or key that is not valid, is not found.
+    /// </remarks>
+    public async Task<TranscriptResult<Guid>> EndedAsync(RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller);
+        try
+        {
+            var result = Record(activity, await EndedCoreAsync(caller, harnessRaw, keyRaw, cancellationToken));
+            if (result.Failure == TranscriptFailure.None)
+                activity.ResourceId(result.Value);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<TranscriptResult<Guid>> EndedCoreAsync(RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+    {
+        var ownerId = caller.UserId;
+        if (!HarnessId.TryCreate(harnessRaw, out var harness) || !TranscriptKey.TryCreate(keyRaw, out var key))
+            return TranscriptResult<Guid>.NotFound();
+
+        var id = await _db.Transcripts.AsNoTracking()
+            .Where(t => t.OwnerId == ownerId && t.Harness == harness && t.Key == key)
+            .Select(t => (Guid?)t.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (id is not { } transcriptId)
+            return TranscriptResult<Guid>.NotFound();
+
+        // A full queue drops the id; startup recovery or the next due append finds the transcript (ADR 0014).
+        _compaction.Enqueue(transcriptId);
+        return TranscriptResult<Guid>.Ok(transcriptId);
+    }
+
     // After an append commits: a session that ended is compacted now; one still going, once its revision has enough loose
     // chunks, those alone in their blobs. A duplicate signal, or a session with nothing to merge, costs a dequeue. The
     // append has committed, so a failure here is logged and never answered: recovery at start finds what it missed.

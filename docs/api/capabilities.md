@@ -17,7 +17,8 @@
                    "pushing-machine", "session-delete", "memory-delete", "config-snapshots",
                    "memory-stand-in", "mcp-endpoint", "config-diff", "...",
                    "memory-base-relations", "project-lookup", "meta-limits", "memory-template", "cluster-coverage",
-                   "zstd-chunk-upload", "transcript-stored-bytes", "session-ended-signal"],
+                   "zstd-chunk-upload", "transcript-stored-bytes", "session-ended-signal",
+                   "session-ended-endpoint"],
   "limits": { "memoryFileBytes": 262144, "memoryFilesPerRequest": 100, "memoryRequestBytes": 36001109,
               "memoryPathLength": 500, "transcriptKeyPrefixMinLength": 4 }
 }
@@ -108,6 +109,7 @@ be added or dropped unnoticed, and cannot stay listed after its feature is gone.
 | `zstd-chunk-upload` | A transcript chunk may be appended with `Content-Encoding: zstd` as well as `gzip` (registry#201, [ADR 0014](../architecture/decisions/0014-transcript-chunks-are-stored-as-zstd.md)). The 16 MiB bound and `X-Content-SHA256` apply to the uncompressed bytes, as for gzip. Any other `Content-Encoding` (other than `identity`) is refused with `400`; before this a registry stored such a body as if it were raw. However a chunk arrives, the registry stores it as zstd. |
 | `transcript-stored-bytes` | Every transcript the registry answers (`GET /v1/transcripts`, `GET /v1/transcripts/{harness}/{key}` and its subagents, the by-id routes) carries `storedBytes`: what its current revision takes in the object store, compressed, beside `length`, its raw size (registry#201). |
 | `session-ended-signal` | An append (`POST /v1/transcripts/{harness}/{key}/content`) may send `Protostar-Session-Ended: true` on the last chunk of a session that ended; the registry then compacts the transcript's storage straight after, off the request. A repeated signal, or one on a session with nothing to compact, is harmless; a value other than `true` or `false` is refused with `400` (registry#201). |
+| `session-ended-endpoint` | `POST /v1/transcripts/{harness}/{key}/ended` says a session ended when no chunk is left to carry `Protostar-Session-Ended` (the last turn's push already sent everything), for the session and for each subagent; the registry then compacts the transcript's storage straight after, off the request, as for the header (registry#221). It answers `204` and changes no data, so a repeat is harmless; a transcript the caller does not have is `404` `unknown-transcript`. Not an MCP tool: no other push write is. |
 
 ## Adding a capability
 

@@ -36,6 +36,27 @@ Feature: A session's small chunks are stored together as soon as it ends, and re
     Then it compacted nothing
     And downloading the session gives exactly the bytes she uploaded
 
+  Scenario: A session whose last push had nothing new to send says it ended on its own, and is compacted straight away
+    Given a running registry that compacts sessions as events arrive
+    And the user "alice" is signed in
+    And alice has backed up a session as 5 hook pushes, each repeating the same tool output
+    When alice says the session ended, with no chunk to carry it
+    Then the session's 5 chunks are soon stored in 1 blob
+    And the store soon holds 1 chunk blob
+    And every chunk keeps its id, offset, length and SHA-256
+    And downloading the session gives exactly the bytes she uploaded
+    When alice says the session ended, with no chunk to carry it
+    Then the session's 5 chunks are stored in 1 blob
+
+  Scenario: Only the owner can say a session ended, and only of a session the registry holds
+    Given a running registry that compacts sessions as events arrive
+    And the user "alice" is signed in
+    And the user "bob" is signed in
+    And alice has backed up a session as 3 hook pushes, each repeating the same tool output
+    Then bob saying alice's session ended is refused as an unknown transcript
+    And alice saying a session she never backed up ended is refused as an unknown transcript
+    And the session's 3 chunks are stored in 3 blobs
+
   Scenario: A long session is compacted once it has 32 loose chunks, before it ends
     Given a running registry that compacts sessions as events arrive
     And the user "alice" is signed in

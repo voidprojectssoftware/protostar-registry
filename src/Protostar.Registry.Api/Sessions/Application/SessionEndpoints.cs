@@ -235,6 +235,18 @@ public static class SessionEndpoints
             .ProducesProblem(StatusCodes.Status410Gone)
             .WithResponseDescription(StatusCodes.Status410Gone, DeletedTranscriptResponse)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
+        transcripts.MapPost("/ended", EndedAsync)
+            .WithName("TranscriptEnded")
+            .WithSummary("Say a transcript's session ended")
+            .WithDescription(
+                "Says the session ended when there is no chunk left to carry `Protostar-Session-Ended: true`, usually because the " +
+                "last turn's push already sent everything. The registry compacts the transcript's storage straight after, off the " +
+                "request, as it does for the header. Send it for the session and for each subagent. It changes no data, so it is " +
+                "idempotent; a repeat, or a transcript with nothing to compact, is harmless. Capability `session-ended-endpoint`.")
+            .Produces(StatusCodes.Status204NoContent)
+            .WithResponseDescription(StatusCodes.Status204NoContent, "The transcript is queued for compaction.")
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .WithResponseDescription(StatusCodes.Status404NotFound, UnknownTranscriptResponse);
         transcripts.MapDelete("", DeleteAsync)
             .Deprecated(ByKeyDeprecation)
             .WithName("DeleteSession")
@@ -377,6 +389,18 @@ public static class SessionEndpoints
 
         var result = await service.AppendAsync(caller, harness, key, revision, offset, machineId, request.Body, contentEncoding, contentSha256, sessionEnded, cancellationToken);
         return result.Failure == TranscriptFailure.None ? Results.Ok(TranscriptPositionResponse.From(result.Value!)) : Failure(result);
+    }
+
+    private static async Task<IResult> EndedAsync(
+        [Description("The harness that wrote the transcript.")] string harness,
+        [Description("The transcript's key: a session's or a subagent's.")] string key,
+        ClaimsPrincipal user, TranscriptService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await service.EndedAsync(caller, harness, key, cancellationToken);
+        return result.Failure == TranscriptFailure.None ? Results.NoContent() : Failure(result);
     }
 
     private static async Task<IResult> DeleteAsync(

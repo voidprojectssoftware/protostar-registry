@@ -455,6 +455,13 @@ internal static class ApiCapabilities
     /// </summary>
     public const string SessionEndedSignal = "session-ended-signal";
 
+    /// <summary>
+    /// <c>POST /v1/transcripts/{harness}/{key}/ended</c> says a transcript's session ended when no chunk is left to carry
+    /// <c>Protostar-Session-Ended</c>, and the registry compacts it straight after, off the request (registry#221). It
+    /// answers <c>204</c>, is idempotent, and answers <c>404</c> for a transcript the caller does not have.
+    /// </summary>
+    public const string SessionEndedEndpoint = "session-ended-endpoint";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -495,6 +502,6 @@ internal static class ApiCapabilities
         VersionProvenance,
         RenameRewritesName, NameLookup, CreateTemplates,
         MemoryBaseRelations, ProjectLookup, MetaLimits, MemoryTemplate, ClusterCoverage,
-        ZstdChunkUpload, TranscriptStoredBytes, SessionEndedSignal,
+        ZstdChunkUpload, TranscriptStoredBytes, SessionEndedSignal, SessionEndedEndpoint,
     ];
 }
