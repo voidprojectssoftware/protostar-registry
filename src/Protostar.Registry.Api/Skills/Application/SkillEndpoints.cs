@@ -215,14 +215,16 @@ public static class SkillEndpoints
             .WithName("ListSkillVersions")
             .WithSummary("List a skill's versions")
             .WithDescription(
-                "Lists the versions of the caller's skill, newest first, with what each entry did in `change`: `created` (the first " +
-                "version), `edited`, `renamed` (from `from` to `to`; the skill keeps its versions, so `version` is the one current then) or " +
-                "`deleted`. A version has `version`, `at` (its push time), `contentHash` (as the list reports it) and `machine` (`id`, and " +
-                "`name` when it is one of the caller's registered machines; null when the pushing client did not say). Omit `projectId` " +
-                "for the global skill of that name. Every version with `contentAvailable` can be downloaded by its number. For a name deleted " +
-                "and not taken since, `deleted` is true and the history is what the registry kept: the delete, then each version's number " +
-                "and content hash with no time, machine or content. Renames are read from the names remembered in `removed`, so a name " +
-                "another skill has taken since is no longer listed. 404 when the caller has no skill of that name and never deleted one.")
+                "Lists the versions of the caller's skill, newest first, one entry per version, with what each version did in `change`: " +
+                "`created` (the first), `edited`, or `renamed` (the version a rename stored to set the skill's own `name:` line, from " +
+                "`from` to `to`). A rename that stored no version, and a delete, are in `events` of the version that was current then, " +
+                "each with `change` (`renamed` or `deleted`), `at`, and a rename's `from` and `to`. A version has `version`, `at` (its push " +
+                "time), `contentHash` (as the list reports it) and `machine` (`id`, and `name` when it is one of the caller's registered " +
+                "machines; null when the pushing client did not say). Omit `projectId` for the global skill of that name. Every version " +
+                "with `contentAvailable` can be downloaded by its number. For a name deleted and not taken since, `deleted` is true, " +
+                "`deletedAt` says when, and the versions are what the registry kept: each version's number and content hash with no " +
+                "time, machine or content. Renames are read from the names remembered in `removed`, so a name another skill has taken " +
+                "since is no longer listed. 404 when the caller has no skill of that name and never deleted one.")
             .Produces<VersionHistoryResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
@@ -373,14 +375,15 @@ public static class SkillEndpoints
         [Description("The skill's id.")] string id,
         [FromQuery] Guid? projectId,
         SkillRenameRequest request,
+        [FromHeader(Name = ReportedProvenance.Header), Description(ReportedProvenance.HeaderDescription)] string? provenance,
         ClaimsPrincipal user,
         SkillChangeService changes,
         CancellationToken cancellationToken)
     {
-        if (RegistryCaller.From(user) is not { } caller)
+        if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.RenameByIdAsync(caller, id, projectId, request.NewName ?? "", cancellationToken, request.RewriteName == true);
+        var result = await changes.RenameByIdAsync(caller, id, projectId, request.NewName ?? "", cancellationToken, request.RewriteName == true, request.MachineId);
         return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
     }
 
@@ -408,14 +411,15 @@ public static class SkillEndpoints
         string name,
         [FromQuery] Guid? projectId,
         SkillRenameRequest request,
+        [FromHeader(Name = ReportedProvenance.Header), Description(ReportedProvenance.HeaderDescription)] string? provenance,
         ClaimsPrincipal user,
         SkillChangeService changes,
         CancellationToken cancellationToken)
     {
-        if (RegistryCaller.From(user) is not { } caller)
+        if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken, request.RewriteName == true);
+        var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken, request.RewriteName == true, request.MachineId);
         return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
     }
 
@@ -738,7 +742,11 @@ public sealed record SkillResponse(
 /// <c>true</c> to have the registry also store the skill's SKILL.md with its <c>name:</c> set to the new name, as the next version, in the
 /// same transaction (capability <c>rename-rewrites-name</c>). Left out, the rename changes the name alone, as before.
 /// </param>
-public sealed record SkillRenameRequest(string? NewName, bool? RewriteName = null);
+/// <param name="MachineId">
+/// The machine the rename comes from, kept on the version a rewritten name stores, as a push's <c>machineId</c> is (capability
+/// <c>version-events</c>, registry#215); a credential that names its machine wins. Left out, that version names the credential's machine or none.
+/// </param>
+public sealed record SkillRenameRequest(string? NewName, bool? RewriteName = null, Guid? MachineId = null);
 
 /// <summary>The JSON shape returned by a rename: the skill's name before and after, its project, and its id, which the rename kept.</summary>
 /// <remarks><c>ProjectId</c> is null for a global skill. <c>Name</c> equals <c>OldName</c> when the rename was a no-op.</remarks>

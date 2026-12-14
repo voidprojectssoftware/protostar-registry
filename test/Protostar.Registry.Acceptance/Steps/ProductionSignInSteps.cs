@@ -67,6 +67,40 @@ public sealed class ProductionSignInSteps
         Assert.Equal("acceptance", query["state"].ToString());
     }
 
+    [When("a browser asks to sign in with the provider {string}")]
+    public Task WhenABrowserAsksToSignInWith(string provider) => BrowseAsync($"/login/challenge?provider={provider}&returnUrl=/");
+
+    [When("a browser asks to sign in with the provider {string} as the dev user {string}")]
+    public Task WhenABrowserAsksToSignInAsDevUser(string provider, string user) =>
+        BrowseAsync($"/login/challenge?provider={provider}&user={user}&returnUrl=/");
+
+    [Then("the registry answers 400 that it knows no identity provider {string}")]
+    public async Task ThenTheRegistryKnowsNoProvider(string provider)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, _response!.StatusCode);
+        Assert.Equal($"Unknown identity provider '{provider}'.", await _response.Content.ReadAsStringAsync());
+    }
+
+    [Then("the sign-in chooser offers no dev sign-in")]
+    public async Task ThenTheChooserOffersNoDevSignIn()
+    {
+        await BrowseAsync("/login");
+        var page = await _response!.Content.ReadAsStringAsync();
+        Assert.Contains("provider=github", page);
+        Assert.DoesNotContain("provider=dev", page);
+        Assert.DoesNotContain("user=NAME", page);
+    }
+
+    private async Task BrowseAsync(string path)
+    {
+        using var browser = _scenario.Factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false,
+        });
+        _response = await browser.GetAsync(path);
+    }
+
     [When("a client asks for the OpenID configuration over plain HTTP at {string}")]
     public async Task WhenAClientAsksOverPlainHttp(string host)
     {

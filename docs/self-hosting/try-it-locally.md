@@ -110,6 +110,9 @@ Signed in to http://127.0.0.1:7443 as dev.
 On a computer with no browser, add `--no-browser`: the CLI prints the address to open instead. The registry
 is now saved as your default, so later commands need no `--registry`.
 
+To try it as someone other than `dev`, see
+[more than one dev user](develop.md#more-than-one-dev-user).
+
 ## 5. Back up a session
 
 If you use Claude Code on this computer, back up its sessions:

@@ -18,7 +18,7 @@
                    "memory-stand-in", "mcp-endpoint", "config-diff", "...",
                    "memory-base-relations", "project-lookup", "meta-limits", "memory-template", "cluster-coverage",
                    "zstd-chunk-upload", "transcript-stored-bytes", "session-ended-signal",
-                   "session-ended-endpoint"],
+                   "session-ended-endpoint", "version-events"],
   "limits": { "memoryFileBytes": 262144, "memoryFilesPerRequest": 100, "memoryRequestBytes": 36001109,
               "memoryPathLength": 500, "transcriptKeyPrefixMinLength": 4 }
 }
@@ -110,6 +110,7 @@ be added or dropped unnoticed, and cannot stay listed after its feature is gone.
 | `transcript-stored-bytes` | Every transcript the registry answers (`GET /v1/transcripts`, `GET /v1/transcripts/{harness}/{key}` and its subagents, the by-id routes) carries `storedBytes`: what its current revision takes in the object store, compressed, beside `length`, its raw size (registry#201). |
 | `session-ended-signal` | An append (`POST /v1/transcripts/{harness}/{key}/content`) may send `Protostar-Session-Ended: true` on the last chunk of a session that ended; the registry then compacts the transcript's storage straight after, off the request. A repeated signal, or one on a session with nothing to compact, is harmless; a value other than `true` or `false` is refused with `400` (registry#201). |
 | `session-ended-endpoint` | `POST /v1/transcripts/{harness}/{key}/ended` says a session ended when no chunk is left to carry `Protostar-Session-Ended` (the last turn's push already sent everything), for the session and for each subagent; the registry then compacts the transcript's storage straight after, off the request, as for the header (registry#221). It answers `204` and changes no data, so a repeat is harmless; a transcript the caller does not have is `404` `unknown-transcript`. Not an MCP tool: no other push write is. |
+| `version-events` | `GET /v1/skills/{name}/versions` and `GET /v1/agents/{name}/versions` list one entry per version, so the rows and the count agree (registry#215). A rename that stored no version, and a delete, are in the `events` of the version current then, each `{change, at, from, to}` with `change` `renamed` or `deleted`. The version a rename stored to set the item's own `name:` line (`rename-rewrites-name`) has `change` `renamed` with `from` and `to`, since that line is all it changed. A deleted item's list carries `deletedAt`, and its versions have no time, machine or content as before. The rename endpoints now read `Protostar-Provenance` and take an optional `machineId` in the body, so the version a rename stores records the machine and its system as a push does. Recorded change: a rename and a delete used to be entries of their own, `renamed` or `deleted` with the number of the version current then and no `contentHash`; a client that skips entries without `contentHash` reads both shapes. |
 
 ## Adding a capability
 

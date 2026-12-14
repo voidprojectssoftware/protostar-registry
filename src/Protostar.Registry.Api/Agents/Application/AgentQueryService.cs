@@ -259,7 +259,7 @@ public sealed class AgentQueryService
 
         var kept = VersionHistory.OfDeleted(
             new RemovedName(deleted.Name, deleted.LastVersion, deleted.RemovedAt), deleted.Versions.Select(v => (v.Number, v.ContentHash)));
-        return new ItemHistory(deleted.AgentId, name, projectId, Deleted: true, kept, new Dictionary<Guid, string>());
+        return new ItemHistory(deleted.AgentId, name, projectId, Deleted: true, kept, new Dictionary<Guid, string>(), deleted.RemovedAt);
     }
 
     /// <summary>One of the caller's agents found by name as an agent asks for it, with its file redacted, or why it was not found.</summary>

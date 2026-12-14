@@ -95,6 +95,7 @@ public sealed class CapabilitySteps
             ["transcript-stored-bytes"] = UseTranscriptStoredBytesAsync,
             ["session-ended-signal"] = UseSessionEndedSignalAsync,
             ["session-ended-endpoint"] = UseSessionEndedEndpointAsync,
+            ["version-events"] = UseVersionEventsAsync,
         };
     }
 
@@ -744,6 +745,17 @@ public sealed class CapabilitySteps
         await AssertStatusAsync(user.Http.PostAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}/ended", null), HttpStatusCode.NoContent);
         await AssertStatusAsync(user.Http.PostAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}/ended", null), HttpStatusCode.NoContent);
         await AssertStatusAsync(user.Http.PostAsync($"/v1/transcripts/{RegistryUser.Harness}/{Guid.NewGuid()}/ended", null), HttpStatusCode.NotFound);
+    }
+
+    private static async Task UseVersionEventsAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSkillAsync("probe"), HttpStatusCode.Created);
+        await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/skills/probe/rename", new { newName = "probed" }), HttpStatusCode.OK);
+        var version = Assert.Single((await user.GetJsonAsync("/v1/skills/probed/versions"))["versions"]!.AsArray())!;
+        var renamed = Assert.Single(version["events"]!.AsArray())!;
+        Assert.Equal(("created", "renamed", "probe", "probed"), (
+            version["change"]!.GetValue<string>(), renamed["change"]!.GetValue<string>(),
+            renamed["from"]!.GetValue<string>(), renamed["to"]!.GetValue<string>()));
     }
 
     private static async Task UseVersionProvenanceAsync(RegistryUser user)
