@@ -1,3 +1,4 @@
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Skills;
 
 namespace Protostar.Registry.Api.Agents;
@@ -18,7 +19,7 @@ namespace Protostar.Registry.Api.Agents;
 /// never the new agent's current version, and such a push is refused as stale.
 /// </para>
 /// </remarks>
-public sealed class AgentTombstone
+public sealed class AgentTombstone : ITombstone
 {
     private AgentTombstone()
     {
@@ -93,7 +94,7 @@ public sealed class AgentTombstone
 
     /// <summary>True when a push of this name based on <paramref name="baseVersion"/> came from a copy of the removed agent.</summary>
     /// <param name="baseVersion">The version the pushed copy last synced; 0 when it never synced one, <c>null</c> when the pusher does not say.</param>
-    public bool Refuses(int? baseVersion) => baseVersion is { } based && based >= 1 && based <= LastVersion;
+    public bool Refuses(int? baseVersion) => Tombstones.Refuses(LastVersion, baseVersion);
 
     /// <summary>The agent this name was renamed to has been renamed again, to <paramref name="newName"/>.</summary>
     public void FollowRename(string newName) => RenamedTo = newName;

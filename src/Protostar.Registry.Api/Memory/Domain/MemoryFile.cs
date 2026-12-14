@@ -248,12 +248,19 @@ public sealed class MemoryFile : AggregateRoot
             var currentHash = _versions.Single(v => v.Number == current.Version).Sha256;
             if (baseVersion is null && !current.DeletedEverywhere)
                 throw new MemoryWriteRefusedException(current.Version, exists: true, $"{Path.Value} already exists, at version {current.Version}. Edit it instead.");
-            if (baseVersion is not null && hash == currentHash && !current.DeletedEverywhere)
-                return new MemoryFileRecorded(MemoryFileChange.Unchanged, current.Version);
-            if (baseVersion is not null && baseVersion != current.Version)
-                throw new MemoryWriteRefusedException(
-                    current.Version, exists: false,
-                    $"{Path.Value} was edited from version {baseVersion}, but the registry is at version {current.Version}: it changed elsewhere meanwhile.");
+            if (baseVersion is not null)
+            {
+                // Only unchanged and stale are taken from the version line: a memory file's numbers are content-addressed,
+                // so a new number comes from NextNumber below. Content a file deleted everywhere had is not unchanged:
+                // the write brings it back.
+                var decision = VersionLine.Decide(current.Version, current.DeletedEverywhere ? null : currentHash, hash, baseVersion, firstNumber: 1);
+                if (decision.Outcome == VersionOutcome.Unchanged)
+                    return new MemoryFileRecorded(MemoryFileChange.Unchanged, current.Version);
+                if (decision.Outcome == VersionOutcome.Stale)
+                    throw new MemoryWriteRefusedException(
+                        current.Version, exists: false,
+                        $"{Path.Value} was edited from version {baseVersion}, but the registry is at version {current.Version}: it changed elsewhere meanwhile.");
+            }
         }
 
         var version = _versions.FirstOrDefault(v => v.Sha256 == hash);

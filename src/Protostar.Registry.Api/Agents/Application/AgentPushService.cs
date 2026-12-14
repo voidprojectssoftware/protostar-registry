@@ -154,7 +154,7 @@ public sealed class AgentPushService
             .Select(a => new { a.Id, Version = a.CurrentVersion! })
             .FirstAsync(cancellationToken);
 
-        if (winner.Version.ContentHash == lost.ContentHash)
+        if (VersionLine.AfterLostRace(winner.Version.VersionNumber, winner.Version.ContentHash, lost.ContentHash).Outcome == VersionOutcome.Unchanged)
             return AgentPushResult.Stored(AgentPushStatus.Unchanged, name, winner.Version, winner.Id, resolution);
 
         var based = baseVersion ?? lost.VersionNumber - 1;

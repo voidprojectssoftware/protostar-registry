@@ -8,9 +8,10 @@ namespace Protostar.Registry.Api.Agents;
 /// <summary>The custom agent aggregate root: a creator, an optional project and a name, owning its version history.</summary>
 /// <remarks>
 /// <para>
-/// Built in the <see cref="Skills.Skill"/> aggregate's image and deliberately copied rather than shared (ADR 0003): the
-/// same invariants (creator-only writes, contiguous version numbers, current = newest, idempotent re-push, stale
-/// refusal, numbering after a tombstone) hold for both, and a fix to one copy must be checked against the other.
+/// Built in the <see cref="Skills.Skill"/> aggregate's image as a sibling, not a shared base (ADR 0003): the same
+/// invariants (creator-only writes, contiguous version numbers, current = newest, idempotent re-push, stale refusal,
+/// numbering after a tombstone) hold for both. The versioning rules among them are shared, in <see cref="VersionLine"/>
+/// and <see cref="Tombstones"/> (ADR 0004); the rest is copied, and a fix to one copy must be checked against the other.
 /// </para>
 /// <para>
 /// An agent is identified by (creator, project, name), where no project means a personal agent. Its name is the
@@ -84,7 +85,7 @@ public sealed class Agent : AggregateRoot, IMovesWithFolder
             ProjectId = projectId,
             Name = name,
             CreatedAt = now,
-            _firstVersionNumber = (replacing?.LastVersion ?? 0) + 1,
+            _firstVersionNumber = Tombstones.FirstNumberAfter(replacing?.LastVersion),
         };
     }
 
@@ -153,13 +154,13 @@ public sealed class Agent : AggregateRoot, IMovesWithFolder
             throw new AgentSizeExceededException(reason);
 
         var contentHash = Sha256Hash.Of(content);
-        if (CurrentVersion is { } current && current.ContentHash == contentHash)
-            return AgentVersionPushOutcome.Unchanged(current);
+        var decision = VersionLine.Decide(CurrentVersion?.VersionNumber, CurrentVersion?.ContentHash, contentHash, baseVersion, _firstVersionNumber);
+        if (decision.Outcome == VersionOutcome.Unchanged)
+            return AgentVersionPushOutcome.Unchanged(CurrentVersion!);
+        if (decision.Outcome == VersionOutcome.Stale)
+            throw new AgentVersionStaleException(baseVersion!.Value, decision.Number);
 
-        if (baseVersion is { } based && CurrentVersion is { } latest && based != latest.VersionNumber)
-            throw new AgentVersionStaleException(based, latest.VersionNumber);
-
-        var versionNumber = CurrentVersion is { } previous ? previous.VersionNumber + 1 : _firstVersionNumber;
+        var versionNumber = decision.Number;
         var version = AgentVersion.Create(Id, versionNumber, manifest, path, content, contentHash, pushedBy, pushedFrom, now);
 
         _versions.Add(version);
