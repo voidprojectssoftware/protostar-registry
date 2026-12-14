@@ -19,7 +19,12 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          fetch-depth: 0          # MinVer needs full history to compute the version.
+          fetch-depth: 0          # MinVer needs full history to compute the version; it also brings the release tags.
+
+      # A migration that shipped in a release is never edited, squashed or removed, so any release upgrades straight
+      # to the latest. Compares every migration in the newest release tag with this branch.
+      - name: Shipped migrations unchanged
+        run: scripts/check-shipped-migrations.sh
 
       - uses: actions/setup-dotnet@9a946fdbd5fb07b82b2f5a4466058b876ab72bb2 # v5
         with:

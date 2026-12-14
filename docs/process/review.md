@@ -14,6 +14,8 @@ CI runs these. If they are red, the work is not ready for review.
 - EF migrations match the model: `dotnet ef migrations has-pending-model-changes` (and the acceptance migrations scenario)
 - upgrade: the latest release's image makes a database with data in it, this build's image upgrades it, and refuses a
   database with a migration it does not know (`scripts/upgrade-test.sh`)
+- shipped migrations: every migration in the newest release tag is unchanged on the branch, none edited, deleted or
+  renamed (`scripts/check-shipped-migrations.sh`; the model snapshot is not compared)
 
 Never ask a reviewer to run these by hand. If a mechanical check is missing,
 adding it is cheaper than reviewing for it forever.
