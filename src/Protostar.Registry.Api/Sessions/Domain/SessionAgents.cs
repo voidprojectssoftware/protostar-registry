@@ -16,8 +16,9 @@ public sealed record SessionAgent(
     string Name, int Uses, DateTimeOffset? FirstUsedAt, DateTimeOffset? LastUsedAt, Guid? AgentId, Guid? ProjectId, string? CurrentName, int? Version,
     bool Deleted);
 
-/// <summary>When one version of an agent was pushed: all the version inference needs, without the version's bytes.</summary>
-public sealed record AgentVersionStamp(Guid AgentId, int VersionNumber, DateTimeOffset CreatedAt);
+/// <summary>When, and from which machine, one version of an agent was pushed: all the version inference needs, without the version's bytes.</summary>
+/// <remarks><c>PushedFromMachineId</c> is <c>null</c> when the pushing client did not say (<see cref="AgentVersion.PushedFromMachineId"/>).</remarks>
+public sealed record AgentVersionStamp(Guid AgentId, int VersionNumber, DateTimeOffset CreatedAt, Guid? PushedFromMachineId);
 
 /// <summary>Picks the custom agents out of the agent types a session delegated to, and infers which version of each was used.</summary>
 /// <remarks>
@@ -67,27 +68,28 @@ public static class SessionAgents
     /// <remarks>
     /// The capture hook pushes changed agents at <c>SessionEnd</c>, in a detached process, a few seconds after the
     /// session's last line; the session's end is stamped by the client's clock and the version by the registry's. As
-    /// <see cref="SessionSkills.PushGrace"/>, two minutes covers both. A version another machine pushed within the grace is
-    /// taken as the one used too: versions do not record the machine that pushed them, so the grace cannot be narrowed to
-    /// the session's machine (registry#90).
+    /// <see cref="SessionSkills.PushGrace"/>, two minutes covers both. A version that records it was pushed from another machine
+    /// than the session's is not taken within the grace (<see cref="AgentVersion.PushedFromMachineId"/>, registry#96); one that
+    /// does not say, from a client older than that, still is (registry#90).
     /// </remarks>
     public static readonly TimeSpan PushGrace = TimeSpan.FromMinutes(2);
 
     /// <summary>The custom agents among <paramref name="uses"/>, earliest first used first, then by name.</summary>
     /// <param name="uses">The agent types the session delegated to.</param>
     /// <param name="projectId">The session's project; <c>null</c> when it is not filed under one.</param>
+    /// <param name="machineId">The machine the session ran on: only its pushes count within <see cref="PushGrace"/>.</param>
     /// <param name="endedAt">When the session last did anything; <c>null</c> when no line carried a timestamp, which leaves every version unknown and takes each agent to have held its name.</param>
     /// <param name="agents">The owner's agents that may match.</param>
     /// <param name="versions">When each version of those agents was pushed: every version, since the first one tells whether an agent took over a removed name.</param>
     /// <param name="tombstones">The owner's removed agent names that may match, and those renamed to a name used (they date renames into it).</param>
     public static IReadOnlyList<SessionAgent> Match(
-        IReadOnlyList<NamedUse> uses, Guid? projectId, DateTimeOffset? endedAt, IReadOnlyList<Agent> agents,
+        IReadOnlyList<NamedUse> uses, Guid? projectId, Guid machineId, DateTimeOffset? endedAt, IReadOnlyList<Agent> agents,
         IReadOnlyList<AgentVersionStamp> versions, IReadOnlyList<AgentTombstone> tombstones)
     {
         Guid?[] scopes = projectId is { } project ? [project, null] : [null];
         return uses
             .Where(use => !IsPluginAgent(use.Name))
-            .Select(use => Match(use, scopes, endedAt, agents, versions, tombstones))
+            .Select(use => Match(use, scopes, machineId, endedAt, agents, versions, tombstones))
             .OfType<SessionAgent>()
             .OrderBy(a => a.FirstUsedAt ?? DateTimeOffset.MaxValue)
             .ThenBy(a => a.Name, StringComparer.Ordinal)
@@ -98,7 +100,7 @@ public static class SessionAgents
     public static bool IsPluginAgent(string name) => name.Contains(':');
 
     private static SessionAgent? Match(
-        NamedUse use, Guid?[] scopes, DateTimeOffset? endedAt, IReadOnlyList<Agent> agents, IReadOnlyList<AgentVersionStamp> versions,
+        NamedUse use, Guid?[] scopes, Guid machineId, DateTimeOffset? endedAt, IReadOnlyList<Agent> agents, IReadOnlyList<AgentVersionStamp> versions,
         IReadOnlyList<AgentTombstone> tombstones)
     {
         var cutoff = endedAt + PushGrace;
@@ -106,12 +108,12 @@ public static class SessionAgents
         {
             var live = Find(agents, scope, use.Name);
             if (live is not null && !RenamedIntoAfter(live, cutoff, tombstones) && !ReplacedAfter(live, cutoff, versions))
-                return Matched(use, live, endedAt, versions);
+                return Matched(use, live, machineId, endedAt, versions);
 
             if (tombstones.FirstOrDefault(t => t.ProjectId == scope && t.Name == use.Name) is { } removed)
             {
                 return removed.RenamedTo is { } renamedTo && Find(agents, scope, renamedTo) is { } renamed && !ReplacedAfter(renamed, cutoff, versions)
-                    ? Matched(use, renamed, endedAt, versions)
+                    ? Matched(use, renamed, machineId, endedAt, versions)
                     : Deleted(use);
             }
 
@@ -141,11 +143,17 @@ public static class SessionAgents
     private static bool RenamedIntoAfter(Agent agent, DateTimeOffset? cutoff, IReadOnlyList<AgentTombstone> tombstones) =>
         cutoff is { } at && tombstones.Any(t => t.ProjectId == agent.ProjectId && t.RenamedTo == agent.Name && t.RemovedAt > at);
 
-    private static SessionAgent Matched(NamedUse use, Agent agent, DateTimeOffset? endedAt, IReadOnlyList<AgentVersionStamp> versions)
+    private static SessionAgent Matched(NamedUse use, Agent agent, Guid machineId, DateTimeOffset? endedAt, IReadOnlyList<AgentVersionStamp> versions)
     {
         var version = endedAt is { } at
-            ? versions.Where(v => v.AgentId == agent.Id && v.CreatedAt <= at + PushGrace).MaxBy(v => v.VersionNumber)
+            ? versions.Where(v => v.AgentId == agent.Id && InForceAt(v, at, machineId)).MaxBy(v => v.VersionNumber)
             : null;
         return new SessionAgent(use.Name, use.Uses, use.FirstUsedAt, use.LastUsedAt, agent.Id, agent.ProjectId, agent.Name, version?.VersionNumber, Deleted: false);
     }
+
+    // Pushed by the end of the session, or within the grace after it from the session's machine (or a client that does not
+    // say which machine it is). As SessionSkills.InForceAt, copied rather than shared (ADR 0003).
+    private static bool InForceAt(AgentVersionStamp version, DateTimeOffset at, Guid machineId) =>
+        version.CreatedAt <= at ||
+        version.CreatedAt <= at + PushGrace && (version.PushedFromMachineId is null || version.PushedFromMachineId == machineId);
 }

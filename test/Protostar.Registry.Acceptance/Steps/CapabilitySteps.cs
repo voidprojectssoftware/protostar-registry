@@ -58,6 +58,7 @@ public sealed class CapabilitySteps
             ["memory-write"] = UseMemoryWriteAsync,
             ["skill-redacted-read"] = UseSkillRedactedReadAsync,
             ["memory-pulled-copies"] = UseMemoryPulledCopiesAsync,
+            ["pushing-machine"] = UsePushingMachineAsync,
         };
     }
 
@@ -212,6 +213,23 @@ public sealed class CapabilitySteps
         Assert.Equal("probe", used["name"]!.GetValue<string>());
         Assert.Equal(1, used["version"]!.GetValue<int>());
         Assert.True(used["versionInferred"]!.GetValue<bool>());
+    }
+
+    private static async Task UsePushingMachineAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSkillAsync("probe"), HttpStatusCode.Created);
+        await AssertStatusAsync(user.PushAgentAsync("probe"), HttpStatusCode.Created);
+        var usedAt = DateTimeOffset.UtcNow;
+        var key = await user.BackUpSessionAsync(k => RegistryUser.Jsonl(RegistryUser.SkillCallLine(k, "probe", usedAt), RegistryUser.AgentCallLine(k, "probe", usedAt)));
+        var desktop = await user.RegisterAnotherMachineAsync();
+        await AssertStatusAsync(user.PushSkillAsync("probe", machineId: desktop), HttpStatusCode.Created);
+        await AssertStatusAsync(user.PushAgentAsync("probe", machineId: desktop), HttpStatusCode.Created);
+
+        // Version 2 came from another machine within the grace, so the session used version 1 of each.
+        var skill = Assert.Single((await user.GetJsonAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}/skills"))["skills"]!.AsArray())!;
+        Assert.Equal(1, skill["version"]!.GetValue<int>());
+        var agent = Assert.Single((await user.GetJsonAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}/agents"))["agents"]!.AsArray())!;
+        Assert.Equal(1, agent["version"]!.GetValue<int>());
     }
 
     private static async Task UseRedactedReadAsync(RegistryUser user)

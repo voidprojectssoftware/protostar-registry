@@ -35,9 +35,11 @@ public sealed class AgentPushService
     /// <param name="relativePath">The file's path relative to the agents folder.</param>
     /// <param name="content">The file's bytes.</param>
     /// <param name="baseVersion">The version the pusher's copy was based on (0 for none); <c>null</c> when it does not say.</param>
+    /// <param name="pushedFrom">The machine the push came from, kept on a new version; <c>null</c> when the client does not say.</param>
     /// <param name="cancellationToken">Cancels the push.</param>
     public async Task<AgentPushResult> PushAsync(
-        Guid creatorId, ProjectFolderRequest? project, string relativePath, byte[] content, int? baseVersion, CancellationToken cancellationToken)
+        Guid creatorId, ProjectFolderRequest? project, string relativePath, byte[] content, int? baseVersion, Guid? pushedFrom,
+        CancellationToken cancellationToken)
     {
         if (!RelativePath.TryCreate(relativePath, out var path))
             return AgentPushResult.Failed(null, AgentPushError.InvalidPath, $"Invalid file path: '{relativePath}'.");
@@ -81,7 +83,7 @@ public sealed class AgentPushService
         AgentVersionPushOutcome outcome;
         try
         {
-            outcome = agent.PushVersion(creatorId, manifest, path, content, now, baseVersion);
+            outcome = agent.PushVersion(creatorId, manifest, path, content, now, baseVersion, pushedFrom);
         }
         catch (AgentVersionStaleException exception)
         {

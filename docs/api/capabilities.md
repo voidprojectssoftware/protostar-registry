@@ -13,7 +13,8 @@
                    "projects", "memory", "memory-content", "memory-base-versions", "search",
                    "memory-redacted-read", "agents", "agent-content", "session-agents", "agent-search",
                    "agent-tombstone-hashes", "access-tokens", "clusters",
-                   "memory-write", "skill-redacted-read", "memory-pulled-copies"]
+                   "memory-write", "skill-redacted-read", "memory-pulled-copies",
+                   "pushing-machine"]
 }
 ```
 
@@ -67,6 +68,7 @@ be added or dropped unnoticed, and cannot stay listed after its feature is gone.
 | `memory-write` | `PUT /v1/memory/{projectId}/files` creates or edits one memory file of a project by its id, from no machine's folder, with `machineId`, `path`, `content` (base64) and `baseVersion`. Without `baseVersion` it creates, and a path present on any machine is refused with `409` and problem type `memory-file-exists`; a file deleted everywhere is created again. With `baseVersion` it edits, and a base that is not the current version is refused with `409` and problem type `stale-memory-version`; both carry `currentVersion`. Content already current answers `unchanged`. The written version is current until a machine's copy changes after it, and records its base, so a machine holding that base fast-forwards on its next pull. There is no delete yet. |
 | `skill-redacted-read` | `GET /v1/skills/{name}/files` takes `redacted=true`: `redacted` is `true`, each file is read as UTF-8 text with known secrets replaced by markers such as `[redacted:github-token]`, and its `size` and `sha256` describe the redacted bytes; `contentHash` is always the stored version's. A file that is not UTF-8 text has `binary: true` and empty `content`. A pull uses the stored bytes. |
 | `memory-pulled-copies` | `POST /v1/memory/{projectId}/pulled` records which files one checkout took in a pull, with `machineId`, `project` (the checkout's facts, which name its folder as for a push) and `files`, each a `path` and the `version` downloaded. Each file answers `recorded`, `unchanged`, `notCurrent` (a newer version arrived since the download; nothing recorded) or `unknown`. The checkout then has a copy in the file listing, as if it had sent the file, so the listing names every machine that holds it. A read-only access token is refused. |
+| `pushing-machine` | `POST /v1/skills`, `POST /v1/skills/bulk` and `POST /v1/agents` take an optional `machineId` form field, the id of the machine pushing (a project push's `project` machine stands in when it is absent); a malformed one is refused with `400`. A new version keeps it, and the skills and agents a session used credit a version pushed within the two-minute grace after the session only when it came from the session's machine, or names no machine. |
 
 ## Adding a capability
 

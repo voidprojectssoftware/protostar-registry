@@ -59,23 +59,24 @@ public static class SessionSkills
     /// and gives up after 15 seconds; process start adds about a second. The use is stamped by the client's clock and
     /// the version by the registry's, so the window also absorbs a modest skew between them. Two minutes covers both
     /// with room to spare while staying far shorter than the gap before a deliberate later edit is pushed, which is
-    /// the error the other way: a version pushed within the grace by other means (a manual push, another machine) is
-    /// taken as the one used. Versions do not record the machine that pushed them, so the grace cannot be narrowed to
-    /// the session's machine.
+    /// the error the other way: a version pushed within the grace by other means (a manual push) is taken as the one
+    /// used. A version that records it was pushed from another machine than the session's is not
+    /// (<see cref="SkillVersion.PushedFromMachineId"/>, registry#96); one that does not say, from a client older than that, still is.
     /// </remarks>
     public static readonly TimeSpan PushGrace = TimeSpan.FromMinutes(2);
 
     /// <summary>Matches each of <paramref name="uses"/>, returned earliest first used first, then by name.</summary>
     /// <param name="uses">The skills the session invoked.</param>
     /// <param name="projectId">The session's project; <c>null</c> when it is not filed under one.</param>
+    /// <param name="machineId">The machine the session ran on: only its pushes count within <see cref="PushGrace"/>.</param>
     /// <param name="skills">The owner's skills that may match, with their versions loaded.</param>
     /// <param name="tombstones">The owner's removed skill names that may match, and those renamed to a name used (they date renames into it).</param>
     public static IReadOnlyList<SessionSkill> Match(
-        IReadOnlyList<NamedUse> uses, Guid? projectId, IReadOnlyList<Skill> skills, IReadOnlyList<SkillTombstone> tombstones)
+        IReadOnlyList<NamedUse> uses, Guid? projectId, Guid machineId, IReadOnlyList<Skill> skills, IReadOnlyList<SkillTombstone> tombstones)
     {
         Guid?[] scopes = projectId is { } project ? [null, project] : [null];
         return uses
-            .Select(use => Match(use, scopes, skills, tombstones))
+            .Select(use => Match(use, scopes, machineId, skills, tombstones))
             .OrderBy(s => s.FirstUsedAt ?? DateTimeOffset.MaxValue)
             .ThenBy(s => s.Name, StringComparer.Ordinal)
             .ToList();
@@ -84,7 +85,7 @@ public static class SessionSkills
     /// <summary>True when <paramref name="name"/> is a plugin's skill, which no registry skill can be.</summary>
     public static bool IsPluginSkill(string name) => name.Contains(':');
 
-    private static SessionSkill Match(NamedUse use, Guid?[] scopes, IReadOnlyList<Skill> skills, IReadOnlyList<SkillTombstone> tombstones)
+    private static SessionSkill Match(NamedUse use, Guid?[] scopes, Guid machineId, IReadOnlyList<Skill> skills, IReadOnlyList<SkillTombstone> tombstones)
     {
         var unmatched = new SessionSkill(use.Name, use.Uses, use.FirstUsedAt, use.LastUsedAt, null, null, null, false);
         if (IsPluginSkill(use.Name))
@@ -95,12 +96,12 @@ public static class SessionSkills
         {
             var live = Find(skills, scope, use.Name);
             if (live is not null && !RenamedIntoAfter(live, cutoff, tombstones) && !ReplacedAfter(live, cutoff))
-                return Matched(unmatched, live);
+                return Matched(unmatched, live, machineId);
 
             if (tombstones.FirstOrDefault(t => t.ProjectId == scope && t.Name == use.Name) is { } removed)
             {
                 return removed.RenamedTo is { } renamedTo && Find(skills, scope, renamedTo) is { } renamed && !ReplacedAfter(renamed, cutoff)
-                    ? Matched(unmatched, renamed)
+                    ? Matched(unmatched, renamed, machineId)
                     : unmatched with { Deleted = true };
             }
 
@@ -124,11 +125,17 @@ public static class SessionSkills
     private static Skill? Find(IReadOnlyList<Skill> skills, Guid? scope, string name) =>
         skills.FirstOrDefault(s => s.ProjectId == scope && s.Name == name);
 
-    private static SessionSkill Matched(SessionSkill use, Skill skill)
+    private static SessionSkill Matched(SessionSkill use, Skill skill, Guid machineId)
     {
         var version = use.LastUsedAt is { } at
-            ? skill.Versions.Where(v => v.CreatedAt <= at + PushGrace).MaxBy(v => v.VersionNumber)
+            ? skill.Versions.Where(v => InForceAt(v, at, machineId)).MaxBy(v => v.VersionNumber)
             : null;
         return use with { SkillId = skill.Id, CurrentName = skill.Name, Version = version?.VersionNumber };
     }
+
+    // Pushed by the time of the use, or within the grace after it from the session's machine (or a client that does not say
+    // which machine it is). As SessionAgents.InForceAt, copied rather than shared (ADR 0003).
+    private static bool InForceAt(SkillVersion version, DateTimeOffset at, Guid machineId) =>
+        version.CreatedAt <= at ||
+        version.CreatedAt <= at + PushGrace && (version.PushedFromMachineId is null || version.PushedFromMachineId == machineId);
 }

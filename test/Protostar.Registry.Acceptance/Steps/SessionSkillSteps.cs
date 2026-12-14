@@ -67,6 +67,13 @@ public sealed class SessionSkillSteps
         _skillIds[name] = pushed["skillId"]!.GetValue<Guid>();
     }
 
+    [Given(@"^(her other machine|the session's own machine) pushed an edited ""(.*)"" as version (\d+) just after the use, naming itself$")]
+    public async Task GivenAMachinePushedNamingItself(string which, string name, int version)
+    {
+        var machine = which == "the session's own machine" ? await Alice.EnsureMachineAsync() : await Alice.RegisterAnotherMachineAsync();
+        Assert.Equal(version, (await PushedAsync(Alice.PushSkillAsync(name, machineId: machine)))["version"]!.GetValue<int>());
+    }
+
     [Given("alice has since deleted the skill {string}")]
     public async Task GivenAliceHasDeletedTheSkill(string name) =>
         Assert.Equal(HttpStatusCode.NoContent, (await Alice.Http.DeleteAsync($"/v1/skills/{name}")).StatusCode);

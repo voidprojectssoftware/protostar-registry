@@ -68,7 +68,9 @@ public static class SkillEndpoints
                 "version means the copy came from the removed skill: nothing is stored and the answer is 409 with problem `type` " +
                 $"`{SkillProblemTypes.Deleted}` or `{SkillProblemTypes.Renamed}`, carrying `lastVersion` and, for a rename, " +
                 "`renamedTo`. A base of 0, or none, creates a new skill of that name; its versions are numbered after the " +
-                "removed skill's, so no copy of the removed skill matches it.")
+                "removed skill's, so no copy of the removed skill matches it. An optional `machineId` field names the machine the " +
+                "push comes from (for a project skill the `project` field's machine stands in when it is absent); it is kept on a " +
+                "new version so that a session's skills credit a version pushed just after a use only when that session's machine pushed it.")
             .WithMetadata(new RequestSizeLimitAttribute(SingleUploadMaxBytes))
             .Produces<SkillPushResponse>(StatusCodes.Status201Created)
             .Produces<SkillPushResponse>(StatusCodes.Status200OK)
@@ -85,7 +87,8 @@ public static class SkillEndpoints
                 "Uploads several skills at once as multipart/form-data. Each file part's filename is prefixed " +
                 "with its skill's directory segment (`<skill>/<relative path>`); files are grouped by that " +
                 "first segment, which also names the skill when its SKILL.md omits one. Every skill is pushed " +
-                "as a global skill, with no base version. Returns one result per skill; one bad skill does not fail the others.")
+                "as a global skill, with no base version. An optional `machineId` field names the machine the push comes from, as for " +
+                "a single push. Returns one result per skill; one bad skill does not fail the others.")
             .WithMetadata(new RequestSizeLimitAttribute(BulkUploadMaxBytes))
             .Produces<SkillBulkPushResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -256,6 +259,7 @@ public static class SkillEndpoints
         [FromForm] string? name,
         [FromForm] string? project,
         [FromForm] string? baseVersion,
+        [FromForm] string? machineId,
         ClaimsPrincipal user,
         SkillPushService pushService,
         CancellationToken cancellationToken)
@@ -273,6 +277,9 @@ public static class SkillEndpoints
             based = number;
         }
 
+        if (!TryReadMachine(machineId, out var pushedFrom))
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: MachineIdProblem);
+
         ProjectFolderRequest? folder = null;
         if (Blank(project) is { } json && !TryReadProject(json, out folder))
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "The project field must be JSON: {\"machineId\": \"<guid>\", \"facts\": {...}}.");
@@ -281,7 +288,8 @@ public static class SkillEndpoints
         if (uploads.Count == 0)
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "The upload contained no files.");
 
-        var result = await pushService.PushAsync(creatorId, folder, Blank(name), uploads, based, cancellationToken);
+        // A project push already names its machine in the project field, so an older client's project skills are attributed too.
+        var result = await pushService.PushAsync(creatorId, folder, Blank(name), uploads, based, pushedFrom ?? folder?.MachineId, cancellationToken);
 
         return result.Status switch
         {
@@ -299,12 +307,15 @@ public static class SkillEndpoints
     /// </summary>
     private static async Task<IResult> PushManyAsync(
         IFormFileCollection files,
+        [FromForm] string? machineId,
         ClaimsPrincipal user,
         SkillPushService pushService,
         CancellationToken cancellationToken)
     {
         if (!TryGetCreator(user, out var creatorId))
             return Results.Unauthorized();
+        if (!TryReadMachine(machineId, out var pushedFrom))
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: MachineIdProblem);
 
         var uploads = await ReadUploadsAsync(files, cancellationToken);
         if (uploads.Count == 0)
@@ -314,7 +325,7 @@ public static class SkillEndpoints
 
         var results = new List<SkillPushResult>(skills.Count);
         foreach (var (skillDirectory, skillFiles) in skills)
-            results.Add(await pushService.PushAsync(creatorId, null, skillDirectory, skillFiles, baseVersion: null, cancellationToken));
+            results.Add(await pushService.PushAsync(creatorId, null, skillDirectory, skillFiles, baseVersion: null, pushedFrom, cancellationToken));
 
         return Results.Ok(new SkillBulkPushResponse(results.Select(ToResponse).ToArray()));
     }
@@ -431,6 +442,20 @@ public static class SkillEndpoints
         ProjectName: result.Project?.Name);
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private const string MachineIdProblem = "machineId must be the pushing machine's id, a GUID.";
+
+    // The optional machineId form field: absent or blank is null (an older client); anything else must be a GUID.
+    private static bool TryReadMachine(string? value, out Guid? machineId)
+    {
+        machineId = null;
+        if (Blank(value) is not { } text)
+            return true;
+        if (!Guid.TryParse(text, out var id) || id == Guid.Empty)
+            return false;
+        machineId = id;
+        return true;
+    }
 }
 
 /// <summary>Problem <c>type</c> URIs that identify a skills refusal independently of its title.</summary>

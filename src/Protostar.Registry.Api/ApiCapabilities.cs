@@ -171,6 +171,13 @@ internal static class ApiCapabilities
     /// </summary>
     public const string MemoryPulledCopies = "memory-pulled-copies";
 
+    /// <summary>
+    /// Skill and agent pushes (<c>POST /v1/skills</c>, <c>/v1/skills/bulk</c>, <c>/v1/agents</c>) take an optional <c>machineId</c>
+    /// form field, the pushing machine. A version keeps it, and a session's skills and agents credit a version pushed within the
+    /// grace after the session only when it came from the session's machine or names none (registry#96).
+    /// </summary>
+    public const string PushingMachine = "pushing-machine";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -186,5 +193,6 @@ internal static class ApiCapabilities
         MemoryWrite,
         SkillRedactedRead,
         MemoryPulledCopies,
+        PushingMachine,
     ];
 }

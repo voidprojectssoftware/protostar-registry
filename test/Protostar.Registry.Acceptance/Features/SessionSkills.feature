@@ -7,6 +7,8 @@ Feature: See which skills a session used
   Skill tool calls, and the user's slash commands that load a skill. A transcript records only the name, so a
   matched skill's version is inferred: the newest version pushed no later than two minutes after the session last
   used it. The two minutes allow for the CLI's capture hook, which backs a skill up just after it is used (registry#81).
+  A version that names the machine it was pushed from counts within those two minutes only when it is the session's
+  machine (registry#96); one that names none, from an older client, counts whichever machine sent it.
   Times in these scenarios are real: a skill is pushed, then the session uses it "now". A push "an hour after the
   session" is dated an hour on, standing for a later edit.
 
@@ -48,6 +50,20 @@ Feature: See which skills a session used
     Given alice has pushed the skills "deploy" and "review"
     And alice has backed up a session that used "deploy"
     And the capture hook pushed her edited "deploy" as version 2 just after the use
+    When alice asks which skills the session used
+    Then the session used "deploy" 1 time, matched to her skill at inferred version 2
+
+  Scenario: A version another machine pushed just after the use is not the one the session used (registry#96)
+    Given alice has pushed the skills "deploy" and "review"
+    And alice has backed up a session that used "deploy"
+    And her other machine pushed an edited "deploy" as version 2 just after the use, naming itself
+    When alice asks which skills the session used
+    Then the session used "deploy" 1 time, matched to her skill at inferred version 1
+
+  Scenario: A version the session's own machine pushed just after the use, naming itself, is the one used
+    Given alice has pushed the skills "deploy" and "review"
+    And alice has backed up a session that used "deploy"
+    And the session's own machine pushed an edited "deploy" as version 2 just after the use, naming itself
     When alice asks which skills the session used
     Then the session used "deploy" 1 time, matched to her skill at inferred version 2
 

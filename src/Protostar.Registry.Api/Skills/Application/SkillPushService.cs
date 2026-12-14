@@ -52,6 +52,7 @@ public sealed class SkillPushService
     /// <param name="fallbackName">The name to use when the SKILL.md declares none.</param>
     /// <param name="uploads">The skill's files, relative to its root.</param>
     /// <param name="baseVersion">The version the pusher's copy was based on (0 for none); <c>null</c> when it does not say.</param>
+    /// <param name="pushedFrom">The machine the push came from, kept on a new version; <c>null</c> when the client does not say.</param>
     /// <param name="cancellationToken">Cancels the push.</param>
     public async Task<SkillPushResult> PushAsync(
         Guid creatorId,
@@ -59,6 +60,7 @@ public sealed class SkillPushService
         string? fallbackName,
         IReadOnlyList<SkillFileUpload> uploads,
         int? baseVersion,
+        Guid? pushedFrom,
         CancellationToken cancellationToken)
     {
         if (uploads.Count == 0)
@@ -119,7 +121,7 @@ public sealed class SkillPushService
         SkillVersionPushOutcome outcome;
         try
         {
-            outcome = skill.PushVersion(creatorId, manifest, files, now, baseVersion);
+            outcome = skill.PushVersion(creatorId, manifest, files, now, baseVersion, pushedFrom);
         }
         catch (SkillVersionStaleException exception)
         {

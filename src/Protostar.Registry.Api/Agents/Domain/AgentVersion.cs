@@ -48,10 +48,19 @@ public sealed class AgentVersion
 
     public User PushedBy { get; private set; } = default!;
 
+    /// <summary>The machine the push came from; <c>null</c> when the client did not say, as clients from before registry#96 do not.</summary>
+    /// <remarks>
+    /// Lets session matching credit a version pushed just after a session ended only to that session's own machine
+    /// (<see cref="Sessions.SessionAgents.PushGrace"/>). Not checked
+    /// against the registered machines: it is compared with a transcript's machine of the same owner, never trusted for access.
+    /// </remarks>
+    public Guid? PushedFromMachineId { get; private set; }
+
     public DateTimeOffset CreatedAt { get; private set; }
 
     internal static AgentVersion Create(
-        Guid agentId, int versionNumber, AgentManifest manifest, RelativePath path, byte[] content, Sha256Hash contentHash, Guid pushedBy, DateTimeOffset now) =>
+        Guid agentId, int versionNumber, AgentManifest manifest, RelativePath path, byte[] content, Sha256Hash contentHash, Guid pushedBy, Guid? pushedFrom,
+        DateTimeOffset now) =>
         new()
         {
             Id = Guid.NewGuid(),
@@ -65,6 +74,7 @@ public sealed class AgentVersion
             Size = content.LongLength,
             ContentHash = contentHash,
             PushedById = pushedBy,
+            PushedFromMachineId = pushedFrom,
             CreatedAt = now,
         };
 }

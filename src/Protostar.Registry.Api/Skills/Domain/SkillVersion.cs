@@ -51,6 +51,14 @@ public sealed class SkillVersion
 
     public User PushedBy { get; private set; } = default!;
 
+    /// <summary>The machine the push came from; <c>null</c> when the client did not say, as clients from before registry#96 do not.</summary>
+    /// <remarks>
+    /// Lets session matching credit a version pushed just after a session ended only to that session's own machine
+    /// (<see cref="Sessions.SessionSkills.PushGrace"/>). Not checked
+    /// against the registered machines: it is compared with a transcript's machine of the same owner, never trusted for access.
+    /// </remarks>
+    public Guid? PushedFromMachineId { get; private set; }
+
     public DateTimeOffset CreatedAt { get; private set; }
 
     /// <summary>The files captured in this version, stored verbatim (never zipped).</summary>
@@ -63,6 +71,7 @@ public sealed class SkillVersion
         IReadOnlyList<SkillFileContent> files,
         Sha256Hash contentHash,
         Guid pushedBy,
+        Guid? pushedFrom,
         DateTimeOffset now)
     {
         var version = new SkillVersion
@@ -77,6 +86,7 @@ public sealed class SkillVersion
             AllowedToolsJson = ToJson(manifest.AllowedTools),
             ContentHash = contentHash,
             PushedById = pushedBy,
+            PushedFromMachineId = pushedFrom,
             CreatedAt = now,
         };
 

@@ -7,7 +7,9 @@ Feature: See which of my custom agents a session used
   subagent_type) and, when asked, lists only the ones that are the owner's agents in the registry. Built-in types
   (general-purpose, Explore, Plan) and plugin agents (plugin:agent) never appear. A transcript records only the name,
   so the version is inferred: the newest version pushed no later than two minutes after the session ended, since the
-  CLI backs agents up when a session ends. Times are real: a push "an hour after the session" is dated an hour on.
+  CLI backs agents up when a session ends; a version that names the machine it was pushed from counts within those two
+  minutes only when it is the session's machine (registry#96). Times are real: a push "an hour after the session" is
+  dated an hour on.
 
   Background:
     Given a running registry
@@ -35,6 +37,20 @@ Feature: See which of my custom agents a session used
     And the capture hook pushed the agent "reviewer" when the session ended
     When alice asks which agents the session used
     Then the session used only "reviewer", 1 time, as her personal agent at inferred version 1
+
+  Scenario: A version another machine pushed just after the session ended is not the one it used (registry#96)
+    Given alice has pushed the agent "reviewer"
+    And alice has backed up a session that delegated to "reviewer", "general-purpose" and "Plan", with the prompt "go"
+    And her other machine pushed an edited agent "reviewer" as version 2 just after the session ended, naming itself
+    When alice asks which agents the session used
+    Then the session used only "reviewer", 1 time, as her personal agent at inferred version 1
+
+  Scenario: A version the session's own machine pushed when the session ended, naming itself, is the one used
+    Given alice has pushed the agent "reviewer"
+    And alice has backed up a session that delegated to "reviewer", "general-purpose" and "Plan", with the prompt "go"
+    And the session's own machine pushed an edited agent "reviewer" as version 2 just after the session ended, naming itself
+    When alice asks which agents the session used
+    Then the session used only "reviewer", 1 time, as her personal agent at inferred version 2
 
   Scenario: A project agent wins over a personal agent of the same name, as Claude Code loads them
     Given alice has pushed a personal agent "reviewer" and an agent "reviewer" in her project "demo"

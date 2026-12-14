@@ -378,7 +378,7 @@ public sealed class TranscriptService
             .AsSplitQuery()
             .ToListAsync(cancellationToken);
 
-        return TranscriptResult<(Transcript, IReadOnlyList<SessionSkill>)>.Ok((transcript, SessionSkills.Match(uses, projectId, skills, tombstones)));
+        return TranscriptResult<(Transcript, IReadOnlyList<SessionSkill>)>.Ok((transcript, SessionSkills.Match(uses, projectId, transcript.MachineId, skills, tombstones)));
     }
 
     /// <summary>The custom agents a transcript delegated to, matched to the caller's registry agents; for a session, its subagents' too.</summary>
@@ -433,11 +433,11 @@ public sealed class TranscriptService
         var agentIds = agents.Select(a => a.Id).ToList();
         var versions = agentIds.Count == 0 ? [] : await _db.AgentVersions.AsNoTracking()
             .Where(v => agentIds.Contains(v.AgentId))
-            .Select(v => new AgentVersionStamp(v.AgentId, v.VersionNumber, v.CreatedAt))
+            .Select(v => new AgentVersionStamp(v.AgentId, v.VersionNumber, v.CreatedAt, v.PushedFromMachineId))
             .ToListAsync(cancellationToken);
 
         return TranscriptResult<(Transcript, IReadOnlyList<SessionAgent>)>.Ok(
-            (transcript, SessionAgents.Match(uses, projectId, endedAt, agents, versions, tombstones)));
+            (transcript, SessionAgents.Match(uses, projectId, transcript.MachineId, endedAt, agents, versions, tombstones)));
     }
 
     /// <summary>Finds a transcript and the chunks of its current revision, in order, for download.</summary>
