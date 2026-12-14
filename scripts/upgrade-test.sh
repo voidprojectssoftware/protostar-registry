@@ -23,7 +23,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
 
 cleanup() {
-  docker rm -f "$registry" "$objectstore" "$postgres" >/dev/null 2>&1 || true
+  docker rm -f -v "$registry" "$objectstore" "$postgres" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
