@@ -94,6 +94,11 @@ public sealed class McpSteps : IAsyncDisposable
         _tools = await _client.ListToolsAsync();
     }
 
+    // McpEndpoint.feature pins the whole list; elsewhere a scenario names the tools it relies on.
+    [Then("the agent sees the tools {string} among others")]
+    public void ThenTheAgentSeesAmongOthers(string names) =>
+        Assert.Empty(names.Split(", ").Except(_tools.Select(t => t.Name)));
+
     [Then("the agent sees exactly the tools {string}")]
     public void ThenTheAgentSeesExactly(string names) =>
         Assert.Equal(names.Split(", ").Order(StringComparer.Ordinal), _tools.Select(t => t.Name).Order(StringComparer.Ordinal));

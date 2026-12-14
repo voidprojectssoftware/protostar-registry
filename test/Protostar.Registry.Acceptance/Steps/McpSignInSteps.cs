@@ -143,6 +143,39 @@ public sealed class McpSignInSteps
     [When("the access token {string} calls the write tool over HTTP")]
     public async Task WhenAccessTokenCallsWrite(string name) => _last = await PostAsync(_tokens.Value(name), "tools/call", ProbeWriteTool.Name);
 
+    [When("the sign-in creates the memory file {string} in {string} saying {string}")]
+    public async Task WhenSignInCreatesMemory(string path, string project, string content)
+    {
+        _last = await PostAsync(_signIn, "tools/call", "create_memory",
+            new JsonObject { ["project"] = project, ["path"] = path, ["content"] = content });
+        var body = await _last.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("\"isError\":true", body);
+    }
+
+    [Then("{word}'s machines include one named {string}")]
+    [Then("{word} still has one machine named {string}")]
+    public async Task ThenOneMachineNamed(string login, string name) =>
+        Assert.Single(await MachinesNamedAsync(login, name));
+
+    [Then("{word} has no machine named {string}")]
+    public async Task ThenNoMachineNamed(string login, string name) =>
+        Assert.Empty(await MachinesNamedAsync(login, name));
+
+    [Then("version {int} of {string} in {string} was written by the machine {string}")]
+    public async Task ThenWrittenBy(int version, string path, string project, string name)
+    {
+        var user = _scenario.User("alice");
+        var machine = Assert.Single(await MachinesNamedAsync("alice", name))["id"]!.GetValue<Guid>();
+        var listing = await user.GetJsonAsync($"/v1/memory/{_mcp.ProjectId}");
+        var file = listing["files"]!.AsArray().Single(f => f!["path"]!.GetValue<string>() == path)!;
+        var written = file["versions"]!.AsArray().Single(v => v!["version"]!.GetValue<int>() == version)!;
+        Assert.Equal(machine, written["machineId"]!.GetValue<Guid>());
+    }
+
+    private async Task<List<JsonNode>> MachinesNamedAsync(string login, string name) =>
+        (await _scenario.User(login).GetJsonAsync("/v1/machines")).AsArray()
+            .Where(m => m!["name"]!.GetValue<string>() == name).Select(m => m!).ToList();
+
     [Then("it is answered 403 with error {string} and scope {string}")]
     public void ThenInsufficientScope(string error, string scope)
     {
@@ -168,7 +201,7 @@ public sealed class McpSignInSteps
     }
 
     // A request as a 2026-07-28 client sends it: no session, the method (and for a call, the tool) in headers as well as the body.
-    private async Task<HttpResponseMessage> PostAsync(string? token, string method, string? tool)
+    private async Task<HttpResponseMessage> PostAsync(string? token, string method, string? tool, JsonObject? arguments = null)
     {
         using var http = _scenario.CreateAnonymousClient();
         var parameters = new JsonObject
@@ -183,7 +216,7 @@ public sealed class McpSignInSteps
         if (tool is not null)
         {
             parameters["name"] = tool;
-            parameters["arguments"] = new JsonObject();
+            parameters["arguments"] = arguments ?? new JsonObject();
         }
         using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
         {

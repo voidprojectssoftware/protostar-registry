@@ -23,7 +23,7 @@ Feature: Signing in to the MCP endpoint with the browser
     Scenario: The SDK's own OAuth client signs in as protostar-mcp and lists the tools
       Given a running registry
       When "alice" adds the MCP endpoint to her client with no token and signs in with the browser
-      Then the agent sees exactly the tools "search, list_sessions, get_session, get_session_skills, get_session_agents, get_memory, get_agent"
+      Then the agent sees the tools "search, get_session, get_memory, create_memory" among others
       And the client's token was issued for the MCP endpoint with the scope "registry:read"
 
     Scenario: The signed-in client reads only its own user's history
@@ -66,6 +66,26 @@ Feature: Signing in to the MCP endpoint with the browser
       When the sign-in calls the write tool
       Then the call is answered 200
       And the write tool has run 1 time
+
+    # The machine a write is attributed to: a sign-in has no machine of its own, so its client stands in for one, as an
+    # access token's name does (ADR 0006). One per user and client, registered at sign-in; none for a read-only sign-in.
+    Scenario: A read-write sign-in writes memory as a machine named after its client
+      Given a running registry
+      And the user "alice" is signed in
+      And alice has backed up memory "MEMORY.md" in the project "demo" saying "remember the deploy key rotation"
+      And "alice" has signed in to the MCP endpoint for protostar-mcp with the scope "registry"
+      When the sign-in creates the memory file "notes/deploy.md" in "demo" saying "rotate keys on Fridays"
+      Then the call is answered 200
+      And alice's machines include one named "protostar-mcp"
+      And version 1 of "notes/deploy.md" in "demo" was written by the machine "protostar-mcp"
+      Given "alice" has signed in to the MCP endpoint for protostar-mcp with the scope "registry"
+      Then alice still has one machine named "protostar-mcp"
+
+    Scenario: A read-only sign-in registers no machine
+      Given a running registry
+      And the user "alice" is signed in
+      And "alice" has signed in to the MCP endpoint for protostar-mcp with the scope "registry:read"
+      Then alice has no machine named "protostar-mcp"
 
     Scenario: A read-only access token calling a write tool is refused as a tool result, since it cannot step up
       Given a running registry with a write tool that counts its calls
