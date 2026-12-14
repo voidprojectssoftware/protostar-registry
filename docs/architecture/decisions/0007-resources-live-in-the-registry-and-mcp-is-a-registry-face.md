@@ -222,13 +222,79 @@ The registry is both the authorization server and the resource server. It follow
   seeded clients have loopback redirects only, and a seeded client with claude.ai's `https` redirect and implicit consent
   would be unsafe: anyone could start a claude.ai connector to someone else's registry and send its sign-in link to a
   user who is signed in there, and with no page asking that user, the code would go to the stranger's claude.ai session.
-  Stopping that is the consent page's job. So claude.ai waits for CIMD and the consent page (10.13), and nothing in 10.3 needs to change for it.
+  Stopping that is the consent page's job. So claude.ai waited for CIMD and the consent page (10.13, below), and nothing in 10.3 had to change for it.
 - **Which machine a browser sign-in writes as (story 10.3).** A write needs a machine (memory versions name one; #129). A
   sign-in for `/mcp` granted `registry` acts as a machine named after its OAuth client, registered at sign-in, whose id
   (`Machine.IdForClient`, an RFC 9562 version 8 id from the user and client id) goes into the token as `machine_id`, as an
   access token carries its own. Every Claude Code a user signs in with `protostar-mcp` is one machine, as containers sharing
   an access token are; claude.ai becomes its own once 10.13 gives it a client. A read-only sign-in registers none (ADR 0006).
 - **No token passthrough.** The registry never forwards a token: tools call services in process.
+
+### Clients the registry did not seed: metadata documents and the consent page (story 10.13)
+
+Built in #135 (with #151), checked 2026-12-14 against Anthropic's connector guide ([Authentication for connectors][cauth])
+and the MCP authorization specification ([Client Registration][creg], [Security Considerations][csec]).
+
+**claude.ai needs CIMD, not DCR.** A custom connector identifies claude.ai by "Claude's OAuth client (CIMD)", by DCR, or by a
+client id the user types in ([cai]). Anthropic's guide says Claude picks CIMD when the authorization server metadata lists both
+`client_id_metadata_document_supported: true` and `none` in `token_endpoint_auth_methods_supported`, and otherwise falls back
+to DCR ([cauth]). The registry lists both, so it needs no registration endpoint, and DCR stays rejected (below). Its client id
+is `https://claude.ai/oauth/mcp-oauth-client-metadata`, whose document (fetched 2026-12-14) names `Claude`, the one redirect
+`https://claude.ai/api/mcp/auth_callback`, the grants `authorization_code` and `refresh_token`, and `token_endpoint_auth_method`
+`none`. Claude Code has its own document, `https://claude.ai/oauth/claude-code-client-metadata`, with loopback redirects, so a
+Claude Code given no `--client-id` now signs in the same way and sees the page. The user-typed client id is not offered: the
+registry has no way for a user to create a client, and a seeded client with claude.ai's redirect and no page is the attack
+described above.
+
+**How a client is known.** OpenIddict knows clients only from its applications table, and its codes, tokens and
+authorizations refer to a row there. So when an authorization request's `client_id` is an `https` URL, a handler that runs
+before OpenIddict looks the client up (`ClientMetadataDocumentClients`) fetches the document and writes it into that client's
+row: public, PKCE, the code flow, explicit consent, `registry:read` and `registry`, the refresh grant if the document asks for
+it, and the document's redirect URIs. OpenIddict's own checks then run unchanged: the redirect URI must equal one listed
+(a loopback one with any port, RFC 8252, so Claude Code works), PKCE, scopes. There is one row per client URL, not one per
+connection as DCR makes: claude.ai is one row for every user. The document is fetched only at the authorization endpoint, so a
+client's users stay signed in while its server is down, and a changed document applies at the next sign-in.
+`ClientMetadataDocuments:Enabled=false` turns all of this off.
+
+**The document is the client's own word; two things in it are held to.** Its `client_id` must equal the URL exactly, and every
+redirect URI must be `https` on the URL's own host or `http` on a loopback address (the specification: localhost or HTTPS).
+So the host of the URL is who the client is, and a code can only go where that host says. A document asking for client
+authentication, or not using the code flow, is refused: every client of this registry is public.
+
+**Fetching is guarded** ([csec], draft section 6): `https` only; a path, no fragment, no user name, no dot segments; no
+loopback, private, link-local, shared, multicast, documentation or reserved address, IPv4 or IPv6, including IPv6 forms that
+carry such an IPv4 address (`PublicAddress`). A literal address is refused before anything is sent; a name is resolved in the
+connect step and refused if any of its addresses is not public, so a name that changes between check and use (DNS rebinding)
+cannot get through. No redirects, no proxy, at most 5 KiB, 5 seconds. A document is cached for its `max-age`, at most a day.
+`ClientMetadataDocuments:AllowPrivateAddresses` lets an operator whose clients share a private network allow private
+addresses. The user is told one plain reason; network details stay in the log.
+
+**The consent page.** For a client with explicit consent (every client named by URL; the seeded ones keep implicit consent),
+`/connect/authorize` issues nothing until the signed-in user has approved it. The page names the client by its host, shows the
+name it gives itself as its own claim, says which account it signs in as, where the browser goes next (the redirect URI's host,
+as the specification requires), what each scope allows, and for a client that is only ever sent to the user's computer, that
+any program there could claim to be it. It cannot be framed and is not cached. Approve and Deny are a `POST` to
+`/connect/authorize` with an antiforgery token bound to the user and to this sign-in of this browser: every cookie sign-in gets
+a random session id, which the token carries (`BrowserSession`), so a token from another sign-in is refused and nothing is
+approved. A denial sends `error=access_denied` to the client and no code. Such a client gets tokens for `/mcp` only: a sign-in
+without `resource` is refused with `invalid_target`, so a third-party client never holds a token the HTTP API accepts.
+
+**Remembered and revocable.** An approval is an OpenIddict permanent authorization for the user and the client, holding the
+approved scopes, and the code and refresh tokens are tied to it. A later sign-in skips the page only when one approval covers
+every scope asked for; asking for more (a read-only connector stepping up to `registry`) shows it again, and the new approval
+keeps the earlier scopes. Revoking revokes the approval and every token issued under it, so the client cannot refresh, and
+`/mcp` looks up the authorization behind an access token on each request, so its current access token is refused from the next
+request rather than when it expires. Revoking is offered twice: `GET /v1/client-consents` and `DELETE /v1/client-consents/{id}`
+for a signed-in client (not an access token, as for managing tokens), and the page `/client-consents` for the browser, where
+Revoke is a `POST` with the same antiforgery token. A client acting as a machine is named after itself, `Claude (claude.ai)`.
+
+**PKCE is S256 only (#151).** `plain` is no longer offered or accepted, for any client, and a challenge without a method
+(which means plain) is refused. Claude Code, the CLI and claude.ai all send S256.
+
+**What is not covered.** A metadata document says nothing a stranger cannot also say: a stranger's site can serve a document
+calling itself "Claude". The page's answer is to lead with the host, and the user's job is to approve only what they started.
+Rows for clients nobody approved stay in the applications table (one per URL that served a valid document); a cleanup can come
+if that ever matters.
 
 ### Tools: parity with the CLI's verbs
 
@@ -337,7 +403,7 @@ Stories filed with this record, as sub-issues of #120. "Depends on" is the order
 | 10.10 | protostar-cli#225 | The CLI asks instead of deciding, and deletes its copies of those rules (enabler) | 10.8, 10.9 |
 | 10.11 | #134 | A delete preview for every resource; destructive tools with `confirm` | 10.4, 10.5 |
 | 10.12 | protostar-cli#226 | `protostar mcp` becomes a proxy to `/mcp`; CLI ADR 0001 superseded | 10.3 |
-| 10.13 | #135 | CIMD and a consent page (no longer parked: owner question 3 answered yes, claude.ai is a target client) | 10.3 |
+| 10.13 | #135 | CIMD and a consent page, built as "Clients the registry did not seed" describes (claude.ai is a target client, owner question 3) | 10.3 |
 
 10.2 to 10.5 give agents parity; 10.8 to 10.10 move the rules; 10.6, 10.7 and 10.11 are where E4 and E8 meet E10.
 
@@ -378,7 +444,8 @@ Stories filed with this record, as sub-issues of #120. "Depends on" is the order
 - **Whole-file edits through MCP.** Rejected: an agent only ever sees redacted text, so a whole-file write would replace
   secrets with their placeholders.
 - **Dynamic Client Registration.** Rejected: deprecated in 2026-07-28 in favour of CIMD, and it leaves a registration
-  row behind for every client that ever asked.
+  row behind for every client that ever asked. Checked again for 10.13: claude.ai uses CIMD when the metadata lists it with
+  `none`, so DCR would add a second way in for no client that needs it ([cauth]).
 
 ## Assumptions
 
@@ -463,6 +530,9 @@ there.
 [sdkauth]: https://csharp.sdk.modelcontextprotocol.io/v2/api/Microsoft.Extensions.DependencyInjection.HttpMcpServerBuilderExtensions.html
 [cc]: https://code.claude.com/docs/en/mcp
 [cai]: https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp
+[cauth]: https://claude.com/docs/connectors/building/authentication
+[creg]: https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration
+[csec]: https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations
 
 - MCP specification, [Versioning][ver]: the current revision is 2026-07-28; per-request version, no handshake.
 - MCP specification 2026-07-28, [Streamable HTTP][sh]: one `POST` endpoint, no protocol sessions, `Origin` MUST be
@@ -477,3 +547,12 @@ there.
 - Claude help center, [Getting started with custom connectors using remote MCP][cai]: claude.ai connects from Anthropic's
   cloud over the public internet on port 443, redirect `https://claude.ai/api/mcp/auth_callback`, CIMD, DCR or a
   user-supplied client, refresh tokens with `offline_access`.
+- Claude, [Authentication for connectors][cauth] (checked 2026-12-14): Claude uses CIMD when the authorization server metadata
+  lists `client_id_metadata_document_supported: true` and `none` in `token_endpoint_auth_methods_supported`, else DCR; S256
+  on every request and `code_challenge_methods_supported: ["S256"]`; `offline_access` appended when listed; refresh tokens
+  rotated for public clients; the consent screen shows the redirect URI's hostname; 10 seconds for discovery and token
+  endpoints, 30 for refresh.
+- MCP specification 2026-07-28, [Client Registration][creg]: CIMD SHOULD, `client_id` an https URL with a path, the document's
+  `client_id` equal to the URL, redirect URIs validated against it, cached by HTTP headers; DCR deprecated.
+- MCP specification 2026-07-28, [Security Considerations][csec]: exact redirect URI match, PKCE with S256, SSRF on fetching a
+  document, the redirect URI's host shown on the consent page and a warning for loopback-only clients.

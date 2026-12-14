@@ -62,13 +62,36 @@ claude mcp add --transport http protostar https://REGISTRY/mcp --header "Authori
 
 No sign-in follows: the header is the credential. A read-only token is refused every tool that may change something.
 
-## Other clients, and claude.ai
+## claude.ai, and other clients the registry did not create
 
-Any MCP client that supports the MCP authorization specification (revision 2026-07-28) signs in the same way when it lets
-you set the client id to `protostar-mcp` and uses a loopback (`localhost` or `127.0.0.1`) redirect. claude.ai's connectors
-cannot yet: they sign in from Anthropic's servers with an `https` redirect and their own client identity, which needs the
-registry to accept clients it did not create and to show you a consent page (registry#135), and they reach the registry
-only over the public internet on port 443 ([Reachable from anywhere](./public-server.md)).
+claude.ai (on the web, Desktop and mobile) can add your registry as a **custom connector**. You need a registry that lists
+`client-consents` at `/v1/meta`, reachable from the public internet on port 443 ([Reachable from anywhere](./public-server.md)):
+claude.ai signs in from Anthropic's servers.
+
+1. In claude.ai, open **Customize**, then **Connectors**, **Add**, **Add custom connector**, and enter `https://REGISTRY/mcp`.
+   Leave the advanced settings alone: claude.ai finds out from the registry that it can sign in with its own client
+   identity, a metadata document at `https://claude.ai/oauth/mcp-oauth-client-metadata`, and needs no client id from you.
+2. Choose **Connect**. A window opens on your registry: sign in as you do for the CLI.
+3. The registry shows a consent page: **Allow claude.ai to use your registry?** It names the client by its address
+   (`claude.ai`), the name it gives itself (`Claude`), the account it will act as, where your browser goes next
+   (`claude.ai`) and what it may do. Choose **Approve**. If you did not just start this yourself, choose **Deny**: nothing
+   is issued.
+
+claude.ai then keeps itself signed in (it asks for `offline_access`). It asks to read first; when it calls a tool that writes,
+it is told to ask for `registry`, and you see the consent page again for that.
+
+The registry remembers your answer for that client, so the next sign-in by claude.ai for the same access goes straight
+through. To take it back, open `https://REGISTRY/client-consents` in a browser signed in to the registry and choose
+**Revoke**, or `DELETE /v1/client-consents/{id}` from a signed-in client. A revoked client is refused on its next request and
+has to ask you again.
+
+Any other MCP client that signs in with a Client ID Metadata Document works the same way, as does Claude Code when you add the
+server without `--client-id`: Claude Code's document only lists `localhost` addresses, so its consent page warns that any
+program on your computer could claim to be it. Approve it only when you just ran `claude mcp login` yourself.
+
+The registry fetches a client's metadata document only over `https`, from a public address, at most 5 KiB within 5 seconds.
+If your clients' documents live on your own network, set `ClientMetadataDocuments__AllowPrivateAddresses=true`. To accept no
+clients you did not create, set `ClientMetadataDocuments__Enabled=false`.
 
 ## When it does not connect
 
@@ -79,3 +102,5 @@ only over the public internet on port 443 ([Reachable from anywhere](./public-se
 | `401` with `invalid_token` | A token from `protostar auth login`, or one for another registry | Sign in with `--client-id protostar-mcp` as above, or use an access token |
 | `403` with `insufficient_scope` | A read-only sign-in called a tool that writes | Sign in with the `registry` scope as above |
 | `403` with `foreign-origin` | A browser page on another site called `/mcp` | Add its origin to `Mcp__AllowedOrigins` if you mean to allow it |
+| `invalid_client` in the browser | The client's metadata document could not be fetched or is not valid; the page says why | Check the registry can reach the client's address on the internet |
+| `Start again` after Approve | The consent page came from an earlier sign-in, or another browser | Start the connection again from the client |
