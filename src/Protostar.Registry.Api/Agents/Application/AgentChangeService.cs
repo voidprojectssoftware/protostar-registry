@@ -119,7 +119,8 @@ public sealed class AgentChangeService
             var tombstones = await TombstonesAsync(creatorId, projectId, cancellationToken);
             _db.AgentTombstones.RemoveRange(Tombstones.Renamed(tombstones, name, newName));
             var versions = await VersionsAsync(agent, cancellationToken);
-            _db.AgentTombstones.Add(AgentTombstone.Renamed(agent, name, LastVersion(versions), DateTimeOffset.UtcNow, versions));
+            _db.AgentTombstones.Add(AgentTombstone.Renamed(
+                agent, name, LastVersion(versions), DateTimeOffset.UtcNow, versions, named is { IsUnchanged: false } ? named.Version.VersionNumber : null));
         }
 
         try

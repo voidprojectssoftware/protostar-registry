@@ -62,6 +62,13 @@ public sealed class SearchEntry
     /// <summary>For a memory entry, the file's <c>UpdatedAt</c> when it was indexed; a later change makes the entry stale.</summary>
     public DateTimeOffset? MemoryFileUpdatedAt { get; private set; }
 
+    /// <summary>For a memory entry, the version indexed, which dates the hit; <c>null</c> otherwise, and for an entry from before it was kept.</summary>
+    /// <remarks>
+    /// A search hit on memory is dated by when this version was written (registry#224), not by <see cref="MemoryFileUpdatedAt"/>, which
+    /// also moves when a machine reports a pull. The backfill re-indexes an entry without it.
+    /// </remarks>
+    public Guid? MemoryFileVersionId { get; private set; }
+
     /// <summary>The position of this piece among its source's entries, from 0.</summary>
     public int Segment { get; private set; }
 
@@ -108,10 +115,12 @@ public sealed class SearchEntry
     /// <param name="ownerId">The file's owner.</param>
     /// <param name="memoryFileId">The file.</param>
     /// <param name="fileUpdatedAt">The file's <c>UpdatedAt</c> as loaded, so a later change is seen as stale.</param>
+    /// <param name="versionId">The version indexed (<see cref="MemoryFileVersionId"/>).</param>
     /// <param name="machineId">The machine that first sent the version indexed.</param>
     /// <param name="text">The version's text, not yet redacted; <c>null</c> when there is nothing to search (deleted everywhere, or not text).</param>
     /// <param name="now">The time of indexing.</param>
-    public static IReadOnlyList<SearchEntry> ForMemoryFile(Guid ownerId, Guid memoryFileId, DateTimeOffset fileUpdatedAt, Guid machineId, string? text, DateTimeOffset now) =>
+    public static IReadOnlyList<SearchEntry> ForMemoryFile(
+        Guid ownerId, Guid memoryFileId, DateTimeOffset fileUpdatedAt, Guid versionId, Guid machineId, string? text, DateTimeOffset now) =>
         Segments(text).Select((segment, i) => new SearchEntry
         {
             Id = Guid.NewGuid(),
@@ -119,6 +128,7 @@ public sealed class SearchEntry
             Source = SearchSource.Memory,
             MemoryFileId = memoryFileId,
             MemoryFileUpdatedAt = fileUpdatedAt,
+            MemoryFileVersionId = versionId,
             Segment = i,
             MachineId = machineId,
             Text = segment,

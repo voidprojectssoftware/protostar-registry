@@ -20,15 +20,15 @@ public sealed class SearchEntryTests
     }
 
     [Fact]
-    public void A_memory_entry_holds_redacted_text_and_the_file_change_it_was_made_from()
+    public void A_memory_entry_holds_redacted_text_and_the_file_change_and_version_it_was_made_from()
     {
-        var updatedAt = Now.AddMinutes(-5);
+        var (updatedAt, versionId) = (Now.AddMinutes(-5), Guid.NewGuid());
 
-        var entry = Assert.Single(SearchEntry.ForMemoryFile(Guid.NewGuid(), Guid.NewGuid(), updatedAt, Guid.NewGuid(), "password=hunter2-supersecret", Now));
+        var entry = Assert.Single(SearchEntry.ForMemoryFile(Guid.NewGuid(), Guid.NewGuid(), updatedAt, versionId, Guid.NewGuid(), "password=hunter2-supersecret", Now));
 
         Assert.Equal("password=[redacted:secret]", entry.Text);
         Assert.Equal(SearchSource.Memory, entry.Source);
-        Assert.Equal(updatedAt, entry.MemoryFileUpdatedAt);
+        Assert.Equal((updatedAt, versionId), (entry.MemoryFileUpdatedAt, entry.MemoryFileVersionId));
     }
 
     [Fact]

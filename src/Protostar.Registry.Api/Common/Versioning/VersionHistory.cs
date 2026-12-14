@@ -13,10 +13,10 @@ namespace Protostar.Registry.Api.Common;
 /// names the item had (<see cref="ITombstone.RenamedTo"/> follows the item through every later rename, so all of its old
 /// names name it). A rename that set the item's own <c>name:</c> line (registry#181) stored the next version to do it, and that
 /// version is the rename: its change is <see cref="VersionChange.Renamed"/>. A delete removes the versions and their content,
-/// so a deleted item's history is what its tombstone kept: each version's number and content hash, with no push time, machine
-/// or content, and the delete as an event on the last. What tombstones do not keep is not listed: a name taken again by
-/// another item forgets its tombstone, and with it that step of the rename chain, and the names a deleted item was renamed
-/// from no longer name it (<see cref="ITombstone.TargetDeleted"/>).
+/// so a deleted item's history is what its tombstones kept: each version's number and content hash, with no push time, machine
+/// or content, the renames read from the tombstones of its old names (which keep its id), and the delete as an event on the
+/// last. What tombstones do not keep is not listed: a name taken again by another item forgets its tombstone, and with it that
+/// step of the rename chain.
 /// </para>
 /// </remarks>
 public static class VersionHistory
@@ -32,10 +32,11 @@ public static class VersionHistory
     /// name, or to <paramref name="name"/> for the latest.
     /// </para>
     /// <para>
-    /// A rename's tombstone records the version that was current when the transaction read it, before the rename stored its own,
-    /// so the version a rename stored is the next one, pushed no later than the rename: any other push of the next version
-    /// came after the rename, since the rename read its version as current. That version becomes the rename. A rename that
-    /// stored none (its file already said the new name, or a client that did not ask) is an event on the version it recorded.
+    /// The version a rename stored is the one its tombstone says (<see cref="RemovedName.StoredVersion"/>). A tombstone from before
+    /// that was kept recorded only the version current when the transaction read it, before the rename stored its own, so there the
+    /// version a rename stored is the next one, pushed no later than the rename: any other push of the next version came after the
+    /// rename, since the rename read its version as current. That version becomes the rename. A rename that stored none (its file
+    /// already said the new name, or a client that did not ask) is an event on the version it recorded.
     /// </para>
     /// </remarks>
     public static IReadOnlyList<VersionHistoryEntry> OfLive(string name, IEnumerable<PushedVersion> versions, IEnumerable<RemovedName> renamedFrom)
@@ -44,14 +45,49 @@ public static class VersionHistory
         var entries = pushed.Select((v, i) => new VersionHistoryEntry(
             i == 0 ? VersionChange.Created : VersionChange.Edited, v.Number, v.CreatedAt, v.ContentHash, v.MachineId, null, null, ContentKept: true,
             Provenance.OrMachine(v.Provenance, v.MachineId))).ToList();
+        ApplyRenames(entries, renamedFrom, name);
+        return entries.OrderByDescending(e => e.Version).ToList();
+    }
 
+    /// <summary>The history of an item that was deleted under <paramref name="deleted"/>'s name, newest first.</summary>
+    /// <param name="deleted">The tombstone the delete left.</param>
+    /// <param name="versions">The versions that tombstone kept, as number and content hash; empty for a delete from before they were kept.</param>
+    /// <param name="renamedFrom">
+    /// The tombstones of the names the item was renamed from before it was deleted: those that keep its id and were removed before
+    /// <paramref name="deleted"/>. The delete cleared their <see cref="ITombstone.RenamedTo"/>, so the id is what still ties them to it.
+    /// </param>
+    /// <remarks>
+    /// The versions, newest first, with no time, machine or content. A rename is read as for <see cref="OfLive"/>, except that with
+    /// no push times left only the version its tombstone says it stored can be the rename's: a rename from before that was kept is
+    /// an event on the version it recorded (registry#224). The delete is an event on the last version it recorded. A delete from
+    /// before the versions were kept leaves no entries: the history's <see cref="ItemHistory.DeletedAt"/> still says when.
+    /// </remarks>
+    public static IReadOnlyList<VersionHistoryEntry> OfDeleted(
+        RemovedName deleted, IEnumerable<(int Number, string ContentHash)> versions, IEnumerable<RemovedName> renamedFrom)
+    {
+        var entries = versions.OrderBy(v => v.Number)
+            .Select((v, i) => new VersionHistoryEntry(
+                i == 0 ? VersionChange.Created : VersionChange.Edited, v.Number, null, v.ContentHash, null, null, null, ContentKept: false))
+            .ToList();
+        ApplyRenames(entries, renamedFrom, deleted.Name);
+        var at = AtOrBefore(entries, deleted.LastVersion);
+        if (at >= 0)
+            entries[at] = entries[at].WithEvent(new VersionEvent(VersionChange.Deleted, deleted.RemovedAt, null, null));
+        return entries.OrderByDescending(e => e.Version).ToList();
+    }
+
+    // Marks each rename on the version it stored, or adds it as an event on the version current then. Each is from its tombstone's
+    // name to the next old name, or to `name` for the latest. Entries are ordered by number.
+    private static void ApplyRenames(List<VersionHistoryEntry> entries, IEnumerable<RemovedName> renamedFrom, string name)
+    {
         var renames = renamedFrom.OrderBy(r => r.RemovedAt).ToList();
         for (var i = 0; i < renames.Count; i++)
         {
             var rename = renames[i];
             var to = i + 1 < renames.Count ? renames[i + 1].Name : name;
-            var stored = entries.FindIndex(e =>
-                e.Version == rename.LastVersion + 1 && e.Change == VersionChange.Edited && e.At <= rename.RemovedAt);
+            var stored = rename.StoredVersion is { } number
+                ? entries.FindIndex(e => e.Version == number && e.Change == VersionChange.Edited)
+                : entries.FindIndex(e => e.Version == rename.LastVersion + 1 && e.Change == VersionChange.Edited && e.At <= rename.RemovedAt);
             if (stored >= 0)
             {
                 entries[stored] = entries[stored] with { Change = VersionChange.Renamed, From = rename.Name, To = to };
@@ -62,27 +98,6 @@ public static class VersionHistory
             if (at >= 0)
                 entries[at] = entries[at].WithEvent(new VersionEvent(VersionChange.Renamed, rename.RemovedAt, rename.Name, to));
         }
-
-        return entries.OrderByDescending(e => e.Version).ToList();
-    }
-
-    /// <summary>The history of an item that was deleted under <paramref name="deleted"/>'s name, newest first.</summary>
-    /// <param name="deleted">The tombstone the delete left.</param>
-    /// <param name="versions">The versions that tombstone kept, as number and content hash; empty for a delete from before they were kept.</param>
-    /// <remarks>
-    /// The versions, newest first, with no time, machine or content; the delete is an event on the last version it recorded.
-    /// A delete from before the versions were kept leaves no entries: the history's <see cref="ItemHistory.DeletedAt"/> still says when.
-    /// </remarks>
-    public static IReadOnlyList<VersionHistoryEntry> OfDeleted(RemovedName deleted, IEnumerable<(int Number, string ContentHash)> versions)
-    {
-        var entries = versions.OrderBy(v => v.Number)
-            .Select((v, i) => new VersionHistoryEntry(
-                i == 0 ? VersionChange.Created : VersionChange.Edited, v.Number, null, v.ContentHash, null, null, null, ContentKept: false))
-            .ToList();
-        var at = AtOrBefore(entries, deleted.LastVersion);
-        if (at >= 0)
-            entries[at] = entries[at].WithEvent(new VersionEvent(VersionChange.Deleted, deleted.RemovedAt, null, null));
-        return entries.OrderByDescending(e => e.Version).ToList();
     }
 
     // The entry for version `number`, or the newest before it when that one is not listed; -1 when none is. Entries are ordered
@@ -106,7 +121,11 @@ public sealed record PushedVersion(int Number, DateTimeOffset CreatedAt, string 
 /// <param name="Name">The removed name.</param>
 /// <param name="LastVersion">The item's current version when the name was removed.</param>
 /// <param name="RemovedAt">When it was removed.</param>
-public sealed record RemovedName(string Name, int LastVersion, DateTimeOffset RemovedAt);
+/// <param name="StoredVersion">
+/// For a rename, the version it stored to set the item's own <c>name:</c> line; <c>null</c> when it stored none, for a delete, and
+/// for a rename from before the registry kept this (registry#224).
+/// </param>
+public sealed record RemovedName(string Name, int LastVersion, DateTimeOffset RemovedAt, int? StoredVersion = null);
 
 /// <summary>What one version of a history did, or what an event on it did.</summary>
 public enum VersionChange

@@ -64,6 +64,13 @@ public sealed class AgentTombstone : ITombstone
     /// </remarks>
     public IReadOnlyList<RemovedAgentVersion> Versions { get; private set; } = [];
 
+    /// <summary>The version a rename stored to set the agent's own <c>name:</c> line (registry#181); <c>null</c> when it stored none.</summary>
+    /// <remarks>
+    /// Kept at write time so a history can say which version the rename made after the agent is deleted, when no version has a
+    /// push time left to tell it by (registry#224). Also <c>null</c> for a delete, and for a rename from before this was kept.
+    /// </remarks>
+    public int? StoredVersion { get; private set; }
+
     /// <summary>The tombstone for <paramref name="agent"/>, which is about to be deleted.</summary>
     /// <param name="agent">The agent being deleted.</param>
     /// <param name="lastVersion">Its current version number.</param>
@@ -78,12 +85,16 @@ public sealed class AgentTombstone : ITombstone
     /// <param name="lastVersion">Its current version number.</param>
     /// <param name="now">When it was renamed.</param>
     /// <param name="versions">Its versions' content hashes (<see cref="Versions"/>).</param>
+    /// <param name="storedVersion">The version the rename stored, if it stored one (<see cref="StoredVersion"/>).</param>
     /// <exception cref="ArgumentException"><paramref name="oldName"/> is the agent's name, so nothing was renamed.</exception>
-    public static AgentTombstone Renamed(Agent agent, string oldName, int lastVersion, DateTimeOffset now, IReadOnlyList<RemovedAgentVersion>? versions = null)
+    public static AgentTombstone Renamed(
+        Agent agent, string oldName, int lastVersion, DateTimeOffset now, IReadOnlyList<RemovedAgentVersion>? versions = null, int? storedVersion = null)
     {
         if (oldName == agent.Name)
             throw new ArgumentException("A rename tombstone is for the name the agent no longer has.", nameof(oldName));
-        return For(agent, oldName, lastVersion, agent.Name, now, versions);
+        var tombstone = For(agent, oldName, lastVersion, agent.Name, now, versions);
+        tombstone.StoredVersion = storedVersion;
+        return tombstone;
     }
 
     private static AgentTombstone For(

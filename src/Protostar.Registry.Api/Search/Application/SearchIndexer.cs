@@ -58,13 +58,13 @@ public sealed class SearchIndexer
         var current = file.Current();
         var version = await _db.MemoryFileVersions.AsNoTracking()
             .Where(v => v.MemoryFileId == file.Id && v.Number == current.Version)
-            .Select(v => new { v.Content, v.MachineId })
+            .Select(v => new { v.Id, v.Content, v.MachineId })
             .SingleAsync(cancellationToken);
 
         var text = current.DeletedEverywhere || Array.IndexOf(version.Content, (byte)0) >= 0
             ? null
             : Encoding.UTF8.GetString(version.Content);
-        var entries = SearchEntry.ForMemoryFile(file.OwnerId, file.Id, file.UpdatedAt, version.MachineId, text, DateTimeOffset.UtcNow);
+        var entries = SearchEntry.ForMemoryFile(file.OwnerId, file.Id, file.UpdatedAt, version.Id, version.MachineId, text, DateTimeOffset.UtcNow);
 
         await _db.SearchEntries.Where(e => e.MemoryFileId == file.Id).ExecuteDeleteAsync(cancellationToken);
         await SaveAsync(entries, cancellationToken);

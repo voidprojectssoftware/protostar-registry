@@ -8,7 +8,7 @@ namespace Protostar.Registry.Api.Search;
 /// <remarks>
 /// <para>
 /// Missing means a memory file with no entry of <see cref="SearchEntry.CurrentIndexVersion"/> made from its latest
-/// change, and an agent with no entry of that version made from its current version. Entries left from a transcript's earlier revisions are removed. Transcript chunks are indexed by
+/// change that names the version it indexed (registry#224), and an agent with no entry of that version made from its current version. Entries left from a transcript's earlier revisions are removed. Transcript chunks are indexed by
 /// <see cref="TranscriptReprocessor"/>, which reads each transcript's chunks once for both its summary and its entries.
 /// </para>
 /// <para>
@@ -86,7 +86,8 @@ public sealed class SearchBackfill
             var batch = await _db.MemoryFiles.AsNoTracking()
                 // An erased file has no entries and needs none, so it would otherwise be picked again forever.
                 .Where(f => !failed.Contains(f.Id) && f.ErasedAt == null &&
-                    !_db.SearchEntries.Any(e => e.MemoryFileId == f.Id && e.IndexVersion == SearchEntry.CurrentIndexVersion && e.MemoryFileUpdatedAt == f.UpdatedAt))
+                    !_db.SearchEntries.Any(e => e.MemoryFileId == f.Id && e.IndexVersion == SearchEntry.CurrentIndexVersion && e.MemoryFileUpdatedAt == f.UpdatedAt &&
+                        e.MemoryFileVersionId != null))
                 .OrderBy(f => f.CreatedAt)
                 .Select(f => f.Id)
                 .Take(BatchSize)

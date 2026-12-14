@@ -63,6 +63,13 @@ public sealed class SkillTombstone : ITombstone
     /// </remarks>
     public IReadOnlyList<RemovedSkillVersion> Versions { get; private set; } = [];
 
+    /// <summary>The version a rename stored to set the skill's own <c>name:</c> line (registry#181); <c>null</c> when it stored none.</summary>
+    /// <remarks>
+    /// Kept at write time so a history can say which version the rename made after the skill is deleted, when no version has a
+    /// push time left to tell it by (registry#224). Also <c>null</c> for a delete, and for a rename from before this was kept.
+    /// </remarks>
+    public int? StoredVersion { get; private set; }
+
     /// <summary>The tombstone for <paramref name="skill"/>, which is about to be deleted.</summary>
     /// <param name="skill">The skill being deleted.</param>
     /// <param name="lastVersion">Its current version number.</param>
@@ -77,12 +84,16 @@ public sealed class SkillTombstone : ITombstone
     /// <param name="lastVersion">Its current version number.</param>
     /// <param name="now">When it was renamed.</param>
     /// <param name="versions">Its versions' content hashes (<see cref="Versions"/>).</param>
+    /// <param name="storedVersion">The version the rename stored, if it stored one (<see cref="StoredVersion"/>).</param>
     /// <exception cref="ArgumentException"><paramref name="oldName"/> is the skill's name, so nothing was renamed.</exception>
-    public static SkillTombstone Renamed(Skill skill, string oldName, int lastVersion, DateTimeOffset now, IReadOnlyList<RemovedSkillVersion>? versions = null)
+    public static SkillTombstone Renamed(
+        Skill skill, string oldName, int lastVersion, DateTimeOffset now, IReadOnlyList<RemovedSkillVersion>? versions = null, int? storedVersion = null)
     {
         if (oldName == skill.Name)
             throw new ArgumentException("A rename tombstone is for the name the skill no longer has.", nameof(oldName));
-        return For(skill, oldName, lastVersion, skill.Name, now, versions);
+        var tombstone = For(skill, oldName, lastVersion, skill.Name, now, versions);
+        tombstone.StoredVersion = storedVersion;
+        return tombstone;
     }
 
     private static SkillTombstone For(

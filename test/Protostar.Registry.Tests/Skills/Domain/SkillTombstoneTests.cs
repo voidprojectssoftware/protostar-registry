@@ -57,6 +57,19 @@ public sealed class SkillTombstoneTests
     }
 
     [Fact]
+    public void A_rename_remembers_the_version_it_stored_and_a_delete_none()
+    {
+        var skill = SkillAt(2, "greet-user");
+        var deleted = SkillTombstone.Deleted(skill, 2, Now);
+        skill.Rename(skill.CreatorId, "hello", ["greet-user"]);
+
+        var stored = SkillTombstone.Renamed(skill, "greet-user", 1, Now, storedVersion: 2);
+        var none = SkillTombstone.Renamed(skill, "greet-user", 2, Now);
+
+        Assert.Equal((2, (int?)null, (int?)null), (stored.StoredVersion, none.StoredVersion, deleted.StoredVersion));
+    }
+
+    [Fact]
     public void Renamed_refuses_the_name_the_skill_still_has()
     {
         var skill = SkillAt(1, "greet-user");
