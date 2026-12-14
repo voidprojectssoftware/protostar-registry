@@ -100,7 +100,7 @@ the value is and why it is safe:
 
 | Attribute | Value | Where |
 |---|---|---|
-| `protostar.resource.kind` | `skill`, `agent`, `memory`, `session`, `project`, `cluster`, `snapshot`, `machine`, `access-token`, `configuration`, `client-consent`, `search` | service spans, CLI steps |
+| `protostar.resource.kind` | `skill`, `agent`, `memory`, `session`, `project`, `cluster`, `snapshot`, `machine`, `access-token`, `configuration`, `client-consent`, `sync-state`, `search` | service spans, CLI steps |
 | `protostar.resource.name` | the resource's name or relative path as the user named it (`code-review`, `notes/deploy.md`) | when one resource is acted on |
 | `protostar.resource.id` | the resource's Guid | when known |
 | `protostar.resource.version` | version number | pushes, reads of a version |

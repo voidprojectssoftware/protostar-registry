@@ -307,6 +307,28 @@ public sealed class ProjectService
     /// <summary>The caller's project a person named exactly (<see cref="NamedAsync"/>), with the folders its sessions came from.</summary>
     public async Task<ProjectGet> GetAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<ProjectService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project).Caller(caller);
+        try
+        {
+            var got = await GetCoreAsync(caller, project, cancellationToken);
+            if (got.Project is { } listing)
+                activity.ResourceId(listing.Id).Outcome(ProtostarOutcome.Ok);
+            else if (got.Refused?.Failure is { } failure)
+                activity.Refused(failure);
+            else
+                activity.Refused("not-found");
+            return got;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ProjectGet> GetCoreAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
+    {
         var (found, refused) = await NamedAsync(caller.UserId, project, cancellationToken);
         if (found is null)
             return new ProjectGet(null, refused!);
@@ -320,6 +342,26 @@ public sealed class ProjectService
     /// redirects from it, since the id is what stays. Renaming to the name it has is <see cref="ProjectRenameOutcome.Unchanged"/>.
     /// </remarks>
     public async Task<ProjectRenameResult> RenameAsync(RegistryCaller caller, string? project, string? newName, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ProjectService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project).Caller(caller);
+        try
+        {
+            var renamed = await RenameCoreAsync(caller, project, newName, cancellationToken);
+            if (renamed.Failure is { } failure)
+                activity.Refused(failure);
+            else
+                activity.ResourceId(renamed.Project?.Id).Outcome(renamed.Outcome == ProjectRenameOutcome.Unchanged ? ProtostarOutcome.Unchanged : ProtostarOutcome.Ok);
+            return renamed;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ProjectRenameResult> RenameCoreAsync(RegistryCaller caller, string? project, string? newName, CancellationToken cancellationToken)
     {
         if (!ProjectName.TryCreate(newName, out var name))
             return ProjectRenameResult.Fail(ProjectRenameFailure.Invalid, $"A project's name is {ProjectName.Rule}.");
