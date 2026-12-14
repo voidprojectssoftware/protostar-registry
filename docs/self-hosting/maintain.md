@@ -28,14 +28,15 @@ ideas are the same; Compose prefixes the volume names with the project name (`do
 2. Pull the new image, then replace the registry container. Postgres and the object store keep running.
    On a home server, first change `TAG` in `~/protostar-registry/settings.sh` to the new release:
    ```bash
-   cd ~/protostar-registry && . ./settings.sh    # home server; for the trial, set TAG=<new release> instead
+   cd ~/protostar-registry && . ./settings.sh    # home server; for the trial, set PORT=<your port> TAG=<new release> instead
    docker pull ghcr.io/voidprojectssoftware/protostar-registry:$TAG
    docker rm -f protostar-registry
    ```
 3. Start the registry again, from the folder you set up in. On a home server, run the registry command in
    [step 6](./home-server.md#6-start-the-registry) again; it reads the tag from `settings.sh`. For the trial,
    run the registry's `docker run` command from
-   [step 2](./try-it-locally.md#2-start-postgres-the-object-store-and-the-registry) with the new `TAG`.
+   [step 2](./try-it-locally.md#2-start-postgres-the-object-store-and-the-registry) with the new `TAG` (and the
+   same `PORT`: unset, Docker picks a random port).
 4. Check it: `curl -sk https://<address>/v1/meta` (for the trial, `curl -s http://127.0.0.1:$PORT/v1/meta`) shows the new `version`, and `protostar auth status` still
    says you are signed in. The registry applies any database migration by itself when it starts.
 
@@ -45,6 +46,7 @@ Run this on the machine the registry runs on. It writes a dated folder with a da
 object store:
 
 ```bash
+umask 077    # the backup is readable by you alone
 mkdir -p ~/protostar-backups/$(date +%F) && cd ~/protostar-backups/$(date +%F)
 docker exec protostar-postgres pg_dump -U registry -Fc registry > registry.dump
 docker stop protostar-objectstore
@@ -69,29 +71,40 @@ session the registry stores, and the folder holds its keys.
 This puts a backup into an empty registry, on the same machine or a new one. **It deletes the registry's
 current data**, so only do it when that data is lost or unwanted.
 
-1. On a home server, put the registry folder back first:
+1. Say which backup to restore:
    ```bash
-   cp -a ~/protostar-backups/<date>/registry-folder ~/protostar-registry
+   BACKUP=~/protostar-backups/<date>
    ```
-2. Remove the containers and volumes, if they exist, and go to the backup:
+2. On a home server, put the registry folder back, and work from it: the setup commands below read
+   `registry.env` and mount files from it. If `~/protostar-registry` still exists, move it aside first, or `cp`
+   puts the copy inside it instead of in its place.
+   ```bash
+   [ -e ~/protostar-registry ] && mv ~/protostar-registry ~/protostar-registry.old
+   cp -a "$BACKUP/registry-folder" ~/protostar-registry
+   cd ~/protostar-registry && . ./settings.sh
+   ```
+   For the trial, set `PORT` and `TAG` as in its [step 1](./try-it-locally.md#1-choose-a-port-and-a-version).
+3. Remove the containers and volumes, if they exist:
    ```bash
    docker rm -f protostar-registry protostar-objectstore protostar-postgres
    docker volume rm protostar-postgres protostar-objectstore
-   cd ~/protostar-backups/<date>
    ```
-3. Start Postgres with the same `docker run` command as when you set up (its own volume starts empty), wait
+4. Start Postgres with the same `docker run` command as when you set up (its own volume starts empty), wait
    until it accepts connections, and load the dump:
    ```bash
    until docker exec protostar-postgres pg_isready -h localhost -U registry -d registry; do sleep 1; done
-   docker exec -i protostar-postgres pg_restore -U registry -d registry --no-owner < registry.dump
+   docker exec -i protostar-postgres pg_restore -U registry -d registry --no-owner < "$BACKUP/registry.dump"
    ```
-4. Put the object store's files back into a new volume, before the object store starts:
+5. Put the object store's files back into a new volume, before the object store starts:
    ```bash
    docker volume create protostar-objectstore
-   docker run --rm -v protostar-objectstore:/data -v "$PWD":/backup:ro alpine tar xzf /backup/objectstore.tgz -C /data
+   docker run --rm -v protostar-objectstore:/data -v "$BACKUP":/backup:ro alpine tar xzf /backup/objectstore.tgz -C /data
    ```
-5. On a home server, go back to `~/protostar-registry`, because the registry's command mounts files from it. Start the object store and the registry with
-   the same `docker run` commands as when you set up, then check `/health` and run `protostar sessions list`.
+6. Start the object store and the registry with the same `docker run` commands as when you set up, then check
+   `/health` and run `protostar sessions list`.
+7. On each machine that backs up to this registry, run `protostar sessions push --verify` once. The CLI
+   remembers what it has sent, so a plain `sessions push` skips sessions it sent after the backup was taken;
+   `--verify` asks the registry what it holds and sends again what the restore lost.
 
 On a home server, the token keys come back with the folder, so everyone stays signed in. The trial on
 [Try it on your machine](./try-it-locally.md) keeps its keys in the `protostar-home` volume instead, which this

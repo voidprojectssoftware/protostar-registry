@@ -125,6 +125,11 @@ docker run -d --name protostar-registry --network protostar --restart unless-sto
   ghcr.io/voidprojectssoftware/protostar-registry:$TAG
 ```
 
+With a **proxy on this machine**, publish the port on loopback only, `-p 127.0.0.1:$PORT:8080`, so the
+registry's plain-HTTP port is not reachable from your network and everything goes through the proxy. With a
+proxy on another machine it has to be reachable, so keep `-p $PORT:8080` and, if you can, let your firewall
+admit only the proxy to that port.
+
 ## 7. Point the proxy at it
 
 In your proxy, add a host for `<public hostname>` with its TLS certificate, forwarding to the address from
