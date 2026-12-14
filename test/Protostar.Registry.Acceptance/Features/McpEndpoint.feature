@@ -13,7 +13,7 @@ Feature: My agents reach the registry's own MCP endpoint
     And the user "alice" is signed in
     And alice has created the access token "agent"
     When alice's agent connects to the MCP endpoint with the token "agent"
-    Then the agent sees exactly the tools "search, list_sessions, get_session, get_session_skills, get_session_agents, get_memory, get_agent, list_skills, get_skill, create_skill, edit_skill, rename_skill, list_agents, create_agent, edit_agent, rename_agent, list_memory, create_memory, edit_memory, move_memory, list_clusters, get_cluster, create_cluster, rename_cluster, add_to_cluster, remove_from_cluster, list_projects, rename_project, link_project, unlink_project, list_machines, preview_delete_skill, delete_skill, preview_delete_agent, delete_agent, preview_delete_memory, delete_memory, preview_delete_session, delete_session, preview_delete_cluster, delete_cluster, list_config, get_config, diff_config, create_config, edit_config, rename_config, preview_delete_config, delete_config"
+    Then the agent sees exactly the tools "search, list_sessions, get_session, get_session_skills, get_session_agents, get_memory, get_agent, list_skills, get_skill, get_skill_template, create_skill, edit_skill, rename_skill, list_agents, get_agent_template, create_agent, edit_agent, rename_agent, list_memory, create_memory, edit_memory, move_memory, list_clusters, get_cluster, create_cluster, rename_cluster, add_to_cluster, remove_from_cluster, list_projects, rename_project, link_project, unlink_project, list_machines, preview_delete_skill, delete_skill, preview_delete_agent, delete_agent, preview_delete_memory, delete_memory, preview_delete_session, delete_session, preview_delete_cluster, delete_cluster, list_config, get_config, diff_config, create_config, edit_config, rename_config, preview_delete_config, delete_config"
 
   # The classification of every tool the endpoint serves, as AccessTokens.feature classifies endpoints. A new tool fails
   # this scenario until it is added here: read (marked readOnlyHint, so a read-only token may call it), write, or destructive
@@ -34,10 +34,12 @@ Feature: My agents reach the registry's own MCP endpoint
       | get_agent           | read  |
       | list_skills         | read  |
       | get_skill           | read  |
+      | get_skill_template  | read  |
       | create_skill        | write |
       | edit_skill          | write |
       | rename_skill        | write |
       | list_agents         | read  |
+      | get_agent_template  | read  |
       | create_agent        | write |
       | edit_agent          | write |
       | rename_agent        | write |

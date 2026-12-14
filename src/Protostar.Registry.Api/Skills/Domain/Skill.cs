@@ -150,6 +150,37 @@ public sealed class Skill : AggregateRoot, IMovesWithFolder
         return true;
     }
 
+    /// <summary>Stores the current version again with its SKILL.md <c>name:</c> set to the skill's name, as the next version.</summary>
+    /// <param name="by">The user renaming the skill.</param>
+    /// <param name="now">When.</param>
+    /// <param name="pushedFrom">The machine the rename came from, when the caller's credential names one.</param>
+    /// <param name="provenance">Where the rename came from (ADR 0012).</param>
+    /// <returns>
+    /// The new version; <c>null</c> when nothing needs to change: there is no current version, its SKILL.md already says this name,
+    /// declares no <c>name:</c> line, or is not UTF-8 text.
+    /// </returns>
+    /// <remarks>
+    /// How the registry completes a rename (registry#181), so the skill's own content agrees with its name and no client re-pushes or
+    /// rewrites it. Called after <see cref="Rename"/>, in the same unit of work. Only the <c>name:</c> line changes
+    /// (<see cref="FrontMatter.Named"/>); every other file keeps its bytes. The current version, with its files, must be loaded.
+    /// </remarks>
+    /// <exception cref="SkillCreatorViolationException"><paramref name="by"/> is not this skill's creator.</exception>
+    /// <exception cref="SkillSizeExceededException">The longer name takes the skill over its size limit.</exception>
+    public SkillVersionPushOutcome? NameManifest(Guid by, DateTimeOffset now, Guid? pushedFrom, Provenance? provenance)
+    {
+        if (CurrentVersion is not { } current)
+            return null;
+        var manifestFile = current.Files.FirstOrDefault(f => string.Equals(f.RelativePath.Value, "SKILL.md", StringComparison.OrdinalIgnoreCase));
+        if (manifestFile is null || FrontMatter.Named(manifestFile.Content, Name) is not { } named)
+            return null;
+
+        var files = current.Files
+            .Select(f => SkillFileContent.Create(f.RelativePath, f == manifestFile ? named : f.Content))
+            .ToList();
+        var manifest = SkillManifestParser.Parse(System.Text.Encoding.UTF8.GetString(named)) ?? SkillManifest.Empty;
+        return PushVersion(by, manifest, files, now, current.VersionNumber, pushedFrom, provenance);
+    }
+
     /// <summary>Checks that <paramref name="deletedBy"/> may delete this skill, with every version and file it holds.</summary>
     /// <remarks>
     /// The caller removes the row; the versions and their files cascade from it. Deleting is the aggregate's call

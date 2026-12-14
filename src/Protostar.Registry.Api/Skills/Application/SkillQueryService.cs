@@ -373,31 +373,58 @@ public sealed class SkillQueryService
             return SkillFind.Refused(SkillFindOutcome.Invalid, "id or name is required: a skill's id or name from list_skills.");
         name = name.Trim();
         project = string.IsNullOrWhiteSpace(project) ? null : project.Trim();
-        if (global && project is not null)
-            return SkillFind.Refused(SkillFindOutcome.Invalid, "Give global or project, not both: global: true is the global skill, project a project's.");
 
         var named = (await ListAsync(caller, new SkillListFilter(IncludeProjects: true), cancellationToken))
             .Where(s => string.Equals(s.Name, name, StringComparison.Ordinal)).ToList();
-        var matches = global ? named.Where(s => s.ProjectId is null).ToList()
-            : project is null ? named
-            : Guid.TryParse(project, out var projectGuid) ? named.Where(s => s.ProjectId == projectGuid).ToList()
-            : named.Where(s => s.ProjectName?.Contains(project, StringComparison.OrdinalIgnoreCase) == true).ToList();
-        if (matches.Count == 0)
+        var lookup = NameLookup.Decide(named, new NameScope(global, project), s => s.ProjectId, s => s.ProjectName);
+        return lookup.Outcome switch
         {
-            var where = global ? " among your global skills" : project is null ? "" : $" in a project matching '{project}'";
-            return SkillFind.Refused(SkillFindOutcome.NotFound, $"You have no skill named '{name}'{where}. Use list_skills to see them.");
-        }
-
-        return matches.Count > 1
-            ? new SkillFind(
+            NameLookupOutcome.Found => new SkillFind(SkillFindOutcome.Found, null, lookup.Item, []),
+            NameLookupOutcome.Ambiguous => new SkillFind(
                 SkillFindOutcome.Ambiguous,
-                $"More than one of your skills is named '{name}'. Call again with global: true for the global skill, or project set to a project skill's projectId.",
-                null, matches)
-            : new SkillFind(SkillFindOutcome.Found, null, matches[0], []);
+                $"More than one of your skills is named '{name}'. Ask again by one candidate's id, or with global: true for the global skill, or project set to a project skill's projectId.",
+                null, lookup.Candidates),
+            _ => new SkillFind(SkillFindOutcome.NotFound, NotFoundMessage(name, project, global, lookup.Candidates), null, lookup.Candidates),
+        };
+    }
+
+    // Why a name found nothing in the scopes asked, naming the scopes it is in instead.
+    private static string NotFoundMessage(string name, string? project, bool global, IReadOnlyList<SkillSummary> elsewhere)
+    {
+        var where = (global, project) switch
+        {
+            (true, null) => " among your global skills",
+            (false, { } p) => $" in a project matching '{p}'",
+            (true, { } p) => $" among your global skills or in a project matching '{p}'",
+            _ => "",
+        };
+        var message = $"You have no skill named '{name}'{where}.";
+        if (elsewhere.Count > 0)
+            message += " It is " + string.Join(", ", elsewhere.Select(s => s.ProjectName is { } p ? $"a skill of project {p}" : "your global skill")) + ": see candidates.";
+        return message + " Use list_skills to see them.";
     }
 
     // An id argument as the span's resource id; one that is not a GUID is refused by the lookup, and tagged as nothing.
     private static Guid? IdOf(string? id) => Guid.TryParse(id, out var parsed) ? parsed : null;
+
+    /// <summary>The files a new skill named <paramref name="name"/> starts from (<see cref="NewItemTemplate"/>), or why the name cannot name a skill.</summary>
+    /// <param name="caller">The caller.</param>
+    /// <param name="name">The new skill's name; surrounding spaces are dropped.</param>
+    /// <remarks>Reads nothing: a name in use or reserved is refused by the create itself, as a push of version 0 is.</remarks>
+    public SkillTemplate Template(RegistryCaller caller, string? name)
+    {
+        using var activity = ProtostarTelemetry.StartService<SkillQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller);
+        var trimmed = name?.Trim();
+        if (string.IsNullOrEmpty(trimmed) || !Skill.IsValidName(trimmed))
+        {
+            activity.Refused(SkillFindOutcome.Invalid);
+            return new SkillTemplate(null, null, "name is required, and must not contain '/' or '\\'.");
+        }
+
+        activity.Outcome(ProtostarOutcome.Ok);
+        return new SkillTemplate(trimmed, [new SkillTextFile(SkillManifestPath, NewItemTemplate.Markdown(trimmed))], null);
+    }
 
     // Tags the span with the skill found, or the refusal.
     private static SkillFind Record(Activity? activity, SkillFind find)
@@ -570,9 +597,15 @@ public enum SkillFindOutcome
 /// <summary>One of the caller's skills found by name, or why it was not found.</summary>
 /// <param name="Message">For a refusal, why, in words.</param>
 /// <param name="Skill">The skill found, for <see cref="SkillFindOutcome.Found"/>.</param>
-/// <param name="Candidates">For <see cref="SkillFindOutcome.Ambiguous"/>, the skills of that name.</param>
+/// <param name="Candidates">
+/// For <see cref="SkillFindOutcome.Ambiguous"/>, the skills of that name in the scopes asked; for <see cref="SkillFindOutcome.NotFound"/> by name,
+/// the skills of that name in other scopes (<see cref="NameLookup"/>).
+/// </param>
 public sealed record SkillFind(SkillFindOutcome Outcome, string? Message, SkillSummary? Skill, IReadOnlyList<SkillSummary> Candidates)
 {
+    /// <summary><see cref="Candidates"/> as a refusal lists them, over HTTP and MCP alike.</summary>
+    public IEnumerable<NameCandidate> NameCandidates => Candidates.Select(s => new NameCandidate(s.Id, s.Name, s.ProjectId, s.ProjectName, s.Version));
+
     public static SkillFind Refused(SkillFindOutcome outcome, string message) => new(outcome, message, null, []);
 }
 
@@ -581,3 +614,9 @@ public sealed record SkillFind(SkillFindOutcome Outcome, string? Message, SkillS
 /// <param name="Content">The version, its files redacted.</param>
 /// <param name="File">The file asked for, from <paramref name="Content"/>.</param>
 public sealed record SkillRead(SkillFind Find, SkillVersionContent? Content, SkillFileData? File);
+
+/// <summary>What a new skill starts from (<see cref="SkillQueryService.Template"/>), or why the name was refused.</summary>
+/// <param name="Name">The skill's name; <c>null</c> when refused.</param>
+/// <param name="Files">Its files, SKILL.md alone; <c>null</c> when refused.</param>
+/// <param name="Problem">Why the name cannot name a skill; <c>null</c> when it can.</param>
+public sealed record SkillTemplate(string? Name, IReadOnlyList<SkillTextFile>? Files, string? Problem);

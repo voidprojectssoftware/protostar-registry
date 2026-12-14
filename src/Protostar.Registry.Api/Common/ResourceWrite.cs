@@ -82,8 +82,8 @@ public sealed record ResourceWrite
     /// <summary>For <see cref="WriteFailure.UnknownProject"/> and <see cref="WriteFailure.AmbiguousProject"/>, the projects to choose from.</summary>
     public IReadOnlyList<ProjectChoice> Projects { get; init; } = [];
 
-    /// <summary>For <see cref="WriteFailure.Ambiguous"/>, the items of that name, each with its project (<c>null</c> for the global or personal one).</summary>
-    public IReadOnlyList<ProjectChoice?> Candidates { get; init; } = [];
+    /// <summary>For <see cref="WriteFailure.Ambiguous"/>, the items of that name; for <see cref="WriteFailure.NotFound"/>, those in other scopes (<see cref="NameLookup"/>).</summary>
+    public IReadOnlyList<NameCandidate> Candidates { get; init; } = [];
 
     public static ResourceWrite Ok(Written value) => new() { Value = value };
 

@@ -42,6 +42,14 @@ public static class SkillEndpoints
         "One skill is addressed by its id (ADR 0009): `GET /v1/skills/{id}` (with `content=true` for its files), " +
         "`POST /v1/skills/{id}/rename` and `DELETE /v1/skills/{id}`; the list gives every skill's `id`. This route keeps working until a new API major.";
 
+    // registry#181: a rename that also sets the SKILL.md name: line, asked for per request so an older client keeps its answer.
+    private const string RewriteNameHelp =
+        "With `\"rewriteName\": true` (capability `rename-rewrites-name`) the registry also stores the current version with its SKILL.md " +
+        "`name:` line set to the new name, as the next version, in the same transaction, and the answer adds `version` (the current " +
+        "version after) and `nameRewritten` (whether that version was stored: false when SKILL.md declares no name or already says it). " +
+        "With it, renaming to the current name still sets a `name:` line that says another. A push landing during it is `409` " +
+        "`stale-skill-version` and nothing changes. Without it the answer is as before, `{oldName, name, projectId, id}`.";
+
     public static void MapSkillEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/v1/skills")
@@ -115,6 +123,38 @@ public static class SkillEndpoints
                 "files ordered by path (ordinal), as uppercase hex, so a client can tell whether its local " +
                 "copy matches without downloading it.")
             .Produces<SkillListResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized);
+
+        group.MapGet("/lookup", LookupAsync)
+            .AllowReadOnlyTokens()
+            .WithName("LookupSkill")
+            .WithSummary("Find one skill by name, refusing a name that means more than one")
+            .WithDescription(
+                "Which of the caller's skills `name` means, by the registry's one rule for skills and agents (registry#181), the rule the MCP " +
+                "tools use. The name matches exactly. `global=true` considers the global skill of that name, `project` (a project's id, or text " +
+                "in its name) that project's skill, both together just those two, and neither every skill of that name. Exactly one: `200` " +
+                "with the skill as `GET /v1/skills/{id}` describes it. More than one: `409` with problem `type` " +
+                $"`{SkillProblemTypes.AmbiguousSkill}` and `candidates`, each `{{id, name, projectId, project, version}}`; the registry never " +
+                $"picks one (ADR 0005), so ask again by id. None: `404` with `type` `{SkillProblemTypes.UnknownSkill}` and `candidates`, the " +
+                "skills of that name in the scopes not asked (empty when there are none). The MCP tools refuse with the same `type` and " +
+                "`candidates`. Capability `name-lookup`.")
+            .Produces<SkillResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        group.MapGet("/template", Template)
+            .AllowReadOnlyTokens()
+            .WithName("GetSkillTemplate")
+            .WithSummary("The files a new skill starts from")
+            .WithDescription(
+                "The smallest valid skill named `name`, which a client's `create` starts from (registry#181): `SKILL.md` with front matter " +
+                "naming it and an empty `description`, as text. Where the files go on a machine is the client's. A name that cannot name a " +
+                "skill (blank, or holding `/` or `\\`) is `400`. A name in use or reserved is refused by the create itself, not here. " +
+                "Capability `create-templates`.")
+            .Produces<SkillTemplateResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized);
 
         group.MapGet("/{id:guid}", GetByIdAsync)
@@ -196,7 +236,7 @@ public static class SkillEndpoints
                 "for the global skill of that name. The body is `{\"newName\": \"...\"}`; the new name must not be " +
                 "blank or contain `/` or `\\`. 409 when the caller already has a skill of that name in the same " +
                 "project (or among global skills); then nothing changes. Renaming to the current name is a no-op. The old name " +
-                "is remembered (see `removed` in the list), so a push from a copy of it is refused rather than recreating it.")
+                "is remembered (see `removed` in the list), so a push from a copy of it is refused rather than recreating it. " + RewriteNameHelp)
             .Produces<SkillRenameResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -290,6 +330,44 @@ public static class SkillEndpoints
             : Results.Problem(statusCode: StatusCodes.Status404NotFound, title: found.Missing, type: SkillProblemTypes.UnknownSkill);
     }
 
+    /// <summary>Finds the one skill a name means, or refuses with the candidates.</summary>
+    private static async Task<IResult> LookupAsync(
+        [Description("The skill's exact name.")] string? name,
+        [Description("A project's id, or text in its name: consider that project's skill.")] string? project,
+        [Description("`true` to consider the global skill of that name.")] bool? global,
+        ClaimsPrincipal user,
+        SkillQueryService queries,
+        CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var find = await queries.FindAsync(caller, name, project, global ?? false, cancellationToken);
+        return find.Outcome switch
+        {
+            SkillFindOutcome.Found => Results.Ok(SkillResponse.From(find.Skill!, null)),
+            SkillFindOutcome.Invalid => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: find.Message),
+            SkillFindOutcome.Ambiguous => Results.Problem(
+                statusCode: StatusCodes.Status409Conflict, title: find.Message, type: SkillProblemTypes.AmbiguousSkill,
+                extensions: new Dictionary<string, object?> { ["candidates"] = NameCandidate.Json(find.NameCandidates) }),
+            _ => Results.Problem(
+                statusCode: StatusCodes.Status404NotFound, title: find.Message, type: SkillProblemTypes.UnknownSkill,
+                extensions: new Dictionary<string, object?> { ["candidates"] = NameCandidate.Json(find.NameCandidates) }),
+        };
+    }
+
+    /// <summary>The files a new skill starts from.</summary>
+    private static IResult Template([Description("The new skill's name.")] string? name, ClaimsPrincipal user, SkillQueryService queries)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var template = queries.Template(caller, name);
+        return template.Files is { } files
+            ? Results.Ok(new SkillTemplateResponse(template.Name!, [.. files.Select(f => new SkillTemplateFile(f.Path!, f.Text!))]))
+            : Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: template.Problem);
+    }
+
     /// <summary>Renames the caller's skill named by its id.</summary>
     private static async Task<IResult> RenameByIdAsync(
         [Description("The skill's id.")] string id,
@@ -302,7 +380,7 @@ public static class SkillEndpoints
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.RenameByIdAsync(caller, id, projectId, request.NewName ?? "", cancellationToken);
+        var result = await changes.RenameByIdAsync(caller, id, projectId, request.NewName ?? "", cancellationToken, request.RewriteName == true);
         return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
     }
 
@@ -321,8 +399,9 @@ public static class SkillEndpoints
         return result.Error is null ? Results.NoContent() : ChangeFailure(result);
     }
 
+    // Version and NameRewritten are null, and so left out, unless the rename was asked to rewrite the name: an older client reads the bytes it always did.
     private static SkillRenameResponse RenameResponse(SkillChangeResult result) =>
-        new(result.OldName!, result.Name!, result.ProjectId, result.Id!.Value);
+        new(result.OldName!, result.Name!, result.ProjectId, result.Id!.Value) { Version = result.Version, NameRewritten = result.NameRewritten };
 
     /// <summary>Renames the caller's skill.</summary>
     private static async Task<IResult> RenameAsync(
@@ -336,7 +415,7 @@ public static class SkillEndpoints
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken);
+        var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken, request.RewriteName == true);
         return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
     }
 
@@ -359,10 +438,12 @@ public static class SkillEndpoints
         statusCode: result.Error switch
         {
             SkillChangeError.NotFound => StatusCodes.Status404NotFound,
-            SkillChangeError.NameTaken => StatusCodes.Status409Conflict,
+            SkillChangeError.NameTaken or SkillChangeError.Raced => StatusCodes.Status409Conflict,
+            SkillChangeError.TooLarge => StatusCodes.Status413PayloadTooLarge,
             _ => StatusCodes.Status400BadRequest,
         },
-        title: result.Message);
+        title: result.Message,
+        type: result.Error == SkillChangeError.Raced ? SkillProblemTypes.StaleVersion : null);
 
     /// <summary>Lists the caller's skills.</summary>
     private static async Task<IResult> ListAsync(
@@ -652,11 +733,25 @@ public sealed record SkillResponse(
 }
 
 /// <summary>The JSON body of a rename.</summary>
-public sealed record SkillRenameRequest(string? NewName);
+/// <param name="NewName">The name the skill takes.</param>
+/// <param name="RewriteName">
+/// <c>true</c> to have the registry also store the skill's SKILL.md with its <c>name:</c> set to the new name, as the next version, in the
+/// same transaction (capability <c>rename-rewrites-name</c>). Left out, the rename changes the name alone, as before.
+/// </param>
+public sealed record SkillRenameRequest(string? NewName, bool? RewriteName = null);
 
 /// <summary>The JSON shape returned by a rename: the skill's name before and after, its project, and its id, which the rename kept.</summary>
 /// <remarks><c>ProjectId</c> is null for a global skill. <c>Name</c> equals <c>OldName</c> when the rename was a no-op.</remarks>
-public sealed record SkillRenameResponse(string OldName, string Name, Guid? ProjectId, Guid Id);
+public sealed record SkillRenameResponse(string OldName, string Name, Guid? ProjectId, Guid Id)
+{
+    /// <summary>With <c>rewriteName</c>, the skill's current version after the rename; absent otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? Version { get; init; }
+
+    /// <summary>With <c>rewriteName</c>, whether the rename stored that version to set the <c>name:</c> line; absent otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? NameRewritten { get; init; }
+}
 
 /// <summary>The JSON shape returned when downloading a skill version.</summary>
 /// <remarks>
@@ -670,3 +765,9 @@ public sealed record SkillFilesResponse(
 /// <summary>One file in <see cref="SkillFilesResponse"/>; <c>Content</c> is base64 in JSON.</summary>
 /// <remarks><c>Binary</c> is true only in a redacted read, for a file that is not UTF-8 text and whose content is left out.</remarks>
 public sealed record SkillFileResponse(string Path, long Size, string Sha256, byte[] Content, bool Binary);
+
+/// <summary>What a new skill starts from (registry#181): its name and its files as text.</summary>
+public sealed record SkillTemplateResponse(string Name, IReadOnlyList<SkillTemplateFile> Files);
+
+/// <summary>One file of <see cref="SkillTemplateResponse"/>: its path from the skill's root and its text.</summary>
+public sealed record SkillTemplateFile(string Path, string Text);

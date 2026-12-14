@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Mcp;
 
 namespace Protostar.Registry.Api.Skills;
@@ -13,7 +14,8 @@ public sealed class SkillTools
 {
     private const string ScopeHelp =
         "Name the skill by id (from list_skills), or by name; when the name is both a global and a project skill, pass global: true for the " +
-        "global one, or project for a project one.";
+        "global one, or project for a project one, or both to consider just those two. A name in more than one of the scopes asked is refused with " +
+        "candidates, each with its id; the registry never picks one.";
 
     private const string IdHelp = "The skill's id, as list_skills shows it. It names one skill on its own: not given with name, project or global.";
 
@@ -59,7 +61,7 @@ public sealed class SkillTools
         RequestContext<CallToolRequestParams> context,
         [Description("The skill's name, as list_skills shows it. Not given with id.")] string? name = null,
         [Description("The skill's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
-        [Description("True for the global skill of that name, never a project one. Not given with project. Defaults to false.")] bool global = false,
+        [Description("True for the global skill of that name, never a project one. With project too, both are considered. Defaults to false.")] bool global = false,
         [Description("The version to read. The current one when left out.")] int? version = null,
         [Description("The file whose text to return, relative to the skill's root. SKILL.md when left out.")] string? path = null,
         [Description(IdHelp)] string? id = null,
@@ -111,7 +113,7 @@ public sealed class SkillTools
         [Description("The whole new text of the file. Only for a file with no [redacted:...] marker. Not given with edits.")] string? content = null,
         [Description("The file to edit, relative to the skill's root. SKILL.md when left out.")] string? path = null,
         [Description("The skill's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
-        [Description("True for the global skill of that name. Not given with project. Defaults to false.")] bool global = false,
+        [Description("True for the global skill of that name. With project too, both are considered. Defaults to false.")] bool global = false,
         [Description("The skill's name. Not given with id.")] string? name = null,
         [Description(IdHelp)] string? id = null,
         CancellationToken cancellationToken = default)
@@ -122,14 +124,14 @@ public sealed class SkillTools
     }
 
     [McpServerTool(Name = "rename_skill", Title = "Rename a skill", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Rename one of the developer's skills, keeping its versions, and store its SKILL.md with the new name: line as the next version. " +
+    [Description("Rename one of the developer's skills, keeping its versions, and store its SKILL.md with the new name: line as the next version, in one step. " +
         "The old name stays reserved, so no machine's old copy brings it back; machines rename their copies on their next sync. " + ScopeHelp)]
     public async Task<CallToolResult> RenameSkillAsync(
         RequestContext<CallToolRequestParams> context,
         [Description("The name it takes.")] string new_name,
         [Description("The skill's name now. Not given with id.")] string? name = null,
         [Description("The skill's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
-        [Description("True for the global skill of that name. Not given with project. Defaults to false.")] bool global = false,
+        [Description("True for the global skill of that name. With project too, both are considered. Defaults to false.")] bool global = false,
         [Description(IdHelp + " A rename keeps it.")] string? id = null,
         CancellationToken cancellationToken = default) =>
         WriteResult.From(await _writes.RenameAsync(McpEndpoint.Caller(context), id, name, project, global, new_name, cancellationToken), Problems);
@@ -142,7 +144,7 @@ public sealed class SkillTools
         RequestContext<CallToolRequestParams> context,
         [Description("The skill's name, as list_skills shows it. Not given with id.")] string? name = null,
         [Description("The skill's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
-        [Description("True for the global skill of that name. Not given with project. Defaults to false.")] bool global = false,
+        [Description("True for the global skill of that name. With project too, both are considered. Defaults to false.")] bool global = false,
         [Description(IdHelp)] string? id = null,
         CancellationToken cancellationToken = default) =>
         DeleteResult.Preview(
@@ -158,27 +160,41 @@ public sealed class SkillTools
         [Description("The skill's full name, exactly as preview_delete_skill's confirm gives it: the name, or for a project's skill its project's " +
             "name, '/', and the name. A prefix or any other value is refused.")] string confirm,
         [Description("The skill's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
-        [Description("True for the global skill of that name. Not given with project. Defaults to false.")] bool global = false,
+        [Description("True for the global skill of that name. With project too, both are considered. Defaults to false.")] bool global = false,
         [Description("The skill's name, as list_skills shows it. Not given with id.")] string? name = null,
         [Description(IdHelp + " The confirm is still its full name.")] string? id = null,
         CancellationToken cancellationToken = default) =>
         DeleteResult.Deleted(
             await _deletes.DeleteAsync(McpEndpoint.Caller(context), id, name, project, global, confirm, cancellationToken), FindRefusal, SkillProblemTypes.UnknownSkill);
 
+    // The refusal of a name or id that found no one skill: candidates in the shape GET /v1/skills/lookup refuses with (registry#181);
+    // skills is the same list under its older name, kept for agents that read it.
     private static CallToolResult FindRefusal(SkillFind find) => find.Outcome switch
     {
         SkillFindOutcome.Invalid => ToolResult.Invalid(find.Message!),
         SkillFindOutcome.Ambiguous => ToolResult.Problem(
             SkillProblemTypes.AmbiguousSkill, find.Message!, StatusCodes.Status409Conflict,
-            new JsonObject
-            {
-                ["skills"] = new JsonArray([.. find.Candidates.Select(s => (JsonNode)new JsonObject
-                {
-                    ["id"] = s.Id, ["name"] = s.Name, ["projectId"] = s.ProjectId, ["project"] = s.ProjectName, ["version"] = s.Version,
-                })]),
-            }),
-        _ => ToolResult.Problem(SkillProblemTypes.UnknownSkill, find.Message!, StatusCodes.Status404NotFound),
+            new JsonObject { ["candidates"] = NameCandidate.Json(find.NameCandidates), ["skills"] = NameCandidate.Json(find.NameCandidates) }),
+        _ => ToolResult.Problem(SkillProblemTypes.UnknownSkill, find.Message!, StatusCodes.Status404NotFound,
+            find.Candidates.Count == 0 ? null : new JsonObject { ["candidates"] = NameCandidate.Json(find.NameCandidates) }),
     };
+
+    [McpServerTool(Name = "get_skill_template", Title = "Start a new skill", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("The files a new skill starts from, as the registry defines them: SKILL.md with front matter naming it and an empty " +
+        "description. Fill in the description and instructions, then pass the files to create_skill. Refused when the name cannot name a skill.")]
+    public CallToolResult GetSkillTemplate(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The new skill's name.")] string name)
+    {
+        var template = _queries.Template(McpEndpoint.Caller(context), name);
+        return template.Files is { } files
+            ? ToolResult.Ok(new JsonObject
+            {
+                ["name"] = template.Name,
+                ["files"] = new JsonArray([.. files.Select(f => (JsonNode)new JsonObject { ["path"] = f.Path, ["text"] = f.Text })]),
+            })
+            : ToolResult.Invalid(template.Problem!);
+    }
 }
 
 /// <summary>One file of a skill as <c>create_skill</c> takes it.</summary>

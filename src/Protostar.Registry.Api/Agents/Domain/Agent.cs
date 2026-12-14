@@ -122,6 +122,31 @@ public sealed class Agent : AggregateRoot, IMovesWithFolder
         return true;
     }
 
+    /// <summary>Stores the current version again with its file's <c>name:</c> set to the agent's name, as the next version.</summary>
+    /// <param name="by">The user renaming the agent.</param>
+    /// <param name="now">When.</param>
+    /// <param name="pushedFrom">The machine the rename came from, when the caller's credential names one.</param>
+    /// <param name="provenance">Where the rename came from (ADR 0012).</param>
+    /// <returns>
+    /// The new version; <c>null</c> when nothing needs to change: there is no current version, its file already says this name, has no
+    /// <c>name:</c> line, or is not UTF-8 text.
+    /// </returns>
+    /// <remarks>
+    /// How the registry completes a rename (registry#181), as <see cref="Skill.NameManifest"/> does for a skill: before it, a renamed
+    /// agent's stored file kept its old <c>name:</c> and every client installing it rewrote the line. Only that line changes; the
+    /// version keeps its path, which is where a client put the file, not what the agent is called. The current version must be loaded.
+    /// </remarks>
+    /// <exception cref="AgentCreatorViolationException"><paramref name="by"/> is not this agent's creator.</exception>
+    /// <exception cref="AgentSizeExceededException">The longer name takes the file over its size limit.</exception>
+    public AgentVersionPushOutcome? NameFile(Guid by, DateTimeOffset now, Guid? pushedFrom, Provenance? provenance)
+    {
+        if (CurrentVersion is not { } current || FrontMatter.Named(current.Content, Name) is not { } named)
+            return null;
+        if (AgentManifestParser.Parse(System.Text.Encoding.UTF8.GetString(named)).Manifest is not { } manifest)
+            return null;
+        return PushVersion(by, manifest, current.Path, named, now, current.VersionNumber, pushedFrom, provenance);
+    }
+
     /// <summary>Checks that <paramref name="deletedBy"/> may delete this agent with every version.</summary>
     /// <remarks>The caller removes the row; the versions cascade from it.</remarks>
     /// <exception cref="AgentCreatorViolationException"><paramref name="deletedBy"/> is not this agent's creator.</exception>

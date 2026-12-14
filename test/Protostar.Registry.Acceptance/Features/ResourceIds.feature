@@ -16,6 +16,7 @@ Feature: Every resource the API returns carries its id
       | AgentRemovedItem               | a removed name, not an agent: a tombstone never takes over an id; the agent it named keeps its own |
       | AgentRemovedVersionItem        | a version number and hash inside a removed name                                                  |
       | ApiMeta                        | about the registry itself                                                                        |
+      | AgentTemplateResponse          | the text a new agent starts from, stored nowhere until a create makes the agent                  |
       | ClusterChangeResponse          | envelope: the cluster (with its id) and the names changed                                        |
       | ClusterItemName                | a name inside a cluster change                                                                   |
       | ConfigurationDiffResponse      | a computed comparison, stored nowhere                                                            |
@@ -47,6 +48,8 @@ Feature: Every resource the API returns carries its id
       | SkillListResponse              | envelope: the skills and the removed names                                                       |
       | SkillRemovedItem               | a removed name, not a skill: a tombstone never takes over an id; the skill it named keeps its own |
       | SkillRemovedVersionItem        | a version number and hash inside a removed name                                                  |
+      | SkillTemplateFile              | a file of a new skill's template, named by its path                                              |
+      | SkillTemplateResponse          | the files a new skill starts from, stored nowhere until a create makes the skill                 |
       | SnapshotListResponse           | envelope: the snapshots, each with its id                                                        |
       | SyncStateAnswer                | how one local copy stands, answering a question about it; not a resource                         |
       | SyncStateResponse              | envelope: one answer per copy asked about                                                        |

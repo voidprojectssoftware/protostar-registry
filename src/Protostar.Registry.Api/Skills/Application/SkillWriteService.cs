@@ -18,7 +18,7 @@ public sealed record SkillTextFile(string? Path, string? Text);
 /// the CLI's push and rename reach over HTTP, so a refusal (stale base, removed name, size, creator) is the same one.
 /// What is added here is what CLI ADR 0002 has the CLI do before it pushes: a create refuses a name in use or removed and starts
 /// from no version; an edit starts from the stored bytes of the version read, carries every other file over and refuses a
-/// changed <c>name:</c>; a rename pushes the SKILL.md with its <c>name:</c> set to the new name.
+/// changed <c>name:</c>; a rename stores the SKILL.md with its <c>name:</c> set to the new name, with the rename.
 /// </para>
 /// <para>
 /// An edit is a list of replacements matched in the redacted view and applied to the stored text (<see cref="RedactedEdit"/>),
@@ -183,11 +183,11 @@ public sealed class SkillWriteService
         return Outcome(pushed, skill.ProjectId, skill.ProjectName, "versioned");
     }
 
-    /// <summary>Renames the caller's skill <paramref name="name"/> to <paramref name="newName"/>, and pushes its SKILL.md with the new <c>name:</c>.</summary>
+    /// <summary>Renames the caller's skill <paramref name="name"/> to <paramref name="newName"/>, and stores its SKILL.md with the new <c>name:</c>.</summary>
     /// <remarks>
-    /// The CLI's <c>skills rename</c> does both (protostar-cli <c>SkillChangeService.RenameAsync</c>), so the skill's own content agrees
-    /// with its name; the push is based on the version just renamed, so a push from another machine in between is not overwritten.
-    /// A SKILL.md that declares no name is left as it is.
+    /// Both in one transaction (<see cref="SkillChangeService.RenameAsync"/> with <c>rewriteName</c>, registry#181), so the skill's own content
+    /// agrees with its name and a push from another machine in between refuses the whole rename rather than half of it. A SKILL.md that
+    /// declares no name is left as it is.
     /// </remarks>
     public async Task<ResourceWrite> RenameAsync(
         RegistryCaller caller, string? id, string? name, string? project, bool global, string? newName, CancellationToken cancellationToken)
@@ -216,33 +216,24 @@ public sealed class SkillWriteService
         if (find.Skill is not { } skill)
             return NotFound(find);
 
-        var renamed = await _changes.RenameAsync(caller, skill.ProjectId, skill.Name, newName.Trim(), cancellationToken);
+        // The rename and the SKILL.md that says the new name are one transaction (registry#181), as HTTP gives them with rewriteName.
+        var renamed = await _changes.RenameAsync(caller, skill.ProjectId, skill.Name, newName.Trim(), cancellationToken, rewriteName: true);
         if (renamed.Error is { } error)
         {
             return ResourceWrite.Fail(
-                error switch { SkillChangeError.NameTaken => WriteFailure.Exists, SkillChangeError.NotFound => WriteFailure.NotFound, _ => WriteFailure.Invalid },
+                error switch
+                {
+                    SkillChangeError.NameTaken => WriteFailure.Exists,
+                    SkillChangeError.NotFound => WriteFailure.NotFound,
+                    SkillChangeError.TooLarge => WriteFailure.TooLarge,
+                    SkillChangeError.Raced => WriteFailure.Stale,
+                    _ => WriteFailure.Invalid,
+                },
                 renamed.Message!);
         }
 
-        var now = renamed.Name!;
-        var stored = await _queries.GetContentAsync(caller, skill.ProjectId, now, null, redacted: false, cancellationToken);
-        if (now == skill.Name || stored is null)
-            return ResourceWrite.Ok(new Written(now, skill.ProjectId, skill.ProjectName, stored?.Version ?? skill.Version, now == skill.Name ? "unchanged" : "renamed", skill.Id));
-
-        var uploads = stored.Files.Select(f => NamedAs(new SkillFileUpload(f.Path, f.Content), now)).ToList();
-        if (uploads.Zip(stored.Files).All(p => ReferenceEquals(p.First.Content, p.Second.Content)))
-            return ResourceWrite.Ok(new Written(now, skill.ProjectId, skill.ProjectName, stored.Version, "renamed", skill.Id));
-
-        var pushed = await _push.PushToAsync(caller, skill.ProjectId, now, uploads, stored.Version, cancellationToken);
-        if (pushed.Status == SkillPushStatus.Failed)
-        {
-            return ResourceWrite.Ok(new Written(now, skill.ProjectId, skill.ProjectName, stored.Version, "renamed", skill.Id)) with
-            {
-                Message = $"Renamed, but its SKILL.md still names '{skill.Name}': {pushed.Message}",
-            };
-        }
-
-        return ResourceWrite.Ok(new Written(now, skill.ProjectId, skill.ProjectName, pushed.Version!.Value, "renamed", skill.Id));
+        var change = renamed.Name != skill.Name ? "renamed" : renamed.NameRewritten == true ? "versioned" : "unchanged";
+        return ResourceWrite.Ok(new Written(renamed.Name!, skill.ProjectId, skill.ProjectName, renamed.Version ?? skill.Version, change, skill.Id));
     }
 
     // A SKILL.md whose name: differs from the skill's name now (renamed by a client that did not push the new name) is pushed with
@@ -266,7 +257,7 @@ public sealed class SkillWriteService
     {
         Failure = find.Outcome switch { SkillFindOutcome.Invalid => WriteFailure.Invalid, SkillFindOutcome.Ambiguous => WriteFailure.Ambiguous, _ => WriteFailure.NotFound },
         Message = find.Message,
-        Candidates = [.. find.Candidates.Select(s => s.ProjectId is { } id ? new ProjectChoice(id, s.ProjectName ?? "") : null)],
+        Candidates = [.. find.NameCandidates],
     };
 
     private static ResourceWrite Stale(SkillSummary skill, int baseVersion) => new()

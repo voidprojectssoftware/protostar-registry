@@ -83,6 +83,9 @@ public sealed class CapabilitySteps
             ["transcript-ids"] = UseTranscriptIdsAsync,
             ["snapshot-ids"] = UseSnapshotIdsAsync,
             ["version-provenance"] = UseVersionProvenanceAsync,
+            ["rename-rewrites-name"] = UseRenameRewritesNameAsync,
+            ["name-lookup"] = UseNameLookupAsync,
+            ["create-templates"] = UseCreateTemplatesAsync,
         };
     }
 
@@ -625,6 +628,26 @@ public sealed class CapabilitySteps
         Assert.Equal(id, Assert.Single((await user.GetJsonAsync("/v1/snapshots"))["snapshots"]!.AsArray())!["id"]!.GetValue<Guid>());
         Assert.Equal(id, (await user.GetJsonAsync($"/v1/snapshots/{id}?content=true"))["content"]!["id"]!.GetValue<Guid>());
         Assert.Equal(HttpStatusCode.NoContent, (await user.Http.DeleteAsync($"/v1/snapshots/{id}")).StatusCode);
+    }
+
+    private static async Task UseRenameRewritesNameAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSkillAsync("probe"), HttpStatusCode.Created);
+        var answer = await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/skills/probe/rename", new { newName = "probed", rewriteName = true }), HttpStatusCode.OK);
+        Assert.Equal((2, true), (answer["version"]!.GetValue<int>(), answer["nameRewritten"]!.GetValue<bool>()));
+    }
+
+    private static async Task UseNameLookupAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSkillAsync("probe"), HttpStatusCode.Created);
+        var found = await AssertStatusAsync(user.Http.GetAsync("/v1/skills/lookup?name=probe"), HttpStatusCode.OK);
+        Assert.Equal("probe", found["name"]!.GetValue<string>());
+    }
+
+    private static async Task UseCreateTemplatesAsync(RegistryUser user)
+    {
+        var template = await AssertStatusAsync(user.Http.GetAsync("/v1/agents/template?name=probe"), HttpStatusCode.OK);
+        Assert.Equal("---\nname: probe\ndescription: \n---\n\n", template["content"]!.GetValue<string>());
     }
 
     private static async Task UseVersionProvenanceAsync(RegistryUser user)

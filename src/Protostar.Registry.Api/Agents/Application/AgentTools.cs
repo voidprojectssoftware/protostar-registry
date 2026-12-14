@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Mcp;
 
 namespace Protostar.Registry.Api.Agents;
@@ -13,7 +14,8 @@ public sealed class AgentTools
 {
     private const string ScopeHelp =
         "Name the agent by id (from list_agents), or by name; when the name is both a personal and a project agent, pass personal: true for " +
-        "the personal one, or project for a project one.";
+        "the personal one, or project for a project one, or both to consider just those two. A name in more than one of the scopes asked is refused " +
+        "with candidates, each with its id; the registry never picks one.";
 
     private const string IdHelp = "The agent's id, as list_agents shows it. It names one agent on its own: not given with name, project or personal.";
 
@@ -75,7 +77,7 @@ public sealed class AgentTools
         [Description("Replacements, each { old_text, new_text }, all matched in the text as read. Not given with content.")] IReadOnlyList<EditArgument>? edits = null,
         [Description("The whole new file. Only for a file with no [redacted:...] marker. Not given with edits.")] string? content = null,
         [Description("The agent's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
-        [Description("True for the personal agent of that name. Not given with project. Defaults to false.")] bool personal = false,
+        [Description("True for the personal agent of that name. With project too, both are considered. Defaults to false.")] bool personal = false,
         [Description("The agent's name. Not given with id.")] string? name = null,
         [Description(IdHelp)] string? id = null,
         CancellationToken cancellationToken = default) =>
@@ -84,14 +86,14 @@ public sealed class AgentTools
             Problems);
 
     [McpServerTool(Name = "rename_agent", Title = "Rename a custom agent", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Rename one of the developer's custom agents, keeping its versions. The old name stays reserved, so no machine's old copy brings it " +
+    [Description("Rename one of the developer's custom agents, keeping its versions, and store its file with the new name: line as the next version, in one step. The old name stays reserved, so no machine's old copy brings it " +
         "back; machines install it under the new name on their next sync. " + ScopeHelp)]
     public async Task<CallToolResult> RenameAgentAsync(
         RequestContext<CallToolRequestParams> context,
         [Description("The name it takes.")] string new_name,
         [Description("The agent's name now. Not given with id.")] string? name = null,
         [Description("The agent's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
-        [Description("True for the personal agent of that name. Not given with project. Defaults to false.")] bool personal = false,
+        [Description("True for the personal agent of that name. With project too, both are considered. Defaults to false.")] bool personal = false,
         [Description(IdHelp + " A rename keeps it.")] string? id = null,
         CancellationToken cancellationToken = default) =>
         WriteResult.From(await _writes.RenameAsync(McpEndpoint.Caller(context), id, name, project, personal, new_name, cancellationToken), Problems);
@@ -105,7 +107,7 @@ public sealed class AgentTools
         RequestContext<CallToolRequestParams> context,
         [Description("The agent's name, as search shows it. Not given with id.")] string? name = null,
         [Description("The agent's project: its name or id, or text in its name or origin. Needed only when the name is both a personal and a project agent, or in several projects.")] string? project = null,
-        [Description("True to read the personal agent of that name (in ~/.claude/agents), never a project one. Not given with project. Defaults to false.")] bool personal = false,
+        [Description("True to read the personal agent of that name (in ~/.claude/agents), never a project one. With project too, both are considered. Defaults to false.")] bool personal = false,
         [Description("The version to read. The current one when left out.")] int? version = null,
         [Description(IdHelp)] string? id = null,
         CancellationToken cancellationToken = default)
@@ -114,11 +116,7 @@ public sealed class AgentTools
         return read.Outcome switch
         {
             AgentReadOutcome.Found => ToolResult.Ok(Record(read.Content!, read.ProjectName)),
-            AgentReadOutcome.Invalid => ToolResult.Invalid(read.Message!),
-            AgentReadOutcome.Ambiguous => ToolResult.Problem(
-                AgentProblemTypes.AmbiguousAgent, read.Message!, StatusCodes.Status409Conflict,
-                new JsonObject { ["agents"] = new JsonArray([.. read.Candidates.Select(Candidate)]) }),
-            _ => ToolResult.Problem(AgentProblemTypes.UnknownAgent, read.Message!, StatusCodes.Status404NotFound),
+            _ => Refusal(read.Outcome, read.Message!, read.Candidates),
         };
     }
 
@@ -130,7 +128,7 @@ public sealed class AgentTools
         RequestContext<CallToolRequestParams> context,
         [Description("The agent's name, as list_agents shows it. Not given with id.")] string? name = null,
         [Description("The agent's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
-        [Description("True for the personal agent of that name. Not given with project. Defaults to false.")] bool personal = false,
+        [Description("True for the personal agent of that name. With project too, both are considered. Defaults to false.")] bool personal = false,
         [Description(IdHelp)] string? id = null,
         CancellationToken cancellationToken = default) =>
         DeleteResult.Preview(
@@ -146,21 +144,43 @@ public sealed class AgentTools
         [Description("The agent's full name, exactly as preview_delete_agent's confirm gives it: the name, or for a project's agent its project's " +
             "name, '/', and the name. A prefix or any other value is refused.")] string confirm,
         [Description("The agent's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
-        [Description("True for the personal agent of that name. Not given with project. Defaults to false.")] bool personal = false,
+        [Description("True for the personal agent of that name. With project too, both are considered. Defaults to false.")] bool personal = false,
         [Description("The agent's name, as list_agents shows it. Not given with id.")] string? name = null,
         [Description(IdHelp + " The confirm is still its full name.")] string? id = null,
         CancellationToken cancellationToken = default) =>
         DeleteResult.Deleted(
             await _deletes.DeleteAsync(McpEndpoint.Caller(context), id, name, project, personal, confirm, cancellationToken), FindRefusal, AgentProblemTypes.UnknownAgent);
 
-    private static CallToolResult FindRefusal(AgentFind find) => find.Outcome switch
+    private static CallToolResult FindRefusal(AgentFind find) => Refusal(find.Outcome, find.Message!, find.Candidates);
+
+    // The refusal of a name or id that found no one agent: candidates in the shape GET /v1/agents/lookup refuses with (registry#181);
+    // agents is the same list with each candidate's get_agent arguments, kept for agents that read it.
+    private static CallToolResult Refusal(AgentReadOutcome outcome, string message, IReadOnlyList<AgentSummary> candidates) => outcome switch
     {
-        AgentReadOutcome.Invalid => ToolResult.Invalid(find.Message!),
+        AgentReadOutcome.Invalid => ToolResult.Invalid(message),
         AgentReadOutcome.Ambiguous => ToolResult.Problem(
-            AgentProblemTypes.AmbiguousAgent, find.Message!, StatusCodes.Status409Conflict,
-            new JsonObject { ["agents"] = new JsonArray([.. find.Candidates.Select(Candidate)]) }),
-        _ => ToolResult.Problem(AgentProblemTypes.UnknownAgent, find.Message!, StatusCodes.Status404NotFound),
+            AgentProblemTypes.AmbiguousAgent, message, StatusCodes.Status409Conflict,
+            new JsonObject
+            {
+                ["candidates"] = NameCandidate.Json(AgentCandidates.Of(candidates)),
+                ["agents"] = new JsonArray([.. candidates.Select(Candidate)]),
+            }),
+        _ => ToolResult.Problem(AgentProblemTypes.UnknownAgent, message, StatusCodes.Status404NotFound,
+            candidates.Count == 0 ? null : new JsonObject { ["candidates"] = NameCandidate.Json(AgentCandidates.Of(candidates)) }),
     };
+
+    [McpServerTool(Name = "get_agent_template", Title = "Start a new custom agent", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("The file a new custom agent starts from, as the registry defines it: front matter naming it and an empty description. " +
+        "Fill in the description and the agent's instructions, then pass it to create_agent. Refused when the name cannot name an agent.")]
+    public CallToolResult GetAgentTemplate(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The new agent's name.")] string name)
+    {
+        var template = _agents.Template(McpEndpoint.Caller(context), name);
+        return template.Content is { } content
+            ? ToolResult.Ok(new JsonObject { ["name"] = template.Name, ["content"] = content })
+            : ToolResult.Invalid(template.Problem!);
+    }
 
     // One candidate, with the get_agent `arguments` that read it; a project is named by id, since one project's name may be text in another's.
     private static JsonNode Candidate(AgentSummary agent)

@@ -355,28 +355,36 @@ public sealed class AgentQueryService
             return AgentFind.Refused(AgentReadOutcome.Invalid, "id or name is required: an agent's id or name from list_agents, or its name from search with kind agent.");
         name = name.Trim();
         project = string.IsNullOrWhiteSpace(project) ? null : project.Trim();
-        if (personal && project is not null)
-            return AgentFind.Refused(AgentReadOutcome.Invalid, "Give personal or project, not both: personal: true is the personal agent, project a project's.");
 
         var named = (await ListAsync(caller, new AgentListFilter(IncludeProjects: true), cancellationToken))
             .Where(a => string.Equals(a.Name, name, StringComparison.Ordinal)).ToList();
-        var matches = personal ? named.Where(a => a.ProjectId is null).ToList()
-            : project is null ? named
-            : Guid.TryParse(project, out var projectGuid) ? named.Where(a => a.ProjectId == projectGuid).ToList()
-            : named.Where(a => a.ProjectName?.Contains(project, StringComparison.OrdinalIgnoreCase) == true).ToList();
-        if (matches.Count == 0)
+        var lookup = NameLookup.Decide(named, new NameScope(personal, project), a => a.ProjectId, a => a.ProjectName);
+        return lookup.Outcome switch
         {
-            var where = personal ? " among your personal agents" : project is null ? "" : $" in a project matching '{project}'";
-            return AgentFind.Refused(AgentReadOutcome.NotFound, $"You have no agent named '{name}'{where}. Use list_agents, or search with kind agent, to find one.");
-        }
-
-        return matches.Count > 1
-            ? new AgentFind(
+            NameLookupOutcome.Found => new AgentFind(AgentReadOutcome.Found, null, lookup.Item, []),
+            NameLookupOutcome.Ambiguous => new AgentFind(
                 AgentReadOutcome.Ambiguous,
-                $"More than one of your agents is named '{name}'. Call again with one candidate's arguments: personal: true " +
+                $"More than one of your agents is named '{name}'. Ask again by one candidate's id, or with its arguments: personal: true " +
                 "for the personal agent, or project set to a project agent's projectId.",
-                null, matches)
-            : new AgentFind(AgentReadOutcome.Found, null, matches[0], []);
+                null, lookup.Candidates),
+            _ => new AgentFind(AgentReadOutcome.NotFound, NotFoundMessage(name, project, personal, lookup.Candidates), null, lookup.Candidates),
+        };
+    }
+
+    // Why a name found nothing in the scopes asked, naming the scopes it is in instead.
+    private static string NotFoundMessage(string name, string? project, bool personal, IReadOnlyList<AgentSummary> elsewhere)
+    {
+        var where = (personal, project) switch
+        {
+            (true, null) => " among your personal agents",
+            (false, { } p) => $" in a project matching '{p}'",
+            (true, { } p) => $" among your personal agents or in a project matching '{p}'",
+            _ => "",
+        };
+        var message = $"You have no agent named '{name}'{where}.";
+        if (elsewhere.Count > 0)
+            message += " It is " + string.Join(", ", elsewhere.Select(a => a.ProjectName is { } p ? $"an agent of project {p}" : "your personal agent")) + ": see candidates.";
+        return message + " Use list_agents, or search with kind agent, to find one.";
     }
 
     /// <summary>The names <paramref name="caller"/> deleted or renamed away that <paramref name="filter"/> selects, ordered by name.</summary>
@@ -410,6 +418,25 @@ public sealed class AgentQueryService
 
         var rows = await query.Select(t => new AgentRemoval(t.Name, t.ProjectId, t.LastVersion, t.RenamedTo, t.RemovedAt, t.Versions)).ToListAsync(cancellationToken);
         return rows.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>The file a new custom agent named <paramref name="name"/> starts from (<see cref="NewItemTemplate"/>), or why the name cannot name an agent.</summary>
+    /// <param name="caller">The caller.</param>
+    /// <param name="name">The new agent's name; surrounding spaces are dropped.</param>
+    /// <remarks>Reads nothing: a name in use or reserved is refused by the create itself. Where the file goes on a machine is the client's.</remarks>
+    public AgentTemplate Template(RegistryCaller caller, string? name)
+    {
+        using var activity = ProtostarTelemetry.StartService<AgentQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller);
+        var trimmed = name?.Trim();
+        if (string.IsNullOrEmpty(trimmed) || !Agent.IsValidName(trimmed))
+        {
+            activity.Refused(AgentReadOutcome.Invalid);
+            return new AgentTemplate(null, null, "name is required, and must not contain '/' or '\\'.");
+        }
+
+        activity.Outcome(ProtostarOutcome.Ok);
+        return new AgentTemplate(trimmed, NewItemTemplate.Markdown(trimmed), null);
     }
 
     // Tags the span with how many agents a list found, or the refusal of its project argument.
@@ -536,8 +563,28 @@ public sealed record AgentRemoval(
 /// <summary>One of the caller's agents found by name, or why it was not found.</summary>
 /// <param name="Message">For a refusal, why, in words.</param>
 /// <param name="Agent">The agent found, for <see cref="AgentReadOutcome.Found"/>.</param>
-/// <param name="Candidates">For <see cref="AgentReadOutcome.Ambiguous"/>, the agents of that name.</param>
+/// <param name="Candidates">
+/// For <see cref="AgentReadOutcome.Ambiguous"/>, the agents of that name in the scopes asked; for <see cref="AgentReadOutcome.NotFound"/> by name,
+/// the agents of that name in other scopes (<see cref="NameLookup"/>).
+/// </param>
 public sealed record AgentFind(AgentReadOutcome Outcome, string? Message, AgentSummary? Agent, IReadOnlyList<AgentSummary> Candidates)
 {
+    /// <summary><see cref="Candidates"/> as a refusal lists them, over HTTP and MCP alike.</summary>
+    public IEnumerable<NameCandidate> NameCandidates => AgentCandidates.Of(Candidates);
+
     public static AgentFind Refused(AgentReadOutcome outcome, string message) => new(outcome, message, null, []);
 }
+
+/// <summary>Agents as a name refusal lists them (<see cref="NameCandidate"/>).</summary>
+public static class AgentCandidates
+{
+    /// <summary><paramref name="agents"/> as candidates.</summary>
+    public static IEnumerable<NameCandidate> Of(IEnumerable<AgentSummary> agents) =>
+        agents.Select(a => new NameCandidate(a.Id, a.Name, a.ProjectId, a.ProjectName, a.Version));
+}
+
+/// <summary>What a new custom agent starts from (<see cref="AgentQueryService.Template"/>), or why the name was refused.</summary>
+/// <param name="Name">The agent's name; <c>null</c> when refused.</param>
+/// <param name="Content">Its file's text; <c>null</c> when refused.</param>
+/// <param name="Problem">Why the name cannot name an agent; <c>null</c> when it can.</param>
+public sealed record AgentTemplate(string? Name, string? Content, string? Problem);

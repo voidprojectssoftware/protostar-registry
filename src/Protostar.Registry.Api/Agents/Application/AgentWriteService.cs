@@ -12,8 +12,8 @@ namespace Protostar.Registry.Api.Agents;
 /// <remarks>
 /// The agents copy of <see cref="Skills.SkillWriteService"/> for a single file (ADR 0003): every write ends in
 /// <see cref="AgentPushService.PushToAsync"/> or <see cref="AgentChangeService.RenameAsync"/>, as the CLI's push and rename do.
-/// A rename pushes nothing: as with the CLI, the stored file keeps the name it was pushed with until its next version, and a
-/// machine installing it writes the agent's name now (protostar-cli <c>AgentInstaller</c>). An edit pushes the file with its
+/// A rename stores the file with its <c>name:</c> set to the new name as the next version, in the rename's transaction (registry#181);
+/// before it, the stored file kept the old name and every machine installing it rewrote the line (protostar-cli <c>AgentInstaller</c>). An edit pushes the file with its
 /// <c>name:</c> set to the agent's name now for the same reason, since a push files an agent under the name its file declares.
 /// </remarks>
 public sealed class AgentWriteService
@@ -153,7 +153,7 @@ public sealed class AgentWriteService
         return Outcome(pushed, agent.ProjectId, agent.ProjectName, "versioned");
     }
 
-    /// <summary>Renames the caller's agent <paramref name="name"/> to <paramref name="newName"/>, keeping its versions.</summary>
+    /// <summary>Renames the caller's agent <paramref name="name"/> to <paramref name="newName"/>, keeping its versions, and stores its file with the new <c>name:</c>.</summary>
     public async Task<ResourceWrite> RenameAsync(
         RegistryCaller caller, string? id, string? name, string? project, bool personal, string? newName, CancellationToken cancellationToken)
     {
@@ -181,15 +181,24 @@ public sealed class AgentWriteService
         if (find.Agent is not { } agent)
             return NotFound(find);
 
-        var renamed = await _changes.RenameAsync(caller, agent.ProjectId, agent.Name, newName.Trim(), cancellationToken);
+        // The rename and the file that says the new name are one transaction (registry#181), as HTTP gives them with rewriteName.
+        var renamed = await _changes.RenameAsync(caller, agent.ProjectId, agent.Name, newName.Trim(), cancellationToken, rewriteName: true);
         if (renamed.Error is { } error)
         {
             return ResourceWrite.Fail(
-                error switch { AgentChangeError.NameTaken => WriteFailure.Exists, AgentChangeError.NotFound => WriteFailure.NotFound, _ => WriteFailure.Invalid },
+                error switch
+                {
+                    AgentChangeError.NameTaken => WriteFailure.Exists,
+                    AgentChangeError.NotFound => WriteFailure.NotFound,
+                    AgentChangeError.TooLarge => WriteFailure.TooLarge,
+                    AgentChangeError.Raced => WriteFailure.Stale,
+                    _ => WriteFailure.Invalid,
+                },
                 renamed.Message!);
         }
 
-        return ResourceWrite.Ok(new Written(renamed.Name!, agent.ProjectId, agent.ProjectName, agent.Version, renamed.Name == agent.Name ? "unchanged" : "renamed", agent.Id));
+        var change = renamed.Name != agent.Name ? "renamed" : renamed.NameRewritten == true ? "versioned" : "unchanged";
+        return ResourceWrite.Ok(new Written(renamed.Name!, agent.ProjectId, agent.ProjectName, renamed.Version ?? agent.Version, change, agent.Id));
     }
 
     private static string? DeclaredName(string text) => AgentManifestParser.Parse(text).Manifest?.Name;
@@ -201,7 +210,7 @@ public sealed class AgentWriteService
     {
         Failure = find.Outcome switch { AgentReadOutcome.Invalid => WriteFailure.Invalid, AgentReadOutcome.Ambiguous => WriteFailure.Ambiguous, _ => WriteFailure.NotFound },
         Message = find.Message,
-        Candidates = [.. find.Candidates.Select(a => a.ProjectId is { } id ? new ProjectChoice(id, a.ProjectName ?? "") : null)],
+        Candidates = [.. find.NameCandidates],
     };
 
     private static ResourceWrite Stale(AgentSummary agent, int baseVersion) => new()
