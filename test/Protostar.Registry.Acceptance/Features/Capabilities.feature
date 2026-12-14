@@ -54,6 +54,7 @@ Feature: The registry says which features it serves
       | memory-file-ids          |
       | configurations           |
       | delete-preview           |
+      | sync-state               |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -104,3 +105,4 @@ Feature: The registry says which features it serves
       | memory-file-ids          |
       | configurations           |
       | delete-preview           |
+      | sync-state               |

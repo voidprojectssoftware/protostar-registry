@@ -89,6 +89,7 @@ Feature: A container signs in with an access token
       | POST   | /v1/snapshots/diff                           | read      |
       | DELETE | /v1/snapshots/{machineId:guid}               | write     |
       | GET    | /v1/snapshots/{machineId:guid}/content       | read      |
+      | POST   | /v1/sync-state                               | read      |
       | GET    | /v1/transcripts                              | read      |
       | POST   | /v1/transcripts/lookup                       | read      |
       | DELETE | /v1/transcripts/{harness}/{key}              | write     |

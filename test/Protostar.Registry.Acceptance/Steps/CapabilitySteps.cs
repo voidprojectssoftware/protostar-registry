@@ -71,6 +71,7 @@ public sealed class CapabilitySteps
             ["memory-file-ids"] = UseMemoryFileIdsAsync,
             ["configurations"] = UseConfigurationsAsync,
             ["delete-preview"] = UseDeletePreviewAsync,
+            ["sync-state"] = UseSyncStateAsync,
         };
     }
 
@@ -566,6 +567,17 @@ public sealed class CapabilitySteps
         Assert.Equal("probe", preview["confirm"]!.GetValue<string>());
         Assert.Equal(1, preview["versions"]!.GetValue<int>());
         Assert.Equal(HttpStatusCode.OK, (await user.Http.GetAsync("/v1/skills/probe/files")).StatusCode);
+    }
+
+    private async Task UseSyncStateAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSkillAsync("probe", baseVersion: 0), HttpStatusCode.Created);
+        var hash = (await user.GetJsonAsync("/v1/skills"))["skills"]![0]!["contentHash"]!.GetValue<string>();
+        var answer = await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/sync-state", new
+        {
+            items = new object[] { new { kind = "skill", name = "probe", baseVersion = 1, contentHash = hash.ToLowerInvariant() } },
+        }), HttpStatusCode.OK);
+        Assert.Equal("upToDate", answer["items"]![0]!["state"]!.GetValue<string>());
     }
 
     private async Task UseMcpBrowserSignInAsync(RegistryUser user)

@@ -20,11 +20,16 @@ public sealed record Sha256Hash
     /// A stable hash over a set of files: each file's path and content-hash, ordered by path, so the same
     /// files in any upload order produce the same digest.
     /// </summary>
-    public static Sha256Hash OfFiles(IEnumerable<SkillFileContent> files)
+    public static Sha256Hash OfFiles(IEnumerable<SkillFileContent> files) =>
+        OfFileHashes(files.Select(f => (f.Path.Value, f.Hash.Value)));
+
+    /// <summary><see cref="OfFiles"/> from each file's path and its own hash (uppercase hex), without the bytes.</summary>
+    /// <remarks>For a stored version whose file hashes are already known, so only a changed file has to be read.</remarks>
+    public static Sha256Hash OfFileHashes(IEnumerable<(string Path, string Hash)> files)
     {
         var builder = new StringBuilder();
-        foreach (var file in files.OrderBy(f => f.Path.Value, StringComparer.Ordinal))
-            builder.Append(file.Path.Value).Append('\n').Append(file.Hash.Value).Append('\n');
+        foreach (var (path, hash) in files.OrderBy(f => f.Path, StringComparer.Ordinal))
+            builder.Append(path).Append('\n').Append(hash).Append('\n');
 
         return new Sha256Hash(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))));
     }
