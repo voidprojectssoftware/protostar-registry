@@ -163,7 +163,7 @@ Skills/
 
 ## Telemetry
 
-Every action is one trace, from the CLI through the registry (ADR 0009, epic protostar-cli#252). The rules:
+Every action is one trace, from the CLI through the registry (ADR 0011, epic protostar-cli#252). The rules:
 
 - **A span per service method.** Every public method of an application service that an endpoint or tool calls starts
   with `using var activity = ProtostarTelemetry.StartService<TheService>();`, which names the span
