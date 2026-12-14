@@ -349,9 +349,11 @@ public static class SessionEndpoints
     private static async Task<IResult> RegisterTranscriptAsync(
         [Description("The harness that wrote the transcript, for example `claude-code`.")] string harness,
         [Description("The transcript's id within the harness: a session id, or `<session id>.<agent id>` for a subagent.")] string key,
-        RegisterTranscriptRequest request, ClaimsPrincipal user, TranscriptService service, CancellationToken cancellationToken)
+        RegisterTranscriptRequest request,
+        [FromHeader(Name = ReportedProvenance.Header), Description(ReportedProvenance.HeaderDescription)] string? provenance,
+        ClaimsPrincipal user, TranscriptService service, CancellationToken cancellationToken)
     {
-        if (RegistryCaller.From(user) is not { } caller)
+        if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
         var result = await service.RegisterTranscriptAsync(caller, harness, key, request, cancellationToken);
@@ -699,11 +701,15 @@ public sealed record TranscriptPositionProblem(string Title, int Status, int Rev
 /// The transcript's id (ADR 0009): the registry's, never the harness's. A registration from another machine and a move of its folder to
 /// another project keep it.
 /// </param>
+/// <param name="Provenance">
+/// Where the transcript was last registered from (ADR 0012): the machine's name and operating system then, the CLI and harness
+/// versions. It has no source: <paramref name="SourcePath"/> is the file's. Only the machine id is known for one registered before.
+/// </param>
 public sealed record TranscriptResponse(
     string Harness, string Key, TranscriptKind Kind, string? ParentKey, string? Title, string? FirstPrompt, Guid? ProjectId,
     string? Project, string? ProjectSubpath, string? WorkingDirectory, string? GitBranch, string? HarnessVersion, Guid MachineId, string? MachineName, string SourcePath,
     DateTimeOffset? StartedAt, DateTimeOffset? LastActivityAt, int UserMessages, int AssistantMessages, int Lines, long Length,
-    int Revision, int SubagentCount, Guid Id)
+    int Revision, int SubagentCount, Guid Id, Provenance? Provenance)
 {
     internal static TranscriptResponse From(TranscriptView view)
     {
@@ -712,7 +718,8 @@ public sealed record TranscriptResponse(
         return new TranscriptResponse(
             t.Harness.Value, t.Key.Value, t.Kind, t.ParentKey?.Value, view.Title, view.FirstPrompt, t.ProjectId,
             view.ProjectName, t.ProjectSubpath, s.WorkingDirectory, s.GitBranch, s.HarnessVersion, t.MachineId, view.Machine?.Name, t.SourcePath, s.StartedAt, s.LastActivityAt,
-            s.UserMessages, s.AssistantMessages, s.Lines, t.Length, t.Revision, view.SubagentCount, t.Id);
+            s.UserMessages, s.AssistantMessages, s.Lines, t.Length, t.Revision, view.SubagentCount, t.Id,
+            Common.Provenance.OrMachine(t.Provenance, t.MachineId));
     }
 }
 

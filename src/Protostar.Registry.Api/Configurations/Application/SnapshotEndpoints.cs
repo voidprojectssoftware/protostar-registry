@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Security.Claims;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Sessions;
@@ -148,9 +149,12 @@ public static class SnapshotEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
     }
 
-    private static async Task<IResult> PushAsync(SnapshotPushRequest request, ClaimsPrincipal user, SnapshotService snapshots, CancellationToken cancellationToken)
+    private static async Task<IResult> PushAsync(
+        SnapshotPushRequest request,
+        [FromHeader(Name = ReportedProvenance.Header), Description(ReportedProvenance.HeaderDescription)] string? provenance,
+        ClaimsPrincipal user, SnapshotService snapshots, CancellationToken cancellationToken)
     {
-        if (RegistryCaller.From(user) is not { } caller)
+        if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
         var result = await snapshots.PushAsync(caller, request.MachineId, request.Harness, request.Document, cancellationToken);
@@ -330,23 +334,26 @@ public sealed record SnapshotPushResponse(string Status, Guid MachineId, string 
 public sealed record SnapshotListResponse(IReadOnlyList<SnapshotListItem> Snapshots);
 
 /// <summary>One snapshot in <see cref="SnapshotListResponse"/>, described by its current version.</summary>
-/// <remarks><c>Id</c> is the snapshot's own id (ADR 0009), not its machine's.</remarks>
+/// <remarks>
+/// <c>Id</c> is the snapshot's own id (ADR 0009), not its machine's. <c>Provenance</c> is where the current version came from
+/// when it was pushed (ADR 0012); <c>MachineName</c> and <c>OperatingSystem</c> are the machine's now.
+/// </remarks>
 public sealed record SnapshotListItem(
     Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, int Entries, long Size, DateTimeOffset PushedAt,
-    Guid Id)
+    Guid Id, Provenance? Provenance)
 {
     internal static SnapshotListItem From(SnapshotSummary s) =>
-        new(s.MachineId, s.MachineName, s.OperatingSystem, s.Harness, s.Version, s.DocumentHash, s.Entries, s.Size, s.PushedAt, s.Id);
+        new(s.MachineId, s.MachineName, s.OperatingSystem, s.Harness, s.Version, s.DocumentHash, s.Entries, s.Size, s.PushedAt, s.Id, s.Provenance);
 }
 
 /// <summary>One snapshot read by its id: as the list describes it, and one version's document when it was asked for.</summary>
 /// <remarks><c>Content</c> is null unless <c>content=true</c> or a <c>version</c> was asked for.</remarks>
 public sealed record SnapshotResponse(
     Guid Id, Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, int Entries, long Size,
-    DateTimeOffset PushedAt, SnapshotContentResponse? Content)
+    DateTimeOffset PushedAt, SnapshotContentResponse? Content, Provenance? Provenance)
 {
     internal static SnapshotResponse From(SnapshotSummary s, SnapshotContentResponse? content) =>
-        new(s.Id, s.MachineId, s.MachineName, s.OperatingSystem, s.Harness, s.Version, s.DocumentHash, s.Entries, s.Size, s.PushedAt, content);
+        new(s.Id, s.MachineId, s.MachineName, s.OperatingSystem, s.Harness, s.Version, s.DocumentHash, s.Entries, s.Size, s.PushedAt, content, s.Provenance);
 }
 
 /// <summary>The JSON shape returned when reading a snapshot version.</summary>

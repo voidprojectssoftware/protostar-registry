@@ -230,11 +230,12 @@ public static class AgentEndpoints
         [FromForm] string? project,
         [FromForm] string? baseVersion,
         [FromForm] string? machineId,
+        [FromHeader(Name = ReportedProvenance.Header), Description(ReportedProvenance.HeaderDescription)] string? provenance,
         ClaimsPrincipal user,
         AgentPushService pushService,
         CancellationToken cancellationToken)
     {
-        if (RegistryCaller.From(user) is not { } caller)
+        if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
         var uploads = new List<AgentFileUpload>(files.Count);
@@ -270,7 +271,8 @@ public static class AgentEndpoints
         var removed = await queries.ListRemovedAsync(caller, filter, cancellationToken);
         return Results.Ok(new AgentListResponse(
             agents.Select(a => new AgentListItem(
-                a.Name, a.Description, a.Path, a.Version, a.ContentHash, a.UpdatedAt, a.Size, a.ProjectId, a.ProjectName, a.FirstVersion, a.Id)).ToArray(),
+                a.Name, a.Description, a.Path, a.Version, a.ContentHash, a.UpdatedAt, a.Size, a.ProjectId, a.ProjectName, a.FirstVersion, a.Id,
+                a.Provenance)).ToArray(),
             removed.Select(r => new AgentRemovedItem(
                 r.Name, r.ProjectId, r.LastVersion, r.RenamedTo, r.RemovedAt, r.Versions.Select(v => new AgentRemovedVersionItem(v.Number, v.ContentHash)).ToArray())).ToArray()));
     }
@@ -316,7 +318,7 @@ public static class AgentEndpoints
 
     private static AgentContentResponse ContentResponse(AgentVersionContent content) => new(
         content.Name, content.ProjectId, content.Version, content.Description, content.Path, content.ContentHash, content.PushedAt,
-        content.Redacted, content.Size, content.Content, content.Id);
+        content.Redacted, content.Size, content.Content, content.Id, content.Provenance);
 
     private static async Task<IResult> GetByIdAsync(
         [Description("The agent's id, as the list, a push or a rename gives it.")] Guid id,
@@ -463,19 +465,23 @@ public sealed record AgentPushResponse(
 public sealed record AgentListResponse(IReadOnlyList<AgentListItem> Agents, IReadOnlyList<AgentRemovedItem> Removed);
 
 /// <summary>One agent in <see cref="AgentListResponse"/>, described by its current version.</summary>
-/// <remarks><c>Id</c> is the agent's id (ADR 0009), which a rename and a move to another project keep.</remarks>
+/// <remarks>
+/// <c>Id</c> is the agent's id (ADR 0009), which a rename and a move to another project keep. <c>Provenance</c> is where the
+/// current version came from (ADR 0012), as <see cref="VersionHistoryItem.Provenance"/> describes it.
+/// </remarks>
 public sealed record AgentListItem(
     string Name, string Description, string Path, int Version, string ContentHash, DateTimeOffset UpdatedAt, long Size,
-    Guid? ProjectId, string? ProjectName, int FirstVersion, Guid Id);
+    Guid? ProjectId, string? ProjectName, int FirstVersion, Guid Id, Provenance? Provenance);
 
 /// <summary>One agent read by its id: as the list describes it, and one version's file when it was asked for.</summary>
 /// <remarks><c>Content</c> is null unless <c>content=true</c> or a <c>version</c> was asked for.</remarks>
 public sealed record AgentResponse(
     Guid Id, string Name, Guid? ProjectId, string? ProjectName, string Description, string Path, int Version, string ContentHash,
-    DateTimeOffset UpdatedAt, long Size, int FirstVersion, AgentContentResponse? Content)
+    DateTimeOffset UpdatedAt, long Size, int FirstVersion, AgentContentResponse? Content, Provenance? Provenance)
 {
     internal static AgentResponse From(AgentSummary a, AgentContentResponse? content) => new(
-        a.Id, a.Name, a.ProjectId, a.ProjectName, a.Description, a.Path, a.Version, a.ContentHash, a.UpdatedAt, a.Size, a.FirstVersion, content);
+        a.Id, a.Name, a.ProjectId, a.ProjectName, a.Description, a.Path, a.Version, a.ContentHash, a.UpdatedAt, a.Size, a.FirstVersion, content,
+        a.Provenance);
 }
 
 /// <summary>One name in <see cref="AgentListResponse.Removed"/>: deleted, or renamed to <c>RenamedTo</c>.</summary>
@@ -490,7 +496,7 @@ public sealed record AgentRemovedVersionItem(int Version, string ContentHash);
 /// <remarks><c>ProjectId</c> is null for a personal agent. See <see cref="AgentVersionContent"/> for each field.</remarks>
 public sealed record AgentContentResponse(
     string Name, Guid? ProjectId, int Version, string Description, string Path, string ContentHash, DateTimeOffset PushedAt,
-    bool Redacted, long Size, byte[] Content, Guid Id);
+    bool Redacted, long Size, byte[] Content, Guid Id, Provenance? Provenance);
 
 /// <summary>The JSON body of a rename.</summary>
 public sealed record AgentRenameRequest(string? NewName);

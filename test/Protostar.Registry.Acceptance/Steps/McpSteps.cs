@@ -20,18 +20,19 @@ public sealed class McpSteps : IAsyncDisposable
     private const string Problems = "https://protostar.dev/problems/";
 
     // The fields the CLI's local server put in each record (protostar-cli Mcp/HistoryTools.cs and the JSON it reuses);
-    // a record of this endpoint may leave out an absent value, as the CLI's did, but carries nothing the CLI's did not.
+    // a record of this endpoint may leave out an absent value, as the CLI's did, but carries nothing the CLI's did not. The one
+    // addition is `provenance` (ADR 0012), where the session was registered from, which the CLI's local server never had.
     private static readonly string[] SessionFields =
     [
         "id", "harness", "key", "kind", "parentKey", "title", "firstPrompt", "projectId", "project", "projectSubpath", "workingDirectory",
         "gitBranch", "machineId", "machineName", "sourcePath", "startedAt", "lastActivityAt", "userMessages", "assistantMessages", "length",
-        "subagentCount",
+        "subagentCount", "provenance",
     ];
 
     private static readonly string[] HitFields =
     [
         "kind", "id", "harness", "parentId", "title", "path", "name", "version", "description", "projectId", "project", "machineId", "machineName",
-        "date", "snippet",
+        "date", "snippet", "provenance",
     ];
 
     private static readonly string[] UsedSkillFields = ["name", "uses", "firstUsedAt", "lastUsedAt", "skillId", "version", "versionInferred", "deleted", "currentName"];

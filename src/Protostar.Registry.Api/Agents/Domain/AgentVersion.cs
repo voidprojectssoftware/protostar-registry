@@ -56,11 +56,14 @@ public sealed class AgentVersion
     /// </remarks>
     public Guid? PushedFromMachineId { get; private set; }
 
+    /// <summary>Where this version came from, captured when it was pushed (ADR 0012); <c>null</c> for a version stored before that, or a push that said nothing.</summary>
+    public Common.Provenance? Provenance { get; private set; }
+
     public DateTimeOffset CreatedAt { get; private set; }
 
     internal static AgentVersion Create(
         Guid agentId, int versionNumber, AgentManifest manifest, RelativePath path, byte[] content, Sha256Hash contentHash, Guid pushedBy, Guid? pushedFrom,
-        DateTimeOffset now) =>
+        DateTimeOffset now, Common.Provenance? provenance = null) =>
         new()
         {
             Id = Guid.NewGuid(),
@@ -74,7 +77,8 @@ public sealed class AgentVersion
             Size = content.LongLength,
             ContentHash = contentHash,
             PushedById = pushedBy,
-            PushedFromMachineId = pushedFrom,
+            PushedFromMachineId = pushedFrom ?? provenance?.MachineId,
+            Provenance = provenance,
             CreatedAt = now,
         };
 }

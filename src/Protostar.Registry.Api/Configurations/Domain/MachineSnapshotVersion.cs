@@ -35,6 +35,9 @@ public sealed class MachineSnapshotVersion
 
     public DateTimeOffset PushedAt { get; private set; }
 
+    /// <summary>Where this version came from, captured when it was pushed (ADR 0012); <c>null</c> for a version stored before that.</summary>
+    public Common.Provenance? Provenance { get; private set; }
+
     /// <summary>The bytes of every file entry that was not held back.</summary>
     public IReadOnlyCollection<ConfigurationFile> Files => _files;
 
@@ -43,7 +46,8 @@ public sealed class MachineSnapshotVersion
     public ConfigurationDocument ToDocument() => ConfigurationDocument.FromTrusted(Harness, EntryCount, Document, DocumentHash.Value, Size);
 
     internal static MachineSnapshotVersion Create(
-        Guid snapshotId, int versionNumber, ConfigurationDocument document, IReadOnlyDictionary<string, byte[]> files, DateTimeOffset now)
+        Guid snapshotId, int versionNumber, ConfigurationDocument document, IReadOnlyDictionary<string, byte[]> files, DateTimeOffset now,
+        Common.Provenance? provenance = null)
     {
         var version = new MachineSnapshotVersion
         {
@@ -56,6 +60,7 @@ public sealed class MachineSnapshotVersion
             EntryCount = document.EntryCount,
             Size = document.Size,
             PushedAt = now,
+            Provenance = provenance,
         };
         version._files.AddRange(files.Select(f => new ConfigurationFile(version.Id, f.Key, (byte[])f.Value.Clone())));
         return version;

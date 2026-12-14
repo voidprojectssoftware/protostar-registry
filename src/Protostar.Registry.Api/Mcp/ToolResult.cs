@@ -46,6 +46,10 @@ public static class ToolResult
     /// <summary><paramref name="value"/> as a JSON node, with the registry's tool JSON options.</summary>
     public static JsonNode Node<T>(T value) => JsonSerializer.SerializeToNode(value, Json)!;
 
+    /// <summary>A version's provenance (ADR 0012) as a tool shows it, unknown fields left out; <c>null</c> when nothing is known.</summary>
+    public static JsonNode? Provenance(Common.Provenance? provenance) =>
+        provenance is null ? null : JsonSerializer.SerializeToNode(provenance, Common.ProvenanceJson.Options);
+
     /// <summary>A successful result holding <paramref name="answer"/>.</summary>
     public static CallToolResult Ok(JsonObject answer) => new() { Content = [new TextContentBlock { Text = Serialize(answer) }] };
 

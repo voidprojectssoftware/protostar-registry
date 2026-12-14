@@ -16,6 +16,14 @@ namespace Protostar.Registry.Api.Identity;
 /// <param name="AccessTokenId">The access token the request was sent with; <c>null</c> for a signed-in client.</param>
 public sealed record RegistryCaller(Guid UserId, Guid? MachineId, bool ReadOnly, Guid? AccessTokenId)
 {
+    /// <summary>The raw <c>Protostar-Provenance</c> header a push came with (ADR 0012); <c>null</c> when it had none.</summary>
+    /// <remarks>Read by the service that stores a version (<see cref="Common.PushProvenance"/>), never trusted for access.</remarks>
+    public string? ProvenanceHeader { get; init; }
+
+    /// <summary>The caller <paramref name="user"/> describes, carrying the push's <paramref name="provenanceHeader"/>; <c>null</c> when it names no user.</summary>
+    public static RegistryCaller? From(ClaimsPrincipal user, string? provenanceHeader) =>
+        From(user) is { } caller ? caller with { ProvenanceHeader = provenanceHeader } : null;
+
     /// <summary>The claim an access token's principal carries its machine id in.</summary>
     internal const string MachineIdClaim = "machine_id";
 

@@ -39,6 +39,7 @@ Feature: Every resource the API returns carries its id
       | MemoryPushResponse             | envelope: the outcome of a push, file by file                                                    |
       | MemoryVersionBase              | a version number inside a memory file                                                            |
       | MemoryVersionView              | a version inside a memory file, named by its number                                              |
+      | Provenance                     | where one version came from, part of that version; names its machine as machineId                |
       | ProjectFolderListing           | a folder a project was seen in on a machine, not a resource; the machine carries its id          |
       | ProjectLinkResponse            | envelope: the project (with its id) and the names that moved                                     |
       | ProjectRenameResponse          | envelope: the rename's outcome and the project, which carries its id                             |

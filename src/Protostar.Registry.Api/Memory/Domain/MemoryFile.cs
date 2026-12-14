@@ -108,7 +108,7 @@ public sealed class MemoryFile : AggregateRoot
     /// from it, is refused (<see cref="MemoryFileChange.Erased"/>) and nothing is recorded.
     /// </para>
     /// </remarks>
-    public MemoryFileRecorded Record(Guid machineId, string folder, byte[] content, DateTimeOffset now, int? baseVersion = null)
+    public MemoryFileRecorded Record(Guid machineId, string folder, byte[] content, DateTimeOffset now, int? baseVersion = null, Provenance? provenance = null)
     {
         MemoryFileSizePolicy.Check(Path, content.LongLength);
 
@@ -122,7 +122,7 @@ public sealed class MemoryFile : AggregateRoot
         {
             change = _versions.Count == 0 ? MemoryFileChange.Created : MemoryFileChange.Versioned;
             var knownBase = _versions.Any(v => v.Number == baseVersion) ? baseVersion : null;
-            version = MemoryFileVersion.Create(Id, NextNumber(), content, hash, machineId, knownBase, now);
+            version = MemoryFileVersion.Create(Id, NextNumber(), content, hash, machineId, knownBase, now, provenance);
             _versions.Add(version);
 
             // New content is an edit made after the delete: the file is back.
@@ -238,7 +238,7 @@ public sealed class MemoryFile : AggregateRoot
     /// so no machine that still remembers an erased version number takes the new file for it.
     /// </para>
     /// </remarks>
-    public MemoryFileRecorded Write(Guid machineId, byte[] content, int? baseVersion, DateTimeOffset now)
+    public MemoryFileRecorded Write(Guid machineId, byte[] content, int? baseVersion, DateTimeOffset now, Provenance? provenance = null)
     {
         MemoryFileSizePolicy.Check(Path, content.LongLength);
 
@@ -273,7 +273,7 @@ public sealed class MemoryFile : AggregateRoot
         {
             change = _versions.Count == 0 ? MemoryFileChange.Created : MemoryFileChange.Versioned;
             var knownBase = _versions.Any(v => v.Number == baseVersion) ? baseVersion : null;
-            version = MemoryFileVersion.Create(Id, NextNumber(), content, hash, machineId, knownBase, now);
+            version = MemoryFileVersion.Create(Id, NextNumber(), content, hash, machineId, knownBase, now, provenance);
             _versions.Add(version);
         }
 
@@ -507,7 +507,7 @@ public sealed class MemoryFile : AggregateRoot
             }
 
             int? baseNumber = version.BaseNumber is { } b && numbers.TryGetValue(b, out var renumbered) ? renumbered : null;
-            var taken = MemoryFileVersion.Create(Id, NextNumber(), version.Content, version.Sha256, version.MachineId, baseNumber, version.CreatedAt);
+            var taken = MemoryFileVersion.Create(Id, NextNumber(), version.Content, version.Sha256, version.MachineId, baseNumber, version.CreatedAt, version.Provenance);
             _versions.Add(taken);
             numbers[version.Number] = taken.Number;
             added = true;
@@ -617,7 +617,12 @@ public sealed class MemoryFileVersion
 
     public DateTimeOffset CreatedAt { get; private set; }
 
-    internal static MemoryFileVersion Create(Guid memoryFileId, int number, byte[] content, Sha256Hash hash, Guid machineId, int? baseNumber, DateTimeOffset now) => new()
+    /// <summary>Where this content first came from, captured when it was sent (ADR 0012); <c>null</c> for a version stored before that.</summary>
+    /// <remarks>A version taken in by a move or merge keeps the provenance it had.</remarks>
+    public Provenance? Provenance { get; private set; }
+
+    internal static MemoryFileVersion Create(
+        Guid memoryFileId, int number, byte[] content, Sha256Hash hash, Guid machineId, int? baseNumber, DateTimeOffset now, Provenance? provenance = null) => new()
     {
         Id = Guid.NewGuid(),
         MemoryFileId = memoryFileId,
@@ -628,6 +633,7 @@ public sealed class MemoryFileVersion
         MachineId = machineId,
         BaseNumber = baseNumber,
         CreatedAt = now,
+        Provenance = provenance,
     };
 }
 

@@ -105,6 +105,8 @@ public sealed class MemoryService
         if (!await _db.Machines.AnyAsync(m => m.OwnerId == ownerId && m.Id == request.MachineId, cancellationToken))
             return MemoryResult<MemoryPushResult>.UnknownMachine($"Machine {request.MachineId} is not registered. Register it with PUT /v1/machines/{{machineId}} first.");
 
+        var provenance = await PushProvenance.CaptureAsync(_db, caller, request.MachineId, cancellationToken, harnessFolder?.Harness);
+
         // Resolve first: resolution saves any new project and may reset the change tracker on a race. Facts win over a harness
         // folder: with both, the folder is placed now, and its stand-in, if it has one, is replaced (ADR 0008).
         var standIn = harnessFolder is null ? null : ProjectIdentity.ForHarnessFolder(request.MachineId, harnessFolder);
@@ -121,7 +123,7 @@ public sealed class MemoryService
             // Every time, not only when a stand-in was replaced just now: a push that failed after the replace is sent again.
             if (placed)
                 await RefileStandInCopiesAsync(ownerId, project.ProjectId, request.MachineId, standIn!.Folder, identity.Folder, cancellationToken);
-            var outcomes = await ApplyAsync(ownerId, project.ProjectId, request.MachineId, identity.Folder, sent, gone, cancellationToken);
+            var outcomes = await ApplyAsync(ownerId, project.ProjectId, request.MachineId, identity.Folder, sent, gone, provenance, cancellationToken);
             try
             {
                 if (attempt < 3)
@@ -182,6 +184,7 @@ public sealed class MemoryService
         if (request.MachineId != caller.MachineId && !await _db.Machines.AnyAsync(m => m.OwnerId == ownerId && m.Id == request.MachineId, cancellationToken))
             return MemoryResult<MemoryWriteResult>.UnknownMachine($"Machine {request.MachineId} is not registered. Register it with PUT /v1/machines/{{machineId}} first.");
 
+        var provenance = await PushProvenance.CaptureAsync(_db, caller, request.MachineId, cancellationToken);
         for (var attempt = 1; ; attempt++)
         {
             var file = await _db.MemoryFiles
@@ -195,7 +198,7 @@ public sealed class MemoryService
             MemoryFileRecorded recorded;
             try
             {
-                recorded = file.Write(request.MachineId, request.Content, request.BaseVersion, DateTimeOffset.UtcNow);
+                recorded = file.Write(request.MachineId, request.Content, request.BaseVersion, DateTimeOffset.UtcNow, provenance);
             }
             catch (MemoryWriteRefusedException ex)
             {
@@ -592,7 +595,8 @@ public sealed class MemoryService
 
     private async Task<List<MemoryFileOutcome>> ApplyAsync(
         Guid ownerId, Guid projectId, Guid machineId, string folder,
-        IReadOnlyList<(RelativePath Path, byte[] Content, int? BaseVersion, Guid? SyncedId)> sent, IReadOnlyList<RelativePath> gone, CancellationToken cancellationToken)
+        IReadOnlyList<(RelativePath Path, byte[] Content, int? BaseVersion, Guid? SyncedId)> sent, IReadOnlyList<RelativePath> gone,
+        Provenance? provenance, CancellationToken cancellationToken)
     {
         var wanted = sent.Select(s => s.Path).Concat(gone).ToList();
         var existing = await _db.MemoryFiles
@@ -609,7 +613,7 @@ public sealed class MemoryService
                 file = _db.MemoryFiles.Add(MemoryFile.Create(ownerId, projectId, path, now)).Entity;
             // A base numbered by another file (one merged into this since, or this path's file in the project the folder was in
             // before a link) names nothing here: its numbers were renumbered or never this file's.
-            var recorded = file.Record(machineId, folder, content, now, syncedId is { } id && id != file.Id ? null : baseVersion);
+            var recorded = file.Record(machineId, folder, content, now, syncedId is { } id && id != file.Id ? null : baseVersion, provenance);
             outcomes.Add(new MemoryFileOutcome(path.Value, recorded.Change, recorded.Version, file.Id));
         }
 
@@ -720,7 +724,7 @@ public sealed class MemoryService
                 f.UpdatedAt,
                 f.DeletedAt,
                 f.ErasedAt,
-                Versions = f.Versions.OrderBy(v => v.Number).Select(v => new MemoryVersionView(v.Number, v.Sha256.Value, v.Size, v.MachineId, v.CreatedAt)).ToList(),
+                Versions = f.Versions.OrderBy(v => v.Number).Select(v => new MemoryVersionView(v.Number, v.Sha256.Value, v.Size, v.MachineId, v.CreatedAt, v.Provenance)).ToList(),
                 Copies = f.Copies.Select(c => new { c.MachineId, c.Folder, c.VersionNumber, c.DeletedAt, c.UpdatedAt }).ToList(),
             })
             .ToListAsync(cancellationToken);
@@ -737,7 +741,7 @@ public sealed class MemoryService
                 .Select(f => new MemoryFileView(
                     f.Id,
                     f.Path.Value,
-                    f.Versions,
+                    f.Versions.Select(v => v with { Provenance = Provenance.OrMachine(v.Provenance, v.MachineId) }).ToList(),
                     f.Copies.OrderBy(c => c.MachineId).ThenBy(c => c.Folder, StringComparer.Ordinal)
                         .Select(c => new MemoryCopyView(c.MachineId, machineNames.GetValueOrDefault(c.MachineId), c.Folder, c.VersionNumber, c.DeletedAt, c.UpdatedAt))
                         .ToList(),
@@ -853,7 +857,8 @@ public sealed class MemoryService
                         c.File.Copies.Where(k => k.DeletedAt is not null)
                             .OrderBy(k => k.MachineId).ThenBy(k => k.Folder, StringComparer.Ordinal)
                             .Select(k => new MemoryCopyView(k.MachineId, machineNames.GetValueOrDefault(k.MachineId), k.Folder, k.VersionNumber, k.DeletedAt, k.UpdatedAt))
-                            .ToList());
+                            .ToList(),
+                        Provenance.OrMachine(v.Provenance, v.MachineId));
                 })
                 .ToList()));
     }
@@ -1184,7 +1189,11 @@ public sealed record MemoryFileView(
 /// <param name="Size">Its size in bytes.</param>
 /// <param name="MachineId">The machine that first sent this content.</param>
 /// <param name="CreatedAt">When the registry first stored it.</param>
-public sealed record MemoryVersionView(int Version, string Sha256, long Size, Guid MachineId, DateTimeOffset CreatedAt);
+/// <param name="Provenance">
+/// Where the content first came from, as recorded when it was sent (ADR 0012): the machine's name and operating system then,
+/// the CLI and harness versions, the source folder. For a version stored before the registry kept this, only its machine id is known.
+/// </param>
+public sealed record MemoryVersionView(int Version, string Sha256, long Size, Guid MachineId, DateTimeOffset CreatedAt, Provenance? Provenance = null);
 
 /// <summary>One checkout's copy of a memory file.</summary>
 /// <param name="MachineId">The machine.</param>
@@ -1211,6 +1220,7 @@ public sealed record MemoryProjectContent(Guid ProjectId, string ProjectName, IR
 /// <param name="MachineName">That machine's name, or <c>null</c> once it is no longer registered.</param>
 /// <param name="History">Every version of the file with the version it was edited from, oldest first.</param>
 /// <param name="DeletedOn">The copies that deleted it; the others still hold it.</param>
+/// <param name="Provenance">Where this version came from (ADR 0012), as <see cref="MemoryVersionView.Provenance"/>.</param>
 /// <remarks>
 /// <paramref name="MachineId"/> and <paramref name="MachineName"/> let a pulling machine say where a version it cannot
 /// take came from ("changed here and on vm-laptop") and name the copy it keeps beside its own; <paramref name="History"/>
@@ -1218,7 +1228,8 @@ public sealed record MemoryProjectContent(Guid ProjectId, string ProjectName, IR
 /// </remarks>
 public sealed record MemoryFileContent(
     Guid Id, string Path, int Version, string Sha256, long Size, byte[] Content, bool Current, bool DeletedEverywhere,
-    Guid MachineId, string? MachineName, IReadOnlyList<MemoryVersionBase> History, IReadOnlyList<MemoryCopyView> DeletedOn);
+    Guid MachineId, string? MachineName, IReadOnlyList<MemoryVersionBase> History, IReadOnlyList<MemoryCopyView> DeletedOn,
+    Provenance? Provenance = null);
 
 /// <summary>One version of a memory file and the version it was edited from.</summary>
 /// <param name="Version">Its number.</param>

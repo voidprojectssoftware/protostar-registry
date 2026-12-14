@@ -32,7 +32,8 @@ public static class VersionHistory
     {
         var pushed = versions.OrderBy(v => v.Number).ToList();
         var entries = pushed.Select((v, i) => new VersionHistoryEntry(
-            i == 0 ? VersionChange.Created : VersionChange.Edited, v.Number, v.CreatedAt, v.ContentHash, v.MachineId, null, null, ContentKept: true)).ToList();
+            i == 0 ? VersionChange.Created : VersionChange.Edited, v.Number, v.CreatedAt, v.ContentHash, v.MachineId, null, null, ContentKept: true,
+            Provenance.OrMachine(v.Provenance, v.MachineId))).ToList();
 
         var renames = renamedFrom.OrderBy(r => r.RemovedAt).ToList();
         for (var i = 0; i < renames.Count; i++)
@@ -73,7 +74,8 @@ public static class VersionHistory
 /// <param name="CreatedAt">When it was pushed.</param>
 /// <param name="ContentHash">Its content hash, uppercase hex.</param>
 /// <param name="MachineId">The machine that pushed it; <c>null</c> when the client did not say.</param>
-public sealed record PushedVersion(int Number, DateTimeOffset CreatedAt, string ContentHash, Guid? MachineId);
+/// <param name="Provenance">Where it came from (ADR 0012); <c>null</c> for a version stored before that.</param>
+public sealed record PushedVersion(int Number, DateTimeOffset CreatedAt, string ContentHash, Guid? MachineId, Provenance? Provenance = null);
 
 /// <summary>A name an item no longer has, as <see cref="VersionHistory"/> reads its tombstone.</summary>
 /// <param name="Name">The removed name.</param>
@@ -109,5 +111,7 @@ public enum VersionChange
 /// <param name="From">A rename's old name.</param>
 /// <param name="To">A rename's new name.</param>
 /// <param name="ContentKept">True when the version's content can still be downloaded by its number: false for a deleted item.</param>
+/// <param name="Provenance">Where a version came from (ADR 0012), its machine id filled in for a version stored before; <c>null</c> when nothing is known, and for a rename or delete.</param>
 public sealed record VersionHistoryEntry(
-    VersionChange Change, int Version, DateTimeOffset? At, string? ContentHash, Guid? MachineId, string? From, string? To, bool ContentKept);
+    VersionChange Change, int Version, DateTimeOffset? At, string? ContentHash, Guid? MachineId, string? From, string? To, bool ContentKept,
+    Provenance? Provenance = null);
