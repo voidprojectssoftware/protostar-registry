@@ -190,8 +190,9 @@ on the path those entries are listed as not applied, with the commands to run. F
 - `ClusterMembers` gains a nullable `ConfigurationId` with `ON DELETE CASCADE`, the check constraint counts four
   columns, and `ClusterItemKind` gains `Configuration`. Exactly ADR 0005's "one more column". A rename keeps the
   member; a deleted configuration drops out.
-- **One configuration per cluster** (pending owner question 2). Adding a second is refused with `409` and problem type
-  `cluster-configuration-taken`, naming the one it has. Two would need a rule for which wins where they disagree,
+- **One configuration per cluster** (owner, 2026-12-13: "per cluster there can only be one configuration"; question 2). Adding a
+  second is refused with `409` and problem type `cluster-configuration-taken`, naming the one it has. A partial unique index
+  on `ClusterMembers (ClusterId) WHERE ConfigurationId IS NOT NULL` holds it when two machines add different ones at once. Two would need a rule for which wins where they disagree,
   which is the merge policy nobody has asked for.
 - `cluster add global --kind configuration`. A configuration and a skill can share a name; the existing
   `cluster-item-ambiguous` refusal covers it.
@@ -390,3 +391,6 @@ contain a cluster, so layering (`global` under `containers`) has no natural orde
 variant of `global` gets its own configuration, made by `config create containers --from-machine` or by an agent from
 `global`, and the two are kept apart by hand. If layering is wanted, the order could be the order they were added, but
 that is a merge policy and deserves its own decision.
+
+*Answered 2026-12-13, recorded on protostar-cli#215:* "Yes, ... per cluster there can only be one configuration." Built as one
+by 4.9.

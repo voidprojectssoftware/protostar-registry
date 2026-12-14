@@ -53,6 +53,7 @@ public sealed class ClusterTests
     [InlineData(ClusterItemKind.Skill)]
     [InlineData(ClusterItemKind.Agent)]
     [InlineData(ClusterItemKind.Project)]
+    [InlineData(ClusterItemKind.Configuration)]
     public void A_member_references_one_item_of_its_kind(ClusterItemKind kind)
     {
         var (cluster, item) = (Create(), Guid.NewGuid());
@@ -64,6 +65,7 @@ public sealed class ClusterTests
         Assert.Equal(kind == ClusterItemKind.Skill ? item : null, member.SkillId);
         Assert.Equal(kind == ClusterItemKind.Agent ? item : null, member.AgentId);
         Assert.Equal(kind == ClusterItemKind.Project ? item : null, member.ProjectId);
+        Assert.Equal(kind == ClusterItemKind.Configuration ? item : null, member.ConfigurationId);
     }
 
     [Fact]
@@ -76,5 +78,66 @@ public sealed class ClusterTests
         cluster.Rename("desktop");
 
         Assert.Equal(("desktop", id, 1), (cluster.Name, cluster.Id, cluster.Members.Count));
+    }
+}
+
+public sealed class ClusterConfigurationTests
+{
+    private static Cluster Create() => Cluster.Create(Guid.NewGuid(), "containers", DateTimeOffset.UnixEpoch);
+
+    [Fact]
+    public void An_empty_cluster_carries_no_configuration_and_takes_one()
+    {
+        var (cluster, global) = (Create(), Guid.NewGuid());
+
+        Assert.Null(cluster.ConfigurationId);
+        Assert.Null(cluster.ConfigurationTaken(ClusterItemKind.Configuration, global));
+        Assert.True(cluster.Add(ClusterItemKind.Configuration, global));
+        Assert.Equal(global, cluster.ConfigurationId);
+    }
+
+    [Fact]
+    public void A_second_configuration_is_kept_out_naming_the_one_it_carries()
+    {
+        var (cluster, global, work) = (Create(), Guid.NewGuid(), Guid.NewGuid());
+        cluster.Add(ClusterItemKind.Configuration, global);
+
+        Assert.Equal(global, cluster.ConfigurationTaken(ClusterItemKind.Configuration, work));
+        Assert.Throws<ClusterConfigurationTakenException>(() => cluster.Add(ClusterItemKind.Configuration, work));
+        Assert.Equal(global, Assert.Single(cluster.Members).ItemId);
+    }
+
+    [Fact]
+    public void Adding_the_configuration_it_carries_again_changes_nothing()
+    {
+        var (cluster, global) = (Create(), Guid.NewGuid());
+        cluster.Add(ClusterItemKind.Configuration, global);
+
+        Assert.Null(cluster.ConfigurationTaken(ClusterItemKind.Configuration, global));
+        Assert.False(cluster.Add(ClusterItemKind.Configuration, global));
+    }
+
+    [Theory]
+    [InlineData(ClusterItemKind.Skill)]
+    [InlineData(ClusterItemKind.Agent)]
+    [InlineData(ClusterItemKind.Project)]
+    public void Other_kinds_join_a_cluster_that_carries_a_configuration(ClusterItemKind kind)
+    {
+        var cluster = Create();
+        cluster.Add(ClusterItemKind.Configuration, Guid.NewGuid());
+
+        Assert.True(cluster.Add(kind, Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void Removing_the_configuration_makes_room_for_another()
+    {
+        var (cluster, global, work) = (Create(), Guid.NewGuid(), Guid.NewGuid());
+        cluster.Add(ClusterItemKind.Configuration, global);
+
+        cluster.Remove(global);
+
+        Assert.Null(cluster.ConfigurationId);
+        Assert.True(cluster.Add(ClusterItemKind.Configuration, work));
     }
 }

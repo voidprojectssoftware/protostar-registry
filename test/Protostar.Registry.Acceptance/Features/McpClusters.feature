@@ -56,6 +56,20 @@ Feature: An agent manages my clusters and sees my projects and machines through 
       Then the agent is refused with problem "invalid-argument"
       And the cluster "laptop" holds ""
 
+    Scenario: An agent puts a configuration in a cluster, sees it, and a second one is refused naming the first
+      Given alice has the configurations "global" and "work"
+      When alice's agent connects to the MCP endpoint with the token "agent"
+      And the agent adds "configuration:global, notes" to "laptop"
+      Then the agent changed "configuration:global, skill:notes"
+      And get_cluster "laptop" lists "skill:notes, configuration:global" with the ids the HTTP API gives them
+      And list_clusters lists "laptop" as the HTTP API does
+      When the agent adds "configuration:work" to "laptop"
+      Then the agent is refused with problem "cluster-configuration-taken" offering ""
+      And the agent's refusal names the configuration "global" the cluster carries
+      When the agent removes "configuration:global" from "laptop"
+      And the agent adds "work" to "laptop"
+      Then the cluster "laptop" holds "skill:notes, configuration:work"
+
     Scenario: An agent renames a cluster, which keeps its members, and a taken name is refused
       Given alice adds "notes, reviewer" to "laptop"
       And alice has created the cluster "desktop"
@@ -105,6 +119,18 @@ Feature: An agent manages my clusters and sees my projects and machines through 
       Then every cluster and project write tool called with real arguments is refused as read-only
       And list_clusters, list_projects and list_machines still answer
       And alice's clusters and projects over HTTP are as they were
+
+    Scenario: A read-only token sees a cluster's configuration and cannot change it
+      Given alice has the configurations "global" and "work"
+      And alice adds "global" to "laptop"
+      And alice has created the read-only access token "viewer"
+      When alice's agent connects to the MCP endpoint with the token "viewer"
+      Then get_cluster "laptop" lists "configuration:global" with the ids the HTTP API gives them
+      When the agent removes "configuration:global" from "laptop"
+      Then the agent is refused with problem "read-only-access-token"
+      When the agent adds "configuration:work" to "laptop"
+      Then the agent is refused with problem "read-only-access-token"
+      And the cluster "laptop" holds "configuration:global"
 
     Scenario: Another user's clusters, projects and machines are not reachable
       Given alice adds "notes" to "laptop"

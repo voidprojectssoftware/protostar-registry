@@ -306,6 +306,15 @@ internal static class ApiCapabilities
     /// <summary>The versions of an agent, newest first: <c>GET /v1/agents/{name}/versions</c>, answered as for <see cref="SkillVersions"/>; a version downloads from <c>/content</c>.</summary>
     public const string AgentVersions = "agent-versions";
 
+    /// <summary>
+    /// A cluster may carry a named configuration (ADR 0004, protostar-cli#215): a member's <c>kind</c> may be <c>configuration</c>, named
+    /// by its name or id, and a cluster answers <c>configurations</c> beside <c>skills</c>, <c>agents</c> and <c>projects</c>. A cluster
+    /// carries at most one: adding another is <c>409</c> with problem type <c>cluster-configuration-taken</c>, carrying <c>item</c> and the
+    /// <c>configuration</c> it carries. A renamed configuration stays a member; a deleted one leaves. The MCP tools <c>add_to_cluster</c>
+    /// and <c>remove_from_cluster</c> take the same kind.
+    /// </summary>
+    public const string ClusterConfigurations = "cluster-configurations";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -336,5 +345,6 @@ internal static class ApiCapabilities
         SyncState,
         ProjectNames,
         SkillVersions, AgentVersions,
+        ClusterConfigurations,
     ];
 }

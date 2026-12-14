@@ -7,12 +7,13 @@ using Protostar.Registry.Api.Skills;
 
 namespace Protostar.Registry.Api.Clusters;
 
-/// <summary>The cluster API: named groups of the caller's skills, agents and projects (ADR 0005).</summary>
+/// <summary>The cluster API: named groups of the caller's skills, agents, projects and one configuration (ADR 0005, ADR 0004).</summary>
 public static class ClusterEndpoints
 {
     private const string ItemRules =
         """
-        Each item is a `name` and an optional `kind` (`skill`, `agent` or `project`). A project can also be named by its id.
+        Each item is a `name` and an optional `kind` (`skill`, `agent`, `project` or `configuration`). A project or a configuration can also
+        be named by its id.
         Every item is changed or none is.
         """;
 
@@ -22,7 +23,8 @@ public static class ClusterEndpoints
 
         These problem types carry the `item` and the `candidates` it may have meant, each with `nameIsUnique` (when false, use
         its id): `{ClusterProblemTypes.ItemAmbiguous}` (`409`), `{ClusterProblemTypes.ItemInProject}` (`409`) for a project's
-        skill or agent, whose candidates are the projects to add instead, and `{ClusterProblemTypes.UnknownItem}` (`404`).
+        skill or agent, whose candidates are the projects to add instead, and `{ClusterProblemTypes.UnknownItem}` (`404`). A cluster carries at most one configuration: adding
+        another is `409` with problem type `{ClusterProblemTypes.ConfigurationTaken}`, carrying `item` and the `configuration` it carries.
         """;
 
     private static readonly string RemoveDescription =
@@ -53,7 +55,7 @@ public static class ClusterEndpoints
             .WithName("GetCluster")
             .WithSummary("Show a cluster")
             .WithDescription(
-                "A cluster and its members: personal skills, personal agents and projects, each with its id and current name. " +
+                "A cluster and its members: personal skills, personal agents, projects and at most one configuration, each with its id and current name. " +
                 $"A project stands for everything in it. `404` with problem type `{ClusterProblemTypes.UnknownCluster}` when you have none of that name.")
             .Produces<ClusterResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound);
@@ -174,18 +176,25 @@ public static class ClusterEndpoints
             ClusterError.ItemAmbiguous => (StatusCodes.Status409Conflict, ClusterProblemTypes.ItemAmbiguous),
             ClusterError.ItemNotFound => (StatusCodes.Status404NotFound, ClusterProblemTypes.UnknownItem),
             ClusterError.ItemInProject => (StatusCodes.Status409Conflict, ClusterProblemTypes.ItemInProject),
+            ClusterError.ConfigurationTaken => (StatusCodes.Status409Conflict, ClusterProblemTypes.ConfigurationTaken),
             _ => throw new InvalidOperationException($"Unmapped cluster error {result.Error}."),
         };
         if (result.Cluster is { } cluster)
             return Results.Ok(ClusterResponse.From(cluster));
 
-        return Results.Problem(statusCode: status, title: result.Message, type: type, extensions: result.Item is { } item
-            ? new Dictionary<string, object?>
+        Dictionary<string, object?>? extensions = null;
+        if (result.Item is { } item)
+        {
+            extensions = new()
             {
                 ["item"] = new ClusterItemName(item.Kind, item.Name),
                 ["candidates"] = result.Candidates.Select(c => new ClusterCandidateResponse(c.Item.Kind, c.Item.Id, c.Item.Name, c.NameIsUnique)).ToList(),
-            }
-            : null);
+            };
+            if (result.Carried is { } carried)
+                extensions["configuration"] = new ClusterMemberResponse(carried.Id, carried.Name);
+        }
+
+        return Results.Problem(statusCode: status, title: result.Message, type: type, extensions: extensions);
     }
 }
 
@@ -207,6 +216,9 @@ public static class ClusterProblemTypes
 
     /// <summary>The caller has no such item (404); carries <c>item</c>, and projects with a similar name as <c>candidates</c>.</summary>
     public const string UnknownItem = "https://protostar.dev/problems/unknown-cluster-item";
+
+    /// <summary>The item is a configuration and the cluster carries another (409); carries <c>item</c>, and the one it carries as <c>configuration</c>.</summary>
+    public const string ConfigurationTaken = "https://protostar.dev/problems/cluster-configuration-taken";
 }
 
 /// <summary>The cluster to create.</summary>
@@ -222,8 +234,8 @@ public sealed record RenameClusterRequest(string? NewName);
 public sealed record ClusterMembersRequest(IReadOnlyList<ClusterItemRequest?>? Items);
 
 /// <summary>An item to add or remove.</summary>
-/// <param name="Name">Its exact name; for a project, its name ignoring case, or its id.</param>
-/// <param name="Kind">`skill`, `agent` or `project`; may be left out when only one item has the name.</param>
+/// <param name="Name">Its exact name; for a project, its name ignoring case, or its id; for a configuration, its name or its id.</param>
+/// <param name="Kind">`skill`, `agent`, `project` or `configuration`; may be left out when only one item has the name.</param>
 public sealed record ClusterItemRequest(string? Name, ClusterItemKind? Kind = null);
 
 /// <summary>A cluster and its members.</summary>
@@ -233,20 +245,23 @@ public sealed record ClusterItemRequest(string? Name, ClusterItemKind? Kind = nu
 /// <param name="Skills">The personal skills in it, by name.</param>
 /// <param name="Agents">The personal agents in it, by name.</param>
 /// <param name="Projects">The projects in it, by name. Each brings its skills, agents and memory.</param>
+/// <param name="Configurations">The configuration it carries, at most one, which <c>protostar sync</c> applies after a preview.</param>
 public sealed record ClusterResponse(
     Guid Id, string Name, DateTimeOffset CreatedAt,
-    IReadOnlyList<ClusterMemberResponse> Skills, IReadOnlyList<ClusterMemberResponse> Agents, IReadOnlyList<ClusterMemberResponse> Projects)
+    IReadOnlyList<ClusterMemberResponse> Skills, IReadOnlyList<ClusterMemberResponse> Agents, IReadOnlyList<ClusterMemberResponse> Projects,
+    IReadOnlyList<ClusterMemberResponse> Configurations)
 {
     internal static ClusterResponse From(ClusterView cluster) => new(
         cluster.Id, cluster.Name, cluster.CreatedAt,
-        Of(cluster, ClusterItemKind.Skill), Of(cluster, ClusterItemKind.Agent), Of(cluster, ClusterItemKind.Project));
+        Of(cluster, ClusterItemKind.Skill), Of(cluster, ClusterItemKind.Agent), Of(cluster, ClusterItemKind.Project),
+        Of(cluster, ClusterItemKind.Configuration));
 
     private static List<ClusterMemberResponse> Of(ClusterView cluster, ClusterItemKind kind) =>
         cluster.Members.Where(m => m.Kind == kind).Select(m => new ClusterMemberResponse(m.Id, m.Name)).ToList();
 }
 
 /// <summary>A member of a cluster.</summary>
-/// <param name="Id">The skill's, agent's or project's id.</param>
+/// <param name="Id">The skill's, agent's, project's or configuration's id.</param>
 /// <param name="Name">Its current name.</param>
 public sealed record ClusterMemberResponse(Guid Id, string Name);
 

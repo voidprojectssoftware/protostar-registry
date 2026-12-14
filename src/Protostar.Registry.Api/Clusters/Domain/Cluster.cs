@@ -2,7 +2,7 @@ using Protostar.Registry.Api.Common;
 
 namespace Protostar.Registry.Api.Clusters;
 
-/// <summary>A named group of one user's skills, agents and projects, to deliver together (ADR 0005).</summary>
+/// <summary>A named group of one user's skills, agents and projects, and at most one configuration, to deliver together (ADR 0005, ADR 0004).</summary>
 /// <remarks>
 /// Holds references by id, never copies, versions or names. A member that is renamed stays, and the database removes a
 /// deleted one (<see cref="ClusterMemberConfiguration"/>).
@@ -53,12 +53,26 @@ public sealed class Cluster
     /// <summary>Whether the item with that id is a member.</summary>
     public bool Contains(Guid itemId) => _members.Any(m => m.ItemId == itemId);
 
+    /// <summary>The id of the configuration this cluster carries, or <c>null</c> when it carries none.</summary>
+    public Guid? ConfigurationId => _members.FirstOrDefault(m => m.ConfigurationId is not null)?.ConfigurationId;
+
+    /// <summary>The configuration that keeps <paramref name="itemId"/> out, or <c>null</c> when it may be added.</summary>
+    /// <remarks>
+    /// A cluster carries one configuration (ADR 0004, owner decision of 2026-12-13): two would need a rule for which wins
+    /// where they disagree. Only a configuration other than the one it carries is kept out.
+    /// </remarks>
+    public Guid? ConfigurationTaken(ClusterItemKind kind, Guid itemId) =>
+        kind == ClusterItemKind.Configuration && ConfigurationId is { } held && held != itemId ? held : null;
+
     /// <summary>Adds an item of the owner's. Returns whether it was not a member yet.</summary>
     /// <remarks>The caller checks that the item is the owner's, and that a skill or agent is a personal one.</remarks>
+    /// <exception cref="ClusterConfigurationTakenException">It is a second configuration; see <see cref="ConfigurationTaken"/>.</exception>
     public bool Add(ClusterItemKind kind, Guid itemId)
     {
         if (Contains(itemId))
             return false;
+        if (ConfigurationTaken(kind, itemId) is { } held)
+            throw new ClusterConfigurationTakenException(Id, held);
         _members.Add(new ClusterMember(Id, kind, itemId));
         return true;
     }
@@ -67,8 +81,8 @@ public sealed class Cluster
     public bool Remove(Guid itemId) => _members.RemoveAll(m => m.ItemId == itemId) > 0;
 }
 
-/// <summary>One member of a cluster: a reference to a skill, an agent or a project.</summary>
-/// <remarks>Exactly one of the three references is set, and <see cref="ItemId"/> repeats it as part of the key.</remarks>
+/// <summary>One member of a cluster: a reference to a skill, an agent, a project or a configuration.</summary>
+/// <remarks>Exactly one of the four references is set, and <see cref="ItemId"/> repeats it as part of the key.</remarks>
 public sealed class ClusterMember
 {
     private ClusterMember()
@@ -90,6 +104,9 @@ public sealed class ClusterMember
             case ClusterItemKind.Project:
                 ProjectId = itemId;
                 break;
+            case ClusterItemKind.Configuration:
+                ConfigurationId = itemId;
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(kind));
         }
@@ -97,7 +114,7 @@ public sealed class ClusterMember
 
     public Guid ClusterId { get; private set; }
 
-    /// <summary>The id of the skill, agent or project.</summary>
+    /// <summary>The id of the skill, agent, project or configuration.</summary>
     public Guid ItemId { get; private set; }
 
     public Guid? SkillId { get; private set; }
@@ -105,4 +122,6 @@ public sealed class ClusterMember
     public Guid? AgentId { get; private set; }
 
     public Guid? ProjectId { get; private set; }
+
+    public Guid? ConfigurationId { get; private set; }
 }

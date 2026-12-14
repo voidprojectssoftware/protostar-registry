@@ -75,6 +75,7 @@ public sealed class CapabilitySteps
             ["project-names"] = UseProjectNamesAsync,
             ["skill-versions"] = UseSkillVersionsAsync,
             ["agent-versions"] = UseAgentVersionsAsync,
+            ["cluster-configurations"] = UseClusterConfigurationsAsync,
         };
     }
 
@@ -540,6 +541,21 @@ public sealed class CapabilitySteps
         var versions = history["versions"]!.AsArray().Select(v => (v!["change"]!.GetValue<string>(), v["version"]!.GetValue<int>())).ToList();
         Assert.Equal([("edited", 2), ("created", 1)], versions);
         await AssertStatusAsync(user.Http.GetAsync("/v1/agents/probe/content?version=1"), HttpStatusCode.OK);
+    }
+
+    private static async Task UseClusterConfigurationsAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/configurations", new { name = "global", baseVersion = 0, document = MachineSnapshotSteps.Document("opus") }), HttpStatusCode.Created);
+        await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/configurations", new { name = "work", baseVersion = 0, document = MachineSnapshotSteps.Document("sonnet") }), HttpStatusCode.Created);
+        await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/clusters", new { name = "probe" }), HttpStatusCode.Created);
+        var added = await AssertStatusAsync(
+            user.Http.PostAsJsonAsync("/v1/clusters/probe/members", new { items = new[] { new { kind = "configuration", name = "global" } } }), HttpStatusCode.OK);
+        Assert.Equal("global", Assert.Single(added["cluster"]!["configurations"]!.AsArray())!["name"]!.GetValue<string>());
+        var second = await user.Http.PostAsJsonAsync("/v1/clusters/probe/members", new { items = new[] { new { kind = "configuration", name = "work" } } });
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        var problem = (await second.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("https://protostar.dev/problems/cluster-configuration-taken", problem["type"]!.GetValue<string>());
+        Assert.Equal("global", problem["configuration"]!["name"]!.GetValue<string>());
     }
 
     private static async Task UseMemoryStandInAsync(RegistryUser user)
