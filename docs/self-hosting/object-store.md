@@ -46,6 +46,46 @@ progress, or one a crash interrupted; the registry ignores them.
 The folder belongs to this registry's database alone, as a bucket does: the orphan sweep deletes blobs the database
 does not reference. More than one registry host can use the provider only if every host mounts the same folder.
 
+## If the registry refuses to start on its folder
+
+On its first start the registry writes a hidden file, `.protostar-store-id`, at the root of the folder, holding a
+random id, and records the same id in its database. From then on it starts only when the folder's file holds the id the
+database recorded. Otherwise it stops with one of these lines, and changes nothing:
+
+- *The folder ObjectStore:Root names has no store marker, but the database holds session content: the volume looks
+  unmounted, or this is not the folder this registry wrote to.* The volume did not mount (it was left out of the
+  `docker run` or compose file, or a network share dropped), so the registry sees an empty folder on the container's own
+  disk. Started there, it would write new sessions where the next container would lose them, and fail to read every
+  older one. Mount the registry's folder at `ObjectStore__Root` and start it again.
+- *The folder ObjectStore:Root names belongs to another registry database.* The folder was written by a registry with
+  a different database: check that this registry has its own volume and its own database.
+
+Only a first start takes a folder without asking: a database that has never recorded a folder, with no sessions, beside a
+folder with no blobs. Once the database has recorded its folder, an empty folder without the file is refused too, even
+before anyone has backed up a session, because that is what an unmounted volume looks like.
+
+When the folder is the right one on purpose, because you copied blobs into it from a bucket or a backup, or restored the
+database from a dump taken before the folder had its file, tell the registry so: run the image once with the argument
+`adopt-object-store-folder`: the registry's own `docker run` command with `--rm` in place of `-d`, `--name`, `-p` and
+`--restart`, so it has the same variables and volumes. On a home server:
+
+```bash
+cd ~/protostar-registry && . ./settings.sh
+docker stop protostar-registry && docker rm protostar-registry
+docker run --rm --network protostar \
+  --env-file registry.env \
+  --env-file token-certs/passwords.env \
+  -v "$PWD/tls/tls.pfx:/tls/tls.pfx:ro" \
+  -v "$PWD/token-certs:/token-certs:ro" \
+  -v protostar-blobs:/var/lib/protostar-registry/blobs \
+  ghcr.io/voidprojectssoftware/protostar-registry:$TAG adopt-object-store-folder
+```
+
+Then start the registry as usual.
+
+It writes a new id into the folder and the database. It is a command and not a setting so that it cannot be left on
+and wave through the next unmounted volume.
+
 ## Back it up
 
 Back up the folder where [Back up](./maintain.md#back-up) copies the object store's volume. With a named volume,
@@ -80,7 +120,18 @@ docker run --rm -v protostar-blobs:/data alpine chown -R 1654:1654 /data
 ```
 
 The `chown` hands the copied files to the registry's user, since the AWS CLI wrote them as root. Then remove the
-old registry container (`docker rm protostar-registry`) and start it as in [Run with a folder](#run-with-a-folder-instead-of-an-object-store). The other way,
+old registry container (`docker rm protostar-registry`), adopt the folder, since the registry refuses a folder of blobs
+it did not write ([If the registry refuses to start](#if-the-registry-refuses-to-start-on-its-folder)):
+
+```bash
+docker run --rm --network protostar \
+  -e "ConnectionStrings__registrydb=Host=protostar-postgres;Database=registry;Username=registry;Password=try-it;GSS Encryption Mode=Disable" \
+  -e ObjectStore__Provider=filesystem -e ObjectStore__Root=/var/lib/protostar-registry/blobs \
+  -v protostar-blobs:/var/lib/protostar-registry/blobs \
+  ghcr.io/voidprojectssoftware/protostar-registry:$TAG adopt-object-store-folder
+```
+
+and start it as in [Run with a folder](#run-with-a-folder-instead-of-an-object-store). The other way,
 from a folder to a bucket, swap the two arguments and leave out the in-progress files:
 
 ```bash
@@ -95,6 +146,9 @@ Use your own keys, endpoint and bucket; for AWS S3 itself, leave out `--endpoint
 start the registry once with `s3` first (it creates its bucket), or make the bucket yourself. Any tool that copies
 objects by key works as well, `rclone` for example. A copied blob may get the copy's time as its modification time;
 that only makes the orphan sweep wait one more grace period (24 hours) before it deletes an orphan among them.
+
+The `--exclude` options also leave out the folder's `.protostar-store-id`, which means nothing to a bucket. Moving
+back to a folder later is the first direction again, adoption included.
 
 Keep the old bucket or folder until you have read a few sessions back from the new one (`protostar session show`),
 then remove it.

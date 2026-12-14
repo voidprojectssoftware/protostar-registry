@@ -60,7 +60,7 @@ Transcript content lives in an S3-compatible object store (`s3`, the default) or
 | Variable | Required | Meaning | Example |
 |---|---|---|---|
 | `ObjectStore__Provider` | no (default `s3`) | `s3` for any S3-compatible store, or `filesystem` for a folder. Any other value refuses to start. | `filesystem` |
-| `ObjectStore__Root` | for `filesystem` | The folder blobs are stored in. The image makes `/var/lib/protostar-registry/blobs` writable by its user; mount a volume there. It must belong to this database alone, as a bucket must, and every registry host must see the same folder. | `/var/lib/protostar-registry/blobs` |
+| `ObjectStore__Root` | for `filesystem` | The folder blobs are stored in. The image makes `/var/lib/protostar-registry/blobs` writable by its user; mount a volume there. It must belong to this database alone, as a bucket must, and every registry host must see the same folder. The registry refuses to start on a folder it did not write to, such as an unmounted volume ([object store](../self-hosting/object-store.md#if-the-registry-refuses-to-start-on-its-folder)). | `/var/lib/protostar-registry/blobs` |
 | `ObjectStore__ServiceUrl` | for `s3`, unless AWS S3 | The store's base URL. Empty means AWS S3 itself, chosen by `ObjectStore__Region`. | `http://objectstore:9000` |
 | `ObjectStore__AccessKey` | for `s3` | Access key. For RustFS, the `RUSTFS_ACCESS_KEY` it was started with. | 24 random characters |
 | `ObjectStore__SecretKey` | for `s3` | Secret key. For RustFS, `RUSTFS_SECRET_KEY`. | 48 random characters |

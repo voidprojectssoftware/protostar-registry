@@ -283,6 +283,8 @@ if (args is ["migrate", ..])
 // when ObjectStore:OrphanSweepEnabled is false, so only point it at a bucket that belongs to this database.
 if (args is ["sweep-orphan-blobs", ..])
 {
+    if (!await ObjectStoreFolderCheck.CheckForStartAsync(app.Services))
+        return 1;
     await using var scope = app.Services.CreateAsyncScope();
     var result = await scope.ServiceProvider.GetRequiredService<OrphanChunkBlobSweep>().RunAsync(CancellationToken.None);
     Console.WriteLine($"Listed {result.Listed} chunk blobs, deleted {result.Deleted} orphans.");
@@ -294,13 +296,23 @@ if (args is ["sweep-orphan-blobs", ..])
 // this is for doing it on demand. `reindex-search` (registry#67) is the same pass under its earlier name.
 if (args is ["reparse-sessions" or "reindex-search", ..])
 {
-    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
+    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode) || !await ObjectStoreFolderCheck.CheckForStartAsync(app.Services))
         return 1;
     var (transcripts, search) = await ReprocessingService.RunPassAsync(app.Services, CancellationToken.None);
     Console.WriteLine(
         $"Rebuilt {transcripts.Summaries} transcript summaries and indexed {transcripts.Chunks} transcript chunks ({transcripts.Failed} transcripts failed); " +
         $"indexed {search.MemoryFiles} memory files and {search.Agents} agents; removed {search.Superseded} entries of earlier revisions.");
     return 0;
+}
+
+// Operator entry point: `dotnet Protostar.Registry.Api.dll adopt-object-store-folder` takes the folder ObjectStore:Root
+// names as this database's object store, after the registry refused it at start (ObjectStoreFolderCheck, ADR 0013).
+// A command, not a setting, so it cannot be left on and stop the check from catching the next unmounted volume.
+if (args is [ObjectStoreFolderCheck.AdoptCommand, ..])
+{
+    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
+        return 1;
+    return await ObjectStoreFolderCheck.AdoptAsync(app.Services, Console.Out);
 }
 
 // First, so everything after it (OpenIddict's HTTPS check, issuer, redirects) sees the public scheme and host.
@@ -324,6 +336,11 @@ app.UseMcpScopeChallenge();
 // both migrate; the registry runs as one instance anyway (docs/deploy/production.md). A database a newer build
 // migrated is refused, untouched, with a non-zero exit (SchemaMigration).
 if (!app.Environment.IsEnvironment("Testing") && !await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
+    return 1;
+
+// Then, with the schema current, refuse a filesystem object store whose folder is not this database's: an unmounted
+// volume, or another registry's folder (ObjectStoreFolderCheck, ADR 0013). A new install takes its folder here.
+if (!app.Environment.IsEnvironment("Testing") && !await ObjectStoreFolderCheck.CheckForStartAsync(app.Services))
     return 1;
 
 if (app.Environment.IsDevelopment())

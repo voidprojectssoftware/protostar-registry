@@ -25,4 +25,20 @@ internal static partial class InfrastructureLog
     /// <remarks>The error is the registry's own sentence naming the setting and the values it takes.</remarks>
     [LoggerMessage(Level = LogLevel.Critical, Message = "{Error}")]
     public static partial void InvalidMigrationMode(this ILogger logger, string error);
+
+    [LoggerMessage(Level = LogLevel.Critical, Message = "The folder ObjectStore:Root names has no store marker, but {Holder}: the volume looks unmounted, or this is " +
+        "not the folder this registry wrote to. Refusing to start, and nothing was changed. Mount the registry's folder there. If this is " +
+        "the right folder on purpose (blobs copied in from a bucket or a backup), run this image once with the argument {Command}, then start it.")]
+    public static partial void ObjectStoreFolderUnmarked(this ILogger logger, string holder, string command);
+
+    [LoggerMessage(Level = LogLevel.Critical, Message = "The folder ObjectStore:Root names belongs to another registry database: its store marker holds {MarkerId}, " +
+        "and this database recorded {RecordedId}. Refusing to start, and nothing was changed. Mount this registry's own folder there. If this " +
+        "is the right folder on purpose, run this image once with the argument {Command}, then start it.")]
+    public static partial void ObjectStoreFolderForeign(this ILogger logger, Guid markerId, string recordedId, string command);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "A new install: the folder ObjectStore:Root names is this database's object store, store id {StoreId}.")]
+    public static partial void ObjectStoreFolderTaken(this ILogger logger, Guid storeId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The operator adopted the folder ObjectStore:Root names as this database's object store, store id {StoreId}.")]
+    public static partial void ObjectStoreFolderAdopted(this ILogger logger, Guid storeId);
 }
