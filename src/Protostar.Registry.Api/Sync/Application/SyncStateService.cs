@@ -31,6 +31,23 @@ public sealed class SyncStateService
     /// <summary>The state of each copy in <paramref name="request"/>, in the order asked, or why the request was refused.</summary>
     public async Task<SyncStateResult> StateAsync(RegistryCaller caller, SyncStateRequest? request, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<SyncStateService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.SyncState).Caller(caller);
+        try
+        {
+            var result = await StateCoreAsync(caller, request, cancellationToken);
+            _ = result.Answers is { } answered ? activity.Items(answered.Count).Outcome(ProtostarOutcome.Ok) : activity.Refused("invalid");
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<SyncStateResult> StateCoreAsync(RegistryCaller caller, SyncStateRequest? request, CancellationToken cancellationToken)
+    {
         if (Read(request) is not { } copies)
             return SyncStateResult.Invalid(Problem(request));
 

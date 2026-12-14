@@ -180,11 +180,15 @@ Every action is one trace, from the CLI through the registry (ADR 0011, epic pro
 - **Logs go through `[LoggerMessage]` methods** with PascalCase named properties that are ids, names, counts or
   outcomes, and the exception in its own parameter. Never log an object (`{DomainEvent}`), whose `ToString()` decides
   what leaks. Trace and span ids are attached automatically inside a span; do not add them by hand.
-- **Leave the redaction defaults alone:** no `OTEL_DOTNET_EXPERIMENTAL_*_DISABLE_URL_QUERY_REDACTION`, no
-  `EnableSensitiveDataLogging`, no Npgsql `Include Error Detail`, no MCP opt-in content attributes.
+- **Leave the redaction alone:** ServiceDefaults replaces every query value on server and client spans with `Redacted`
+  (`Extensions.RedactQuery`; the instrumentations redact only signature keys). No
+  `OTEL_DOTNET_EXPERIMENTAL_*_DISABLE_URL_QUERY_REDACTION`, no `EnableSensitiveDataLogging`, no Npgsql
+  `Include Error Detail`, no MCP opt-in content attributes.
 - **Checks** (they land with stories 11.1 to 11.4): `TelemetryArchitectureTests` fails on a service method an endpoint
-  or tool calls without a span, an undeclared attribute key, or a `LoggerExtensions.Log*` call; the canary scenario in
-  `Telemetry.feature` fails when any exported attribute or log holds content or a token.
+  or tool calls without a span (a method that delegates to another starts its own), a domain event handler or
+  background pass without one, an attribute key that is not a `ProtostarAttributes` constant, or a
+  `LoggerExtensions.Log*` call (11.3); the canary scenario in `Telemetry.feature` fails when any exported attribute or
+  log holds content or a token.
 
 ## API capabilities
 

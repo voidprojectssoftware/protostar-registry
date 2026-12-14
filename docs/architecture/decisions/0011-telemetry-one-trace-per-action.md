@@ -100,7 +100,7 @@ the value is and why it is safe:
 
 | Attribute | Value | Where |
 |---|---|---|
-| `protostar.resource.kind` | `skill`, `agent`, `memory`, `session`, `project`, `cluster`, `snapshot`, `machine`, `access-token`, `search` | service spans, CLI steps |
+| `protostar.resource.kind` | `skill`, `agent`, `memory`, `session`, `project`, `cluster`, `snapshot`, `machine`, `access-token`, `configuration`, `client-consent`, `sync-state`, `search` | service spans, CLI steps |
 | `protostar.resource.name` | the resource's name or relative path as the user named it (`code-review`, `notes/deploy.md`) | when one resource is acted on |
 | `protostar.resource.id` | the resource's Guid | when known |
 | `protostar.resource.version` | version number | pushes, reads of a version |
@@ -117,10 +117,12 @@ git remote URLs (credentials ride in them; record the host only, `protostar.remo
 carry the user's name), and exception messages from code we do not own (see Errors). The redaction rules for content
 apply to telemetry too. Names, ids, versions, counts, sizes, durations and outcomes are what telemetry carries.
 
-Three defaults keep the libraries inside that rule and must stay on: HttpClient and ASP.NET Core instrumentation
-replace query-string values with `Redacted` ([otel-http-redaction], [otel-aspnetcore-redaction]), which hides
-`/v1/search?q=...`; Npgsql records parameterized query text and never parameter values, as the database conventions
-ask ([semconv-db]); the MCP SDK does not record tool arguments or results, which the MCP conventions make opt-in
+Three guards keep the libraries inside that rule and must stay on. ServiceDefaults replaces every query-string value
+with `Redacted` on the ASP.NET Core and HttpClient spans (`url.query`, `url.full`), keeping the keys, which hides
+`/v1/search?q=...`: the instrumentations' own redaction ([otel-http-redaction], [otel-aspnetcore-redaction]) covers only
+a few signature keys (`sig`, `X-Amz-Signature` and the like), so on its own it recorded search text (found in 11.1).
+Npgsql records parameterized query text and never parameter values, as the database conventions ask ([semconv-db]).
+The MCP SDK does not record tool arguments or results, which the MCP conventions make opt-in
 ([semconv-mcp]). Nobody sets `OTEL_DOTNET_EXPERIMENTAL_*_DISABLE_URL_QUERY_REDACTION`, Npgsql's `Include Error Detail`,
 EF Core's `EnableSensitiveDataLogging`, or the MCP SDK's opt-in content attributes.
 

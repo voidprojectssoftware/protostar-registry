@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
+using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Configurations;
 
@@ -43,25 +45,35 @@ public sealed class ConfigurationWriteService
     public async Task<ConfigurationWrite> CreateAsync(
         RegistryCaller caller, string? name, string? harness, JsonNode? document, string? fromMachine, int? fromVersion, CancellationToken cancellationToken)
     {
-        if ((document is null) == (fromMachine is null))
-            return ConfigurationWrite.Pushed(ConfigurationPushResult.Fail(ConfigurationPushError.Invalid, "Give either document or from_machine, not both."));
-        if (fromMachine is null && fromVersion is not null)
-            return ConfigurationWrite.Pushed(ConfigurationPushResult.Fail(ConfigurationPushError.Invalid, "from_version goes with from_machine."));
-
-        SnapshotReference? from = null;
-        if (fromMachine is not null)
+        using var activity = ProtostarTelemetry.StartService<ConfigurationWriteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Configuration, name: name).Caller(caller);
+        try
         {
-            var target = await _configurations.FindTargetAsync(caller, null, fromMachine, harness, cancellationToken);
-            if (target.Snapshot is not { } snapshot)
-                return ConfigurationWrite.NotFound(target);
-            from = new SnapshotReference(snapshot.MachineId, fromVersion);
-        }
-        else if (PlaceholderIn(document!, $"The document for '{name}'") is { } placeholder)
-        {
-            return ConfigurationWrite.Edited(placeholder);
-        }
+            if ((document is null) == (fromMachine is null))
+                return Record(activity, ConfigurationWrite.Pushed(ConfigurationPushResult.Fail(ConfigurationPushError.Invalid, "Give either document or from_machine, not both.")));
+            if (fromMachine is null && fromVersion is not null)
+                return Record(activity, ConfigurationWrite.Pushed(ConfigurationPushResult.Fail(ConfigurationPushError.Invalid, "from_version goes with from_machine.")));
 
-        return ConfigurationWrite.Pushed(await _configurations.PushAsync(caller, new ConfigurationPush(name, harness, 0, document, from), cancellationToken));
+            SnapshotReference? from = null;
+            if (fromMachine is not null)
+            {
+                var target = await _configurations.FindTargetAsync(caller, null, fromMachine, harness, cancellationToken);
+                if (target.Snapshot is not { } snapshot)
+                    return Record(activity, ConfigurationWrite.NotFound(target));
+                from = new SnapshotReference(snapshot.MachineId, fromVersion);
+            }
+            else if (PlaceholderIn(document!, $"The document for '{name}'") is { } placeholder)
+            {
+                return Record(activity, ConfigurationWrite.Edited(placeholder));
+            }
+
+            return Record(activity, ConfigurationWrite.Pushed(await _configurations.PushAsync(caller, new ConfigurationPush(name, harness, 0, document, from), cancellationToken)));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>Makes a new version of the caller's configuration <paramref name="name"/> from the version <paramref name="baseVersion"/> the agent read, changed by <paramref name="edits"/> or replaced by <paramref name="document"/>.</summary>
@@ -76,46 +88,73 @@ public sealed class ConfigurationWriteService
         RegistryCaller caller, string name, string? harness, int baseVersion, IReadOnlyList<TextReplacement>? edits, JsonNode? document,
         CancellationToken cancellationToken)
     {
-        if ((edits is null) == (document is null))
-            return ConfigurationWrite.Pushed(ConfigurationPushResult.Fail(ConfigurationPushError.Invalid, "Give either edits or document, not both."));
-
-        var current = await _configurations.FindVersionAsync(caller, name, harness, null, cancellationToken);
-        if (current.Value is not { } stored)
-        {
-            var removed = (await _configurations.ListRemovedAsync(caller, harness, cancellationToken)).FirstOrDefault(r => r.Name == name);
-            if (removed is not null && baseVersion >= 1 && baseVersion <= removed.LastVersion)
-                return ConfigurationWrite.Pushed(ConfigurationPushResult.Removed(removed.Name, removed.LastVersion, removed.RenamedTo, baseVersion));
-            return ConfigurationWrite.NotFound(ConfigurationTarget.Unknown(ConfigurationTargetOutcome.UnknownConfiguration, current.Missing!));
-        }
-
-        if (stored.Version != baseVersion)
-        {
-            return ConfigurationWrite.Pushed(ConfigurationPushResult.Stale(
-                name, stored.Version, new ConfigurationVersionStaleException(name, baseVersion, stored.Version).Message));
-        }
-
-        var what = $"the configuration '{name}'";
-        var text = EditText(stored.Document.ToJson(stored.Files, redacted: false));
-        var edited = document is null ? RedactedEdit.Apply(text, edits, what) : RedactedEdit.Replace(text, EditText(document), what);
-        if (edited.Refusal != RedactedEditRefusal.None)
-            return ConfigurationWrite.Edited(edited);
-
-        JsonNode? result;
+        using var activity = ProtostarTelemetry.StartService<ConfigurationWriteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Configuration, name: name, version: baseVersion).Caller(caller);
         try
         {
-            result = JsonNode.Parse(edited.Text!);
+            if ((edits is null) == (document is null))
+                return Record(activity, ConfigurationWrite.Pushed(ConfigurationPushResult.Fail(ConfigurationPushError.Invalid, "Give either edits or document, not both.")));
+
+            var current = await _configurations.FindVersionAsync(caller, name, harness, null, cancellationToken);
+            if (current.Value is not { } stored)
+            {
+                var removed = (await _configurations.ListRemovedAsync(caller, harness, cancellationToken)).FirstOrDefault(r => r.Name == name);
+                if (removed is not null && baseVersion >= 1 && baseVersion <= removed.LastVersion)
+                    return Record(activity, ConfigurationWrite.Pushed(ConfigurationPushResult.Removed(removed.Name, removed.LastVersion, removed.RenamedTo, baseVersion)));
+                return Record(activity, ConfigurationWrite.NotFound(ConfigurationTarget.Unknown(ConfigurationTargetOutcome.UnknownConfiguration, current.Missing!)));
+            }
+
+            if (stored.Version != baseVersion)
+            {
+                return Record(activity, ConfigurationWrite.Pushed(ConfigurationPushResult.Stale(
+                    name, stored.Version, new ConfigurationVersionStaleException(name, baseVersion, stored.Version).Message)));
+            }
+
+            var what = $"the configuration '{name}'";
+            var text = EditText(stored.Document.ToJson(stored.Files, redacted: false));
+            var edited = document is null ? RedactedEdit.Apply(text, edits, what) : RedactedEdit.Replace(text, EditText(document), what);
+            if (edited.Refusal != RedactedEditRefusal.None)
+                return Record(activity, ConfigurationWrite.Edited(edited));
+
+            JsonNode? result;
+            try
+            {
+                result = JsonNode.Parse(edited.Text!);
+            }
+            catch (JsonException ex)
+            {
+                return Record(activity, ConfigurationWrite.Pushed(ConfigurationPushResult.Fail(
+                    ConfigurationPushError.Invalid, $"After the edits, {what} is not JSON ({ex.Message}). Nothing was stored.")));
+            }
+
+            if (result is not null && PlaceholderIn(result, what) is { } placeholder)
+                return Record(activity, ConfigurationWrite.Edited(placeholder));
+
+            return Record(activity, ConfigurationWrite.Pushed(
+                await _configurations.PushAsync(caller, new ConfigurationPush(name, harness, baseVersion, result, null), cancellationToken)));
         }
-        catch (JsonException ex)
+        catch (Exception exception)
         {
-            return ConfigurationWrite.Pushed(ConfigurationPushResult.Fail(
-                ConfigurationPushError.Invalid, $"After the edits, {what} is not JSON ({ex.Message}). Nothing was stored."));
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
         }
+    }
 
-        if (result is not null && PlaceholderIn(result, what) is { } placeholder)
-            return ConfigurationWrite.Edited(placeholder);
-
-        return ConfigurationWrite.Pushed(
-            await _configurations.PushAsync(caller, new ConfigurationPush(name, harness, baseVersion, result, null), cancellationToken));
+    // Tags the span with how a write ended: the push's outcome, or why it stopped before one.
+    private static ConfigurationWrite Record(Activity? activity, ConfigurationWrite write)
+    {
+        if (write.Push is { } push)
+        {
+            if (push.Error is { } error)
+                activity.Refused(error);
+            else if (push.Pushed is { } pushed)
+                activity.ResourceId(pushed.Id).ResourceVersion(pushed.Version).Outcome(push.Created ? ProtostarOutcome.Created : ProtostarOutcome.Unchanged);
+        }
+        else if (write.Edit is { } edit)
+            activity.Refused(edit.Refusal);
+        else if (write.Target is { } target)
+            activity.Refused(target.Outcome);
+        return write;
     }
 
     // The refusal of a document holding [redacted: in its text or in any file's text; null when it holds none.

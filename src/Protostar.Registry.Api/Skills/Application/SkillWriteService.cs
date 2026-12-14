@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Common;
@@ -43,6 +44,24 @@ public sealed class SkillWriteService
 
     /// <summary>Creates the skill <paramref name="name"/> from <paramref name="files"/>, global or in the project <paramref name="project"/> names.</summary>
     public async Task<ResourceWrite> CreateAsync(
+        RegistryCaller caller, string? name, string? project, IReadOnlyList<SkillTextFile>? files, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SkillWriteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller);
+        try
+        {
+            var result = await CreateSkillAsync(caller, name, project, files, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ResourceWrite> CreateSkillAsync(
         RegistryCaller caller, string? name, string? project, IReadOnlyList<SkillTextFile>? files, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(name) || !Skill.IsValidName(name.Trim()))
@@ -107,6 +126,25 @@ public sealed class SkillWriteService
         RegistryCaller caller, string? name, string? project, bool global, int baseVersion, string? path,
         IReadOnlyList<TextReplacement>? edits, string? content, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<SkillWriteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller);
+        try
+        {
+            var result = await EditSkillAsync(caller, name, project, global, baseVersion, path, edits, content, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ResourceWrite> EditSkillAsync(
+        RegistryCaller caller, string? name, string? project, bool global, int baseVersion, string? path,
+        IReadOnlyList<TextReplacement>? edits, string? content, CancellationToken cancellationToken)
+    {
         if ((edits is null) == (content is null))
             return ResourceWrite.Fail(WriteFailure.Invalid, "Give edits (a list of { old_text, new_text }) or content (the whole file), not both and not neither.");
 
@@ -151,6 +189,24 @@ public sealed class SkillWriteService
     /// A SKILL.md that declares no name is left as it is.
     /// </remarks>
     public async Task<ResourceWrite> RenameAsync(
+        RegistryCaller caller, string? name, string? project, bool global, string? newName, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SkillWriteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller);
+        try
+        {
+            var result = await RenameSkillAsync(caller, name, project, global, newName, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ResourceWrite> RenameSkillAsync(
         RegistryCaller caller, string? name, string? project, bool global, string? newName, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(newName))
@@ -233,4 +289,22 @@ public sealed class SkillWriteService
         { Error: SkillPushError.TooLarge } => ResourceWrite.Fail(WriteFailure.TooLarge, pushed.Message!),
         _ => ResourceWrite.Fail(WriteFailure.Invalid, pushed.Message!),
     };
+
+    // Tags the span with the item a write stored and how, or why it refused.
+    private static void Record(Activity? activity, ResourceWrite result)
+    {
+        if (result.Value is not { } written)
+        {
+            activity.Refused(result.Failure);
+            return;
+        }
+
+        activity.ResourceName(written.Name).ResourceId(written.Id).ResourceVersion(written.Version).Project(written.ProjectId);
+        activity.Outcome(written.Change switch
+        {
+            "created" => ProtostarOutcome.Created,
+            "unchanged" => ProtostarOutcome.Unchanged,
+            _ => ProtostarOutcome.Ok,
+        });
+    }
 }

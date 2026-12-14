@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -38,6 +39,24 @@ public sealed class AgentPushService
     public async Task<AgentPushResult> PushAsync(
         RegistryCaller caller, PushFields fields, IReadOnlyList<AgentFileUpload> files, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<AgentPushService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent).Caller(caller);
+        try
+        {
+            var result = await PushFieldsAsync(caller, fields, files, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<AgentPushResult> PushFieldsAsync(
+        RegistryCaller caller, PushFields fields, IReadOnlyList<AgentFileUpload> files, CancellationToken cancellationToken)
+    {
         var (read, problem) = fields.Read();
         if (read is null)
             return AgentPushResult.Failed(null, AgentPushError.InvalidFields, problem!);
@@ -55,9 +74,37 @@ public sealed class AgentPushService
     /// <param name="baseVersion">The version the content was edited from, 0 for a new agent.</param>
     /// <param name="cancellationToken">Cancels the push.</param>
     /// <remarks>How the registry's own writes (MCP's create and edit, ADR 0007) push, as <see cref="SkillPushService.PushToAsync"/>.</remarks>
-    public Task<AgentPushResult> PushToAsync(
-        RegistryCaller caller, Guid? projectId, string relativePath, byte[] content, int baseVersion, CancellationToken cancellationToken) =>
-        PushAsync(caller.UserId, null, relativePath, content, baseVersion, caller.MachineId, cancellationToken, projectId);
+    public async Task<AgentPushResult> PushToAsync(
+        RegistryCaller caller, Guid? projectId, string relativePath, byte[] content, int baseVersion, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AgentPushService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent).Caller(caller).Project(projectId).Bytes(content.LongLength);
+        try
+        {
+            var result = await PushAsync(caller.UserId, null, relativePath, content, baseVersion, caller.MachineId, cancellationToken, projectId);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // Tags the span with the agent a push acted on and how it ended.
+    private static void Record(Activity? activity, AgentPushResult result)
+    {
+        activity.ResourceName(result.Name).ResourceId(result.AgentId).ResourceVersion(result.Version);
+        if (result.Project is { } project)
+            activity.Project(project.ProjectId);
+        if (result.Status == AgentPushStatus.Created)
+            activity.Outcome(ProtostarOutcome.Created);
+        else if (result.Status == AgentPushStatus.Unchanged)
+            activity.Outcome(ProtostarOutcome.Unchanged);
+        else
+            activity.Refused(result.Error);
+    }
 
     /// <summary>Pushes one agent file for <paramref name="creatorId"/> (the authenticated caller).</summary>
     /// <param name="creatorId">The authenticated caller.</param>

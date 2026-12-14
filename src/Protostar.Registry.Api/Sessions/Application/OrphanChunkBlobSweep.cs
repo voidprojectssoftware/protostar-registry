@@ -89,13 +89,16 @@ public sealed class OrphanChunkBlobSweepService : BackgroundService
         using var timer = new PeriodicTimer(_interval);
         do
         {
+            using var activity = ProtostarTelemetry.StartPass<OrphanChunkBlobSweepService>();
             try
             {
                 await using var scope = _scopes.CreateAsyncScope();
-                await scope.ServiceProvider.GetRequiredService<OrphanChunkBlobSweep>().RunAsync(stoppingToken);
+                var result = await scope.ServiceProvider.GetRequiredService<OrphanChunkBlobSweep>().RunAsync(stoppingToken);
+                activity.Items(result.Deleted).Outcome(ProtostarOutcome.Ok);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
+                ProtostarTelemetry.RecordFailure(activity, ex);
                 _logger.LogError(ex, "Orphaned chunk blob sweep failed; retrying in {Interval}", _interval);
             }
         }

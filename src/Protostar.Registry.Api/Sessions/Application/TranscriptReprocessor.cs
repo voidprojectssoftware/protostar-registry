@@ -274,12 +274,15 @@ public sealed class ReprocessingService : BackgroundService
         using var timer = new PeriodicTimer(_interval);
         do
         {
+            using var activity = ProtostarTelemetry.StartPass<ReprocessingService>();
             try
             {
                 await RunPassAsync(_services, stoppingToken);
+                activity.Outcome(ProtostarOutcome.Ok);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
+                ProtostarTelemetry.RecordFailure(activity, ex);
                 _logger.LogError(ex, "Reprocessing failed; retrying in {Interval}", _interval);
             }
         }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Protostar.Registry.Api.Common;
@@ -23,74 +24,149 @@ public sealed class ClusterService
     /// <summary>The owner's clusters with their members, by name.</summary>
     public async Task<IReadOnlyList<ClusterView>> ListAsync(RegistryCaller caller, CancellationToken cancellationToken)
     {
-        var ownerId = caller.UserId;
-        var clusters = await _db.Clusters.AsNoTracking().Include(c => c.Members).Where(c => c.OwnerId == ownerId).ToListAsync(cancellationToken);
-        var items = await ItemsAsync(ownerId, cancellationToken);
-        return clusters.OrderBy(c => c.Name, StringComparer.Ordinal).Select(c => ClusterView.Of(c, items)).ToList();
+        using var activity = ProtostarTelemetry.StartService<ClusterService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Cluster).Caller(caller);
+        try
+        {
+            var ownerId = caller.UserId;
+            var clusters = await _db.Clusters.AsNoTracking().Include(c => c.Members).Where(c => c.OwnerId == ownerId).ToListAsync(cancellationToken);
+            var items = await ItemsAsync(ownerId, cancellationToken);
+            activity.Items(clusters.Count).Outcome(ProtostarOutcome.Ok);
+            return clusters.OrderBy(c => c.Name, StringComparer.Ordinal).Select(c => ClusterView.Of(c, items)).ToList();
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>One cluster with its members.</summary>
-    public async Task<ClusterResult> GetAsync(RegistryCaller caller, string name, CancellationToken cancellationToken) =>
-        await _db.Clusters.AsNoTracking().Include(c => c.Members).SingleOrDefaultAsync(c => c.OwnerId == caller.UserId && c.Name == name, cancellationToken) is { } cluster
-            ? ClusterResult.Ok(ClusterView.Of(cluster, await ItemsAsync(caller.UserId, cancellationToken)))
-            : ClusterResult.NotFound(name);
+    public async Task<ClusterResult> GetAsync(RegistryCaller caller, string name, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ClusterService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Cluster, name: name).Caller(caller);
+        try
+        {
+            return Record(activity, await _db.Clusters.AsNoTracking().Include(c => c.Members).SingleOrDefaultAsync(c => c.OwnerId == caller.UserId && c.Name == name, cancellationToken) is { } cluster
+                ? ClusterResult.Ok(ClusterView.Of(cluster, await ItemsAsync(caller.UserId, cancellationToken)))
+                : ClusterResult.NotFound(name));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     /// <summary>Creates an empty cluster.</summary>
     public async Task<ClusterResult> CreateAsync(RegistryCaller caller, string? name, CancellationToken cancellationToken)
     {
-        var ownerId = caller.UserId;
-        if (Cluster.NameProblem(name) is { } problem)
-            return ClusterResult.Fail(ClusterError.Invalid, problem);
-        // A sign-in outlives a database that was reset.
-        if (!await _db.Users.AnyAsync(u => u.Id == ownerId, cancellationToken))
-            return ClusterResult.Fail(ClusterError.UnknownOwner, "The signed-in user no longer exists.");
+        using var activity = ProtostarTelemetry.StartService<ClusterService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Cluster, name: name).Caller(caller);
+        try
+        {
+            var ownerId = caller.UserId;
+            if (Cluster.NameProblem(name) is { } problem)
+                return Record(activity, ClusterResult.Fail(ClusterError.Invalid, problem));
+            // A sign-in outlives a database that was reset.
+            if (!await _db.Users.AnyAsync(u => u.Id == ownerId, cancellationToken))
+                return Record(activity, ClusterResult.Fail(ClusterError.UnknownOwner, "The signed-in user no longer exists."));
 
-        var cluster = _db.Clusters.Add(Cluster.Create(ownerId, name!, DateTimeOffset.UtcNow)).Entity;
-        return await SaveNameAsync(cluster, cancellationToken) ?? ClusterResult.Ok(ClusterView.Of(cluster, []));
+            var cluster = _db.Clusters.Add(Cluster.Create(ownerId, name!, DateTimeOffset.UtcNow)).Entity;
+            return Record(activity, await SaveNameAsync(cluster, cancellationToken) ?? ClusterResult.Ok(ClusterView.Of(cluster, [])), ProtostarOutcome.Created);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>Renames a cluster. Its members stay.</summary>
     public async Task<ClusterResult> RenameAsync(RegistryCaller caller, string name, string? newName, CancellationToken cancellationToken)
     {
-        var ownerId = caller.UserId;
-        if (Cluster.NameProblem(newName) is { } problem)
-            return ClusterResult.Fail(ClusterError.Invalid, problem);
-        if (await LoadAsync(ownerId, name, cancellationToken) is not { } cluster)
-            return ClusterResult.NotFound(name);
+        using var activity = ProtostarTelemetry.StartService<ClusterService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Cluster, name: name).Caller(caller);
+        try
+        {
+            var ownerId = caller.UserId;
+            if (Cluster.NameProblem(newName) is { } problem)
+                return Record(activity, ClusterResult.Fail(ClusterError.Invalid, problem));
+            if (await LoadAsync(ownerId, name, cancellationToken) is not { } cluster)
+                return Record(activity, ClusterResult.NotFound(name));
 
-        cluster.Rename(newName!);
-        return await SaveNameAsync(cluster, cancellationToken) ?? ClusterResult.Ok(ClusterView.Of(cluster, await ItemsAsync(ownerId, cancellationToken)));
+            cluster.Rename(newName!);
+            return Record(activity, await SaveNameAsync(cluster, cancellationToken) ?? ClusterResult.Ok(ClusterView.Of(cluster, await ItemsAsync(ownerId, cancellationToken))));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>Deletes a cluster and none of its members.</summary>
     /// <remarks>On success the result has no error and no cluster.</remarks>
-    public async Task<ClusterResult> DeleteAsync(RegistryCaller caller, string name, CancellationToken cancellationToken) =>
-        await _db.Clusters.Where(c => c.OwnerId == caller.UserId && c.Name == name).ExecuteDeleteAsync(cancellationToken) > 0
-            ? ClusterResult.Deleted()
-            : ClusterResult.NotFound(name);
+    public async Task<ClusterResult> DeleteAsync(RegistryCaller caller, string name, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ClusterService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Cluster, name: name).Caller(caller);
+        try
+        {
+            return Record(activity, await _db.Clusters.Where(c => c.OwnerId == caller.UserId && c.Name == name).ExecuteDeleteAsync(cancellationToken) > 0
+                ? ClusterResult.Deleted()
+                : ClusterResult.NotFound(name));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     /// <summary>What deleting the cluster <paramref name="name"/> removes: the cluster alone, and which members stay.</summary>
     /// <remarks>The one source of these facts for the CLI's question and the MCP tool (ADR 0007).</remarks>
     public async Task<DeleteStep<ClusterResult, ClusterDeletePreview>> PreviewDeleteAsync(RegistryCaller caller, string? name, CancellationToken cancellationToken)
     {
-        var found = await GetAsync(caller, name ?? "", cancellationToken);
-        return found.Cluster is { } cluster
-            ? new(found, ClusterDeletePreview.Of(cluster))
-            : DeleteStep<ClusterResult, ClusterDeletePreview>.NotFound(found);
+        using var activity = ProtostarTelemetry.StartService<ClusterService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Cluster, name: name).Caller(caller);
+        try
+        {
+            var found = await GetAsync(caller, name ?? "", cancellationToken);
+            return Record(activity, found.Cluster is { } cluster
+                ? new(found, ClusterDeletePreview.Of(cluster))
+                : DeleteStep<ClusterResult, ClusterDeletePreview>.NotFound(found));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>Deletes the cluster <paramref name="name"/> when <paramref name="confirm"/> is its name in full; answers what went.</summary>
     public async Task<DeleteStep<ClusterResult, ClusterDeletePreview>> DeleteAsync(
         RegistryCaller caller, string? name, string? confirm, CancellationToken cancellationToken)
     {
-        var preview = await PreviewDeleteAsync(caller, name, cancellationToken);
-        if (preview.Preview is not { } goes)
-            return preview;
-        if (DeleteConfirmation.Problem(goes.Confirm, confirm) is { } problem)
-            return DeleteStep<ClusterResult, ClusterDeletePreview>.Refused(preview.Find, DeleteRefusal.NotConfirmed, problem);
+        using var activity = ProtostarTelemetry.StartService<ClusterService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Cluster, name: name).Caller(caller);
+        try
+        {
+            var preview = await PreviewDeleteAsync(caller, name, cancellationToken);
+            if (preview.Preview is not { } goes)
+                return Record(activity, preview);
+            if (DeleteConfirmation.Problem(goes.Confirm, confirm) is { } problem)
+                return Record(activity, DeleteStep<ClusterResult, ClusterDeletePreview>.Refused(preview.Find, DeleteRefusal.NotConfirmed, problem));
 
-        var deleted = await DeleteAsync(caller, goes.Name, cancellationToken);
-        return deleted.Error is null ? preview : DeleteStep<ClusterResult, ClusterDeletePreview>.NotFound(deleted);
+            var deleted = await DeleteAsync(caller, goes.Name, cancellationToken);
+            return Record(activity, deleted.Error is null ? preview : DeleteStep<ClusterResult, ClusterDeletePreview>.NotFound(deleted));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>The names of the owner's clusters that hold the item <paramref name="itemId"/>, which it leaves when it is deleted.</summary>
@@ -104,25 +180,35 @@ public sealed class ClusterService
 
     /// <summary>Adds every item <paramref name="requested"/> names, or none when one of them cannot be added.</summary>
     /// <remarks>An item that is a member already is reported as unchanged.</remarks>
-    public Task<ClusterResult> AddAsync(RegistryCaller caller, string name, IReadOnlyList<ClusterItemRequest?>? requested, CancellationToken cancellationToken)
+    public async Task<ClusterResult> AddAsync(RegistryCaller caller, string name, IReadOnlyList<ClusterItemRequest?>? requested, CancellationToken cancellationToken)
     {
-        if (References(requested) is not { } references)
-            return Task.FromResult(NoItems);
-        var ownerId = caller.UserId;
-        return ChangeMembersAsync(ownerId, name, async (cluster, items) =>
+        using var activity = ProtostarTelemetry.StartService<ClusterService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Cluster, name: name).Caller(caller);
+        try
         {
-            var chosen = new List<ClusterItem>();
-            foreach (var reference in references)
+            if (References(requested) is not { } references)
+                return Record(activity, NoItems);
+            var ownerId = caller.UserId;
+            return Record(activity, await ChangeMembersAsync(ownerId, name, async (cluster, items) =>
             {
-                var matches = reference.Pick(items).ToList();
-                if (matches.Count != 1)
-                    return matches.Count > 1 ? ClusterResult.Ambiguous(reference, matches, items) : await MissingAsync(ownerId, reference, items, cancellationToken);
-                chosen.Add(matches[0]);
-            }
+                var chosen = new List<ClusterItem>();
+                foreach (var reference in references)
+                {
+                    var matches = reference.Pick(items).ToList();
+                    if (matches.Count != 1)
+                        return matches.Count > 1 ? ClusterResult.Ambiguous(reference, matches, items) : await MissingAsync(ownerId, reference, items, cancellationToken);
+                    chosen.Add(matches[0]);
+                }
 
-            var added = chosen.DistinctBy(i => i.Id).ToLookup(i => cluster.Add(i.Kind, i.Id));
-            return ClusterResult.Ok(ClusterView.Of(cluster, items), [.. added[true]], [.. added[false].Select(i => new ClusterItemReference(i.Kind, i.Name))]);
-        }, cancellationToken);
+                var added = chosen.DistinctBy(i => i.Id).ToLookup(i => cluster.Add(i.Kind, i.Id));
+                return ClusterResult.Ok(ClusterView.Of(cluster, items), [.. added[true]], [.. added[false].Select(i => new ClusterItemReference(i.Kind, i.Name))]);
+            }, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>Removes every item <paramref name="requested"/> names, or none when one of them is ambiguous.</summary>
@@ -130,37 +216,95 @@ public sealed class ClusterService
     /// Names are looked up among the members only. One that names no member is reported as unchanged, whether or not such
     /// an item exists: a deleted item left the cluster by itself.
     /// </remarks>
-    public Task<ClusterResult> RemoveAsync(RegistryCaller caller, string name, IReadOnlyList<ClusterItemRequest?>? requested, CancellationToken cancellationToken)
+    public async Task<ClusterResult> RemoveAsync(RegistryCaller caller, string name, IReadOnlyList<ClusterItemRequest?>? requested, CancellationToken cancellationToken)
     {
-        if (References(requested) is not { } references)
-            return Task.FromResult(NoItems);
-        return ChangeMembersAsync(caller.UserId, name, (cluster, items) =>
+        using var activity = ProtostarTelemetry.StartService<ClusterService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Cluster, name: name).Caller(caller);
+        try
         {
-            var members = items.Where(i => cluster.Contains(i.Id)).ToList();
-            var (removed, unchanged) = (new List<ClusterItem>(), new List<ClusterItemReference>());
-            foreach (var reference in references.Distinct())
+            if (References(requested) is not { } references)
+                return Record(activity, NoItems);
+            return Record(activity, await ChangeMembersAsync(caller.UserId, name, (cluster, items) =>
             {
-                var matches = reference.Pick(members).ToList();
-                if (matches.Count > 1)
-                    return Task.FromResult(ClusterResult.Ambiguous(reference, matches, members));
-                if (matches.Count == 0)
-                    unchanged.Add(reference);
-                else if (cluster.Remove(matches[0].Id))
-                    removed.Add(matches[0]);
-            }
+                var members = items.Where(i => cluster.Contains(i.Id)).ToList();
+                var (removed, unchanged) = (new List<ClusterItem>(), new List<ClusterItemReference>());
+                foreach (var reference in references.Distinct())
+                {
+                    var matches = reference.Pick(members).ToList();
+                    if (matches.Count > 1)
+                        return Task.FromResult(ClusterResult.Ambiguous(reference, matches, members));
+                    if (matches.Count == 0)
+                        unchanged.Add(reference);
+                    else if (cluster.Remove(matches[0].Id))
+                        removed.Add(matches[0]);
+                }
 
-            return Task.FromResult(ClusterResult.Ok(ClusterView.Of(cluster, items), removed, unchanged));
-        }, cancellationToken);
+                return Task.FromResult(ClusterResult.Ok(ClusterView.Of(cluster, items), removed, unchanged));
+            }, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>Adds the items an agent named, each with its kind in words; as <see cref="AddAsync(RegistryCaller, string, IReadOnlyList{ClusterItemRequest?}?, CancellationToken)"/>.</summary>
     /// <remarks>A kind other than <c>skill</c>, <c>agent</c> or <c>project</c> (any case) is refused before anything is looked up.</remarks>
-    public Task<ClusterResult> AddAsync(RegistryCaller caller, string? name, IReadOnlyList<ClusterItemText?>? items, CancellationToken cancellationToken) =>
-        Named(name, items, out var requests) is { } refused ? Task.FromResult(refused) : AddAsync(caller, name!, requests, cancellationToken);
+    public async Task<ClusterResult> AddAsync(RegistryCaller caller, string? name, IReadOnlyList<ClusterItemText?>? items, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ClusterService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Cluster, name: name).Caller(caller);
+        try
+        {
+            return Record(activity, Named(name, items, out var requests) is { } refused ? refused : await AddAsync(caller, name!, requests, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     /// <summary>Removes the items an agent named, each with its kind in words; as <see cref="RemoveAsync(RegistryCaller, string, IReadOnlyList{ClusterItemRequest?}?, CancellationToken)"/>.</summary>
-    public Task<ClusterResult> RemoveAsync(RegistryCaller caller, string? name, IReadOnlyList<ClusterItemText?>? items, CancellationToken cancellationToken) =>
-        Named(name, items, out var requests) is { } refused ? Task.FromResult(refused) : RemoveAsync(caller, name!, requests, cancellationToken);
+    public async Task<ClusterResult> RemoveAsync(RegistryCaller caller, string? name, IReadOnlyList<ClusterItemText?>? items, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ClusterService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Cluster, name: name).Caller(caller);
+        try
+        {
+            return Record(activity, Named(name, items, out var requests) is { } refused ? refused : await RemoveAsync(caller, name!, requests, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // Tags the span with the cluster a request acted on and how it ended: a refusal by its error, else success.
+    private static ClusterResult Record(Activity? activity, ClusterResult result, string success = ProtostarOutcome.Ok)
+    {
+        if (result.Cluster is { } cluster)
+            activity.ResourceId(cluster.Id).ResourceName(cluster.Name);
+        if (result.Error is { } error)
+            activity.Refused(error);
+        else
+            activity.Items(result.Changed.Count).Outcome(result.Changed.Count == 0 && result.Unchanged.Count > 0 ? ProtostarOutcome.Unchanged : success);
+        return result;
+    }
+
+    // Tags a delete step: refused by the confirmation, refused by the lookup, or what goes.
+    private static DeleteStep<ClusterResult, ClusterDeletePreview> Record(Activity? activity, DeleteStep<ClusterResult, ClusterDeletePreview> step)
+    {
+        if (step.Refusal != DeleteRefusal.None)
+            activity.Refused(step.Refusal);
+        else if (step.Preview is null)
+            Record(activity, step.Find);
+        else
+            activity.ResourceId(step.Find.Cluster?.Id).ResourceName(step.Preview.Name).Outcome(ProtostarOutcome.Ok);
+        return step;
+    }
 
     private static readonly ClusterResult NoItems = ClusterResult.Fail(ClusterError.Invalid, "Name at least one item, each with a name.");
 

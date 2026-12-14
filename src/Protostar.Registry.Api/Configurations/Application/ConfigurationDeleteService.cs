@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
@@ -33,37 +34,47 @@ public sealed class ConfigurationDeleteService
     public async Task<DeleteStep<ConfigurationTarget, ConfigurationDeletePreview>> PreviewAsync(
         RegistryCaller caller, string? name, string? machine, string? harness, CancellationToken cancellationToken)
     {
-        harness ??= SnapshotService.DefaultHarness;
-        var target = await _configurations.FindTargetAsync(caller, name, machine, harness, cancellationToken);
-        if (target.Outcome != ConfigurationTargetOutcome.Found)
-            return DeleteStep<ConfigurationTarget, ConfigurationDeletePreview>.NotFound(target);
-
-        if (target.Name is { } configurationName)
+        using var activity = ProtostarTelemetry.StartService<ConfigurationDeleteService>();
+        activity.Resource(name is null ? ProtostarAttributes.ResourceKinds.Snapshot : ProtostarAttributes.ResourceKinds.Configuration, name: name).Caller(caller);
+        try
         {
-            var configuration = await _db.Configurations.AsNoTracking()
-                .Where(c => c.CreatorId == caller.UserId && c.Harness == harness && c.Name == configurationName && c.CurrentVersionNumber > 0)
-                .Select(c => new { c.Id, c.CurrentVersionNumber })
-                .FirstOrDefaultAsync(cancellationToken);
-            if (configuration is null)
+            harness ??= SnapshotService.DefaultHarness;
+            var target = await _configurations.FindTargetAsync(caller, name, machine, harness, cancellationToken);
+            if (target.Outcome != ConfigurationTargetOutcome.Found)
+                return Record(activity, DeleteStep<ConfigurationTarget, ConfigurationDeletePreview>.NotFound(target));
+
+            if (target.Name is { } configurationName)
             {
-                return DeleteStep<ConfigurationTarget, ConfigurationDeletePreview>.NotFound(ConfigurationTarget.Unknown(
-                    ConfigurationTargetOutcome.UnknownConfiguration, $"You have no configuration called '{configurationName}' for {harness}."));
+                var configuration = await _db.Configurations.AsNoTracking()
+                    .Where(c => c.CreatorId == caller.UserId && c.Harness == harness && c.Name == configurationName && c.CurrentVersionNumber > 0)
+                    .Select(c => new { c.Id, c.CurrentVersionNumber })
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (configuration is null)
+                {
+                    return Record(activity, DeleteStep<ConfigurationTarget, ConfigurationDeletePreview>.NotFound(ConfigurationTarget.Unknown(
+                        ConfigurationTargetOutcome.UnknownConfiguration, $"You have no configuration called '{configurationName}' for {harness}.")));
+                }
+
+                var versions = await _db.ConfigurationVersions.CountAsync(v => v.ConfigurationId == configuration.Id, cancellationToken);
+                var current = await _db.ConfigurationVersions.AsNoTracking()
+                    .Where(v => v.ConfigurationId == configuration.Id && v.VersionNumber == configuration.CurrentVersionNumber)
+                    .Select(v => new { v.EntryCount, v.Size })
+                    .FirstAsync(cancellationToken);
+                return Record(activity, new(target, ConfigurationDeletePreview.OfConfiguration(
+                    configurationName, harness, versions, configuration.CurrentVersionNumber, current.EntryCount, current.Size)));
             }
 
-            var versions = await _db.ConfigurationVersions.CountAsync(v => v.ConfigurationId == configuration.Id, cancellationToken);
-            var current = await _db.ConfigurationVersions.AsNoTracking()
-                .Where(v => v.ConfigurationId == configuration.Id && v.VersionNumber == configuration.CurrentVersionNumber)
-                .Select(v => new { v.EntryCount, v.Size })
-                .FirstAsync(cancellationToken);
-            return new(target, ConfigurationDeletePreview.OfConfiguration(
-                configurationName, harness, versions, configuration.CurrentVersionNumber, current.EntryCount, current.Size));
+            var snapshot = target.Snapshot!;
+            var snapshotVersions = await _db.MachineSnapshotVersions.CountAsync(
+                v => _db.MachineSnapshots.Any(s => s.Id == v.SnapshotId && s.OwnerId == caller.UserId && s.MachineId == snapshot.MachineId && s.Harness == harness),
+                cancellationToken);
+            return Record(activity, new(target, ConfigurationDeletePreview.OfSnapshot(snapshot, snapshotVersions)));
         }
-
-        var snapshot = target.Snapshot!;
-        var snapshotVersions = await _db.MachineSnapshotVersions.CountAsync(
-            v => _db.MachineSnapshots.Any(s => s.Id == v.SnapshotId && s.OwnerId == caller.UserId && s.MachineId == snapshot.MachineId && s.Harness == harness),
-            cancellationToken);
-        return new(target, ConfigurationDeletePreview.OfSnapshot(snapshot, snapshotVersions));
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>Deletes what the arguments find when <paramref name="confirm"/> names it in full; answers what went.</summary>
@@ -71,26 +82,49 @@ public sealed class ConfigurationDeleteService
     public async Task<DeleteStep<ConfigurationTarget, ConfigurationDeletePreview>> DeleteAsync(
         RegistryCaller caller, string? name, string? machine, string? harness, string? confirm, CancellationToken cancellationToken)
     {
-        var preview = await PreviewAsync(caller, name, machine, harness, cancellationToken);
-        if (preview.Preview is not { } goes)
-            return preview;
-
-        // A machine's id is a GUID, compared ignoring case as a session's id is; a configuration's name is compared exactly.
-        if (DeleteConfirmation.Problem(goes.Confirm, confirm, ignoreCase: goes.MachineId is not null) is { } problem)
-            return DeleteStep<ConfigurationTarget, ConfigurationDeletePreview>.Refused(preview.Find, DeleteRefusal.NotConfirmed, problem);
-
-        if (goes.Name is { } configurationName)
+        using var activity = ProtostarTelemetry.StartService<ConfigurationDeleteService>();
+        activity.Resource(name is null ? ProtostarAttributes.ResourceKinds.Snapshot : ProtostarAttributes.ResourceKinds.Configuration, name: name).Caller(caller);
+        try
         {
-            var deleted = await _configurations.DeleteAsync(caller, configurationName, goes.Harness, cancellationToken);
-            return deleted.Error is null
-                ? preview
-                : DeleteStep<ConfigurationTarget, ConfigurationDeletePreview>.Refused(preview.Find, DeleteRefusal.NotFound, deleted.Message!);
-        }
+            var preview = await PreviewAsync(caller, name, machine, harness, cancellationToken);
+            if (preview.Preview is not { } goes)
+                return Record(activity, preview);
 
-        var gone = await _snapshots.DeleteAsync(caller, goes.MachineId!.Value, goes.Harness, cancellationToken);
-        return gone.Missing is null
-            ? preview
-            : DeleteStep<ConfigurationTarget, ConfigurationDeletePreview>.Refused(preview.Find, DeleteRefusal.NotFound, gone.Missing);
+            // A machine's id is a GUID, compared ignoring case as a session's id is; a configuration's name is compared exactly.
+            if (DeleteConfirmation.Problem(goes.Confirm, confirm, ignoreCase: goes.MachineId is not null) is { } problem)
+                return Record(activity, DeleteStep<ConfigurationTarget, ConfigurationDeletePreview>.Refused(preview.Find, DeleteRefusal.NotConfirmed, problem));
+
+            if (goes.Name is { } configurationName)
+            {
+                var deleted = await _configurations.DeleteAsync(caller, configurationName, goes.Harness, cancellationToken);
+                return Record(activity, deleted.Error is null
+                    ? preview
+                    : DeleteStep<ConfigurationTarget, ConfigurationDeletePreview>.Refused(preview.Find, DeleteRefusal.NotFound, deleted.Message!));
+            }
+
+            var gone = await _snapshots.DeleteAsync(caller, goes.MachineId!.Value, goes.Harness, cancellationToken);
+            return Record(activity, gone.Missing is null
+                ? preview
+                : DeleteStep<ConfigurationTarget, ConfigurationDeletePreview>.Refused(preview.Find, DeleteRefusal.NotFound, gone.Missing));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // Tags a delete step: refused by the confirmation, refused by the lookup, or what goes.
+    private static DeleteStep<ConfigurationTarget, ConfigurationDeletePreview> Record(
+        Activity? activity, DeleteStep<ConfigurationTarget, ConfigurationDeletePreview> step)
+    {
+        if (step.Refusal != DeleteRefusal.None)
+            activity.Refused(step.Refusal);
+        else if (step.Preview is not { } goes)
+            activity.Refused(step.Find.Outcome);
+        else
+            activity.ResourceName(goes.Name).Machine(goes.MachineId).ResourceVersion(goes.CurrentVersion).Items(goes.Versions).Outcome(ProtostarOutcome.Ok);
+        return step;
     }
 }
 

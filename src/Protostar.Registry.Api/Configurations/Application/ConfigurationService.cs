@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -35,6 +36,22 @@ public sealed class ConfigurationService
     /// document, otherwise stale.
     /// </remarks>
     public async Task<ConfigurationPushResult> PushAsync(RegistryCaller caller, ConfigurationPush request, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ConfigurationService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Configuration, name: request.Name).Caller(caller).Machine(request.FromMachine?.MachineId);
+        try
+        {
+            return Record(activity, await PushCoreAsync(caller, request, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // The push itself, inside PushAsync's span.
+    private async Task<ConfigurationPushResult> PushCoreAsync(RegistryCaller caller, ConfigurationPush request, CancellationToken cancellationToken)
     {
         var creatorId = caller.UserId;
         var name = request.Name ?? "";
@@ -140,39 +157,61 @@ public sealed class ConfigurationService
     /// <param name="cancellationToken">Cancels the query.</param>
     public async Task<IReadOnlyList<ConfigurationSummary>> ListAsync(RegistryCaller caller, string? harness, CancellationToken cancellationToken)
     {
-        harness ??= SnapshotService.DefaultHarness;
-        var rows = await _db.Configurations.AsNoTracking()
-            .Where(c => c.CreatorId == caller.UserId && c.Harness == harness && c.CurrentVersionNumber > 0)
-            .Select(c => new
-            {
-                c.Id,
-                c.Name,
-                c.Harness,
-                c.FirstVersionNumber,
-                Version = _db.ConfigurationVersions
-                    .Where(v => v.ConfigurationId == c.Id && v.VersionNumber == c.CurrentVersionNumber)
-                    .Select(v => new { v.VersionNumber, v.DocumentHash, v.EntryCount, v.Size, v.PushedAt })
-                    .First(),
-            })
-            .ToListAsync(cancellationToken);
+        using var activity = ProtostarTelemetry.StartService<ConfigurationService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Configuration).Caller(caller);
+        try
+        {
+            harness ??= SnapshotService.DefaultHarness;
+            var rows = await _db.Configurations.AsNoTracking()
+                .Where(c => c.CreatorId == caller.UserId && c.Harness == harness && c.CurrentVersionNumber > 0)
+                .Select(c => new
+                {
+                    c.Id,
+                    c.Name,
+                    c.Harness,
+                    c.FirstVersionNumber,
+                    Version = _db.ConfigurationVersions
+                        .Where(v => v.ConfigurationId == c.Id && v.VersionNumber == c.CurrentVersionNumber)
+                        .Select(v => new { v.VersionNumber, v.DocumentHash, v.EntryCount, v.Size, v.PushedAt })
+                        .First(),
+                })
+                .ToListAsync(cancellationToken);
 
-        return rows
-            .Select(r => new ConfigurationSummary(
-                r.Id, r.Name, r.Harness, r.Version.VersionNumber, r.FirstVersionNumber, r.Version.DocumentHash.Value, r.Version.EntryCount, r.Version.Size,
-                r.Version.PushedAt))
-            .OrderBy(c => c.Name, StringComparer.Ordinal)
-            .ToList();
+            activity.Items(rows.Count).Outcome(ProtostarOutcome.Ok);
+            return rows
+                .Select(r => new ConfigurationSummary(
+                    r.Id, r.Name, r.Harness, r.Version.VersionNumber, r.FirstVersionNumber, r.Version.DocumentHash.Value, r.Version.EntryCount, r.Version.Size,
+                    r.Version.PushedAt))
+                .OrderBy(c => c.Name, StringComparer.Ordinal)
+                .ToList();
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>The caller's configuration names for <paramref name="harness"/> that were deleted or renamed away and not taken since.</summary>
     public async Task<IReadOnlyList<RemovedConfiguration>> ListRemovedAsync(RegistryCaller caller, string? harness, CancellationToken cancellationToken)
     {
-        harness ??= SnapshotService.DefaultHarness;
-        var rows = await _db.ConfigurationTombstones.AsNoTracking()
-            .Where(t => t.CreatorId == caller.UserId && t.Harness == harness)
-            .Select(t => new RemovedConfiguration(t.Name, t.Harness, t.LastVersion, t.RenamedTo, t.RemovedAt))
-            .ToListAsync(cancellationToken);
-        return rows.OrderBy(r => r.Name, StringComparer.Ordinal).ToList();
+        using var activity = ProtostarTelemetry.StartService<ConfigurationService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Configuration).Caller(caller);
+        try
+        {
+            harness ??= SnapshotService.DefaultHarness;
+            var rows = await _db.ConfigurationTombstones.AsNoTracking()
+                .Where(t => t.CreatorId == caller.UserId && t.Harness == harness)
+                .Select(t => new RemovedConfiguration(t.Name, t.Harness, t.LastVersion, t.RenamedTo, t.RemovedAt))
+                .ToListAsync(cancellationToken);
+            activity.Items(rows.Count).Outcome(ProtostarOutcome.Ok);
+            return rows.OrderBy(r => r.Name, StringComparer.Ordinal).ToList();
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>One version of the caller's configuration <paramref name="name"/>, with its document, or why there is none.</summary>
@@ -185,13 +224,24 @@ public sealed class ConfigurationService
     public async Task<SnapshotLookup<ConfigurationContent>> GetContentAsync(
         RegistryCaller caller, string name, string? harness, int? version, bool redacted, CancellationToken cancellationToken)
     {
-        var found = await FindVersionAsync(caller, name, harness, version, cancellationToken);
-        if (found.Value is not { } stored)
-            return SnapshotLookup<ConfigurationContent>.NotFound(found.Missing!);
+        using var activity = ProtostarTelemetry.StartService<ConfigurationService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Configuration, name: name, version: version).Caller(caller);
+        try
+        {
+            var found = await FindVersionAsync(caller, name, harness, version, cancellationToken);
+            if (found.Value is not { } stored)
+                return Record(activity, SnapshotLookup<ConfigurationContent>.NotFound(found.Missing!));
 
-        return SnapshotLookup<ConfigurationContent>.Found(new ConfigurationContent(
-            stored.Id, stored.Name, stored.Document.Harness, stored.Version, stored.Document.Hash.Value, stored.PushedAt, stored.Source, redacted,
-            stored.Document.ToJson(stored.Files, redacted)));
+            activity.ResourceId(stored.Id).ResourceVersion(stored.Version);
+            return Record(activity, SnapshotLookup<ConfigurationContent>.Found(new ConfigurationContent(
+                stored.Id, stored.Name, stored.Document.Harness, stored.Version, stored.Document.Hash.Value, stored.PushedAt, stored.Source, redacted,
+                stored.Document.ToJson(stored.Files, redacted))));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>One version of the caller's configuration <paramref name="name"/> with its files, or why there is none.</summary>
@@ -232,6 +282,23 @@ public sealed class ConfigurationService
     /// old one follow to the new one, and a tombstone of the new name is dropped, since the name is live again.
     /// </remarks>
     public async Task<ConfigurationChangeResult> RenameAsync(
+        RegistryCaller caller, string name, string? harness, string newName, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ConfigurationService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Configuration, name: name).Caller(caller);
+        try
+        {
+            return Record(activity, await RenameCoreAsync(caller, name, harness, newName, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // The rename itself, inside RenameAsync's span.
+    private async Task<ConfigurationChangeResult> RenameCoreAsync(
         RegistryCaller caller, string name, string? harness, string newName, CancellationToken cancellationToken)
     {
         harness ??= SnapshotService.DefaultHarness;
@@ -278,6 +345,22 @@ public sealed class ConfigurationService
     /// <summary>Deletes the caller's configuration <paramref name="name"/> with every version; its name is remembered.</summary>
     /// <remarks>The versions and their files cascade from the configuration row. No machine's files change.</remarks>
     public async Task<ConfigurationChangeResult> DeleteAsync(RegistryCaller caller, string name, string? harness, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ConfigurationService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Configuration, name: name).Caller(caller);
+        try
+        {
+            return Record(activity, await DeleteCoreAsync(caller, name, harness, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // The delete itself, inside DeleteAsync's span.
+    private async Task<ConfigurationChangeResult> DeleteCoreAsync(RegistryCaller caller, string name, string? harness, CancellationToken cancellationToken)
     {
         harness ??= SnapshotService.DefaultHarness;
         var creatorId = caller.UserId;
@@ -362,22 +445,76 @@ public sealed class ConfigurationService
     public async Task<ConfigurationRead> ReadAsync(
         RegistryCaller caller, string? name, string? machine, string? harness, int? version, bool redacted, CancellationToken cancellationToken)
     {
-        var target = await FindTargetAsync(caller, name, machine, harness, cancellationToken);
-        if (target.Outcome != ConfigurationTargetOutcome.Found)
-            return new ConfigurationRead(target, null, null);
-
-        if (target.Name is { } configurationName)
+        using var activity = ProtostarTelemetry.StartService<ConfigurationService>();
+        activity.Resource(name is null ? ProtostarAttributes.ResourceKinds.Snapshot : ProtostarAttributes.ResourceKinds.Configuration, name: name, version: version)
+            .Caller(caller);
+        try
         {
-            var configuration = await GetContentAsync(caller, configurationName, harness, version, redacted, cancellationToken);
-            return configuration.Value is { } content
-                ? new ConfigurationRead(target, content, null)
-                : new ConfigurationRead(ConfigurationTarget.Unknown(ConfigurationTargetOutcome.UnknownConfiguration, configuration.Missing!), null, null);
-        }
+            var target = await FindTargetAsync(caller, name, machine, harness, cancellationToken);
+            if (target.Outcome != ConfigurationTargetOutcome.Found)
+                return Record(activity, new ConfigurationRead(target, null, null));
 
-        var snapshot = await _snapshots.GetContentAsync(caller, target.Snapshot!.MachineId, harness, version, redacted, cancellationToken);
-        return snapshot.Value is { } stored
-            ? new ConfigurationRead(target, null, stored)
-            : new ConfigurationRead(ConfigurationTarget.Unknown(ConfigurationTargetOutcome.UnknownSnapshot, snapshot.Missing!), null, null);
+            if (target.Name is { } configurationName)
+            {
+                var configuration = await GetContentAsync(caller, configurationName, harness, version, redacted, cancellationToken);
+                return Record(activity, configuration.Value is { } content
+                    ? new ConfigurationRead(target, content, null)
+                    : new ConfigurationRead(ConfigurationTarget.Unknown(ConfigurationTargetOutcome.UnknownConfiguration, configuration.Missing!), null, null));
+            }
+
+            var snapshot = await _snapshots.GetContentAsync(caller, target.Snapshot!.MachineId, harness, version, redacted, cancellationToken);
+            return Record(activity, snapshot.Value is { } stored
+                ? new ConfigurationRead(target, null, stored)
+                : new ConfigurationRead(ConfigurationTarget.Unknown(ConfigurationTargetOutcome.UnknownSnapshot, snapshot.Missing!), null, null));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // Tags the span with the version a push left current and how it ended.
+    private static ConfigurationPushResult Record(Activity? activity, ConfigurationPushResult result)
+    {
+        if (result.Error is { } error)
+            activity.Refused(error);
+        else if (result.Pushed is { } pushed)
+            activity.ResourceId(pushed.Id).ResourceName(pushed.Name).ResourceVersion(pushed.Version)
+                .Outcome(result.Created ? ProtostarOutcome.Created : ProtostarOutcome.Unchanged);
+        return result;
+    }
+
+    // Tags the span with how a rename or delete ended.
+    private static ConfigurationChangeResult Record(Activity? activity, ConfigurationChangeResult result)
+    {
+        if (result.Error is { } error)
+            activity.Refused(error);
+        else
+            activity.Outcome(ProtostarOutcome.Ok);
+        return result;
+    }
+
+    // Tags the span with whether a read found what it asked for; a miss answers 404.
+    private static SnapshotLookup<T> Record<T>(Activity? activity, SnapshotLookup<T> lookup)
+    {
+        if (lookup.Missing is not null)
+            activity.Refused("not-found");
+        else
+            activity.Outcome(ProtostarOutcome.Ok);
+        return lookup;
+    }
+
+    // Tags the span with what a read by name or machine found, or why it found nothing.
+    private static ConfigurationRead Record(Activity? activity, ConfigurationRead read)
+    {
+        if (read.Target.Outcome != ConfigurationTargetOutcome.Found)
+            activity.Refused(read.Target.Outcome);
+        else if (read.Configuration is { } configuration)
+            activity.ResourceId(configuration.Id).ResourceVersion(configuration.Version).Outcome(ProtostarOutcome.Ok);
+        else
+            activity.Machine(read.Target.Snapshot?.MachineId).Outcome(ProtostarOutcome.Ok);
+        return read;
     }
 
     private Task<Configuration?> FindAsync(Guid creatorId, string harness, string name, CancellationToken cancellationToken) =>

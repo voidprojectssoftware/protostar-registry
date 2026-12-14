@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.ServiceDiscovery;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
 namespace Microsoft.Extensions.Hosting;
@@ -18,9 +19,12 @@ public static class Extensions
     private const string HealthEndpointPath = "/health";
     private const string AlivenessEndpointPath = "/alive";
 
-    public static TBuilder AddServiceDefaults<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
+    /// <summary>Adds service discovery, resilience, health checks and OpenTelemetry.</summary>
+    /// <param name="builder">The host builder.</param>
+    /// <param name="serviceVersion">The <c>service.version</c> resource attribute: the build's version.</param>
+    public static TBuilder AddServiceDefaults<TBuilder>(this TBuilder builder, string? serviceVersion = null) where TBuilder : IHostApplicationBuilder
     {
-        builder.ConfigureOpenTelemetry();
+        builder.ConfigureOpenTelemetry(serviceVersion);
 
         builder.AddDefaultHealthChecks();
 
@@ -44,15 +48,34 @@ public static class Extensions
         return builder;
     }
 
-    public static TBuilder ConfigureOpenTelemetry<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
+    /// <summary>The <c>service.name</c> the registry reports, unless <c>OTEL_SERVICE_NAME</c> names another (the AppHost names its resource).</summary>
+    public const string ServiceName = "protostar-registry";
+
+    /// <summary>Adds OpenTelemetry logging, metrics and tracing, exported over OTLP when <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> is set.</summary>
+    /// <remarks>
+    /// <c>OTEL_SDK_DISABLED=true</c> adds none of it: no provider, no listener, so the registry's own spans are never even
+    /// created. Traced sources: the API's own (<c>Protostar.Registry.Api</c>, the application name), ASP.NET Core, HttpClient,
+    /// <c>Npgsql</c> (which the Aspire component also adds; listed so it is explicit) and the MCP SDK's
+    /// <c>Experimental.ModelContextProtocol</c>. Every query value is replaced by <c>Redacted</c> on the server and client spans
+    /// (<see cref="RedactQuery"/>), and ADR 0011 keeps the libraries' other defaults on: no SQL parameter values, no MCP
+    /// tool arguments or results, and ASP.NET Core's <c>RecordException</c> off (the service span records the exception).
+    /// </remarks>
+    /// <param name="builder">The host builder.</param>
+    /// <param name="serviceVersion">The <c>service.version</c> resource attribute.</param>
+    public static TBuilder ConfigureOpenTelemetry<TBuilder>(this TBuilder builder, string? serviceVersion = null) where TBuilder : IHostApplicationBuilder
     {
+        if (string.Equals(builder.Configuration["OTEL_SDK_DISABLED"], "true", StringComparison.OrdinalIgnoreCase))
+            return builder;
+
         builder.Logging.AddOpenTelemetry(logging =>
         {
             logging.IncludeFormattedMessage = true;
             logging.IncludeScopes = true;
         });
 
+        var serviceName = builder.Configuration["OTEL_SERVICE_NAME"] is { Length: > 0 } configured ? configured : ServiceName;
         builder.Services.AddOpenTelemetry()
+            .ConfigureResource(resource => resource.AddService(serviceName, serviceVersion: serviceVersion, autoGenerateServiceInstanceId: false))
             .WithMetrics(metrics =>
             {
                 metrics.AddAspNetCoreInstrumentation()
@@ -62,20 +85,49 @@ public static class Extensions
             .WithTracing(tracing =>
             {
                 tracing.AddSource(builder.Environment.ApplicationName)
+                    .AddSource("Npgsql")
+                    .AddSource("Experimental.ModelContextProtocol")
                     .AddAspNetCoreInstrumentation(tracing =>
+                    {
                         // Exclude health check requests from tracing
                         tracing.Filter = context =>
                             !context.Request.Path.StartsWithSegments(HealthEndpointPath)
-                            && !context.Request.Path.StartsWithSegments(AlivenessEndpointPath)
-                    )
-                    // Uncomment the following line to enable gRPC instrumentation (requires the OpenTelemetry.Instrumentation.GrpcNetClient package)
-                    //.AddGrpcClientInstrumentation()
-                    .AddHttpClientInstrumentation();
+                            && !context.Request.Path.StartsWithSegments(AlivenessEndpointPath);
+                        // The instrumentation redacts only a few signature keys; a query value can be search text.
+                        tracing.EnrichWithHttpRequest = (activity, request) =>
+                        {
+                            if (request.QueryString.HasValue)
+                                activity.SetTag(UrlQuery, RedactQuery(request.QueryString.Value));
+                        };
+                    })
+                    .AddHttpClientInstrumentation(tracing =>
+                        tracing.EnrichWithHttpRequestMessage = (activity, request) =>
+                        {
+                            if (request.RequestUri is { IsAbsoluteUri: true, Query.Length: > 0 } uri)
+                                activity.SetTag(UrlFull, uri.GetLeftPart(UriPartial.Path) + RedactQuery(uri.Query));
+                        });
             });
 
         builder.AddOpenTelemetryExporters();
 
         return builder;
+    }
+
+    private const string UrlQuery = "url.query";
+    private const string UrlFull = "url.full";
+
+    /// <summary>A query string with every value replaced by <c>Redacted</c> and the keys kept: <c>?q=Redacted&amp;kind=Redacted</c>.</summary>
+    /// <remarks>
+    /// ADR 0011's never-record list includes search text, which <c>GET /v1/search?q=...</c> carries. The ASP.NET Core and
+    /// HttpClient instrumentations redact only a few signature keys by default, so every value goes; the keys stay, which says
+    /// what was asked for without what was searched.
+    /// </remarks>
+    public static string RedactQuery(string? query)
+    {
+        if (string.IsNullOrEmpty(query))
+            return string.Empty;
+        var pairs = query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
+        return "?" + string.Join('&', pairs.Select(pair => pair.Split('=', 2)[0] + "=Redacted"));
     }
 
     private static TBuilder AddOpenTelemetryExporters<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder

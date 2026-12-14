@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -28,6 +29,23 @@ public sealed class SnapshotService
     /// indexes. The loser tries once more over what the winner saved, which turns an identical document into unchanged.
     /// </remarks>
     public async Task<SnapshotPushResult> PushAsync(
+        RegistryCaller caller, Guid? requestedMachineId, string? harness, JsonNode? document, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SnapshotService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Snapshot).Caller(caller).Machine(requestedMachineId);
+        try
+        {
+            return Record(activity, await PushCoreAsync(caller, requestedMachineId, harness, document, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // The push itself, inside PushAsync's span.
+    private async Task<SnapshotPushResult> PushCoreAsync(
         RegistryCaller caller, Guid? requestedMachineId, string? harness, JsonNode? document, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
@@ -77,30 +95,41 @@ public sealed class SnapshotService
     /// <summary>The caller's snapshots, each with its machine and current version, ordered by machine name.</summary>
     public async Task<IReadOnlyList<SnapshotSummary>> ListAsync(RegistryCaller caller, CancellationToken cancellationToken)
     {
-        var ownerId = caller.UserId;
-        var rows = await _db.MachineSnapshots.AsNoTracking()
-            .Where(s => s.OwnerId == ownerId && s.CurrentVersionNumber > 0)
-            .Join(_db.Machines, s => new { s.OwnerId, Id = s.MachineId }, m => new { m.OwnerId, m.Id }, (s, m) => new { Snapshot = s, Machine = m })
-            .Select(r => new
-            {
-                r.Snapshot.MachineId,
-                MachineName = r.Machine.Name,
-                r.Machine.OperatingSystem,
-                r.Snapshot.Harness,
-                Version = _db.MachineSnapshotVersions
-                    .Where(v => v.SnapshotId == r.Snapshot.Id && v.VersionNumber == r.Snapshot.CurrentVersionNumber)
-                    .Select(v => new { v.VersionNumber, v.DocumentHash, v.EntryCount, v.Size, v.PushedAt })
-                    .First(),
-            })
-            .ToListAsync(cancellationToken);
+        using var activity = ProtostarTelemetry.StartService<SnapshotService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Snapshot).Caller(caller);
+        try
+        {
+            var ownerId = caller.UserId;
+            var rows = await _db.MachineSnapshots.AsNoTracking()
+                .Where(s => s.OwnerId == ownerId && s.CurrentVersionNumber > 0)
+                .Join(_db.Machines, s => new { s.OwnerId, Id = s.MachineId }, m => new { m.OwnerId, m.Id }, (s, m) => new { Snapshot = s, Machine = m })
+                .Select(r => new
+                {
+                    r.Snapshot.MachineId,
+                    MachineName = r.Machine.Name,
+                    r.Machine.OperatingSystem,
+                    r.Snapshot.Harness,
+                    Version = _db.MachineSnapshotVersions
+                        .Where(v => v.SnapshotId == r.Snapshot.Id && v.VersionNumber == r.Snapshot.CurrentVersionNumber)
+                        .Select(v => new { v.VersionNumber, v.DocumentHash, v.EntryCount, v.Size, v.PushedAt })
+                        .First(),
+                })
+                .ToListAsync(cancellationToken);
 
-        return rows
-            .Select(r => new SnapshotSummary(
-                r.MachineId, r.MachineName, r.OperatingSystem, r.Harness, r.Version.VersionNumber, r.Version.DocumentHash.Value, r.Version.EntryCount,
-                r.Version.Size, r.Version.PushedAt))
-            .OrderBy(s => s.MachineName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(s => s.Harness, StringComparer.Ordinal)
-            .ToList();
+            activity.Items(rows.Count).Outcome(ProtostarOutcome.Ok);
+            return rows
+                .Select(r => new SnapshotSummary(
+                    r.MachineId, r.MachineName, r.OperatingSystem, r.Harness, r.Version.VersionNumber, r.Version.DocumentHash.Value, r.Version.EntryCount,
+                    r.Version.Size, r.Version.PushedAt))
+                .OrderBy(s => s.MachineName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Harness, StringComparer.Ordinal)
+                .ToList();
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>One version of the caller's snapshot of <paramref name="machineId"/>, with its files, or why there is none.</summary>
@@ -113,13 +142,24 @@ public sealed class SnapshotService
     public async Task<SnapshotLookup<SnapshotContent>> GetContentAsync(
         RegistryCaller caller, Guid machineId, string? harness, int? version, bool redacted, CancellationToken cancellationToken)
     {
-        var found = await FindVersionAsync(caller, machineId, harness, version, cancellationToken);
-        if (found.Value is not { } stored)
-            return SnapshotLookup<SnapshotContent>.NotFound(found.Missing!);
+        using var activity = ProtostarTelemetry.StartService<SnapshotService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Snapshot, version: version).Caller(caller).Machine(machineId);
+        try
+        {
+            var found = await FindVersionAsync(caller, machineId, harness, version, cancellationToken);
+            if (found.Value is not { } stored)
+                return Record(activity, SnapshotLookup<SnapshotContent>.NotFound(found.Missing!));
 
-        return SnapshotLookup<SnapshotContent>.Found(new SnapshotContent(
-            machineId, stored.MachineName, stored.OperatingSystem, stored.Document.Harness, stored.Version, stored.Document.Hash.Value, stored.PushedAt,
-            redacted, stored.Document.ToJson(stored.Files, redacted)));
+            activity.ResourceVersion(stored.Version);
+            return Record(activity, SnapshotLookup<SnapshotContent>.Found(new SnapshotContent(
+                machineId, stored.MachineName, stored.OperatingSystem, stored.Document.Harness, stored.Version, stored.Document.Hash.Value, stored.PushedAt,
+                redacted, stored.Document.ToJson(stored.Files, redacted))));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>One version of the caller's snapshot of <paramref name="machineId"/> with its files and machine, or why there is none.</summary>
@@ -162,11 +202,43 @@ public sealed class SnapshotService
     /// </remarks>
     public async Task<SnapshotLookup<bool>> DeleteAsync(RegistryCaller caller, Guid machineId, string? harness, CancellationToken cancellationToken)
     {
-        harness ??= DefaultHarness;
-        var deleted = await _db.MachineSnapshots
-            .Where(s => s.OwnerId == caller.UserId && s.MachineId == machineId && s.Harness == harness)
-            .ExecuteDeleteAsync(cancellationToken) > 0;
-        return deleted ? SnapshotLookup<bool>.Found(true) : SnapshotLookup<bool>.NotFound($"You have no snapshot of machine {machineId} for {harness}.");
+        using var activity = ProtostarTelemetry.StartService<SnapshotService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Snapshot).Caller(caller).Machine(machineId);
+        try
+        {
+            harness ??= DefaultHarness;
+            var deleted = await _db.MachineSnapshots
+                .Where(s => s.OwnerId == caller.UserId && s.MachineId == machineId && s.Harness == harness)
+                .ExecuteDeleteAsync(cancellationToken) > 0;
+            return Record(activity, deleted ? SnapshotLookup<bool>.Found(true) : SnapshotLookup<bool>.NotFound($"You have no snapshot of machine {machineId} for {harness}."));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // Tags the span with the version a push left current and how it ended; a refused document by why.
+    private static SnapshotPushResult Record(Activity? activity, SnapshotPushResult result)
+    {
+        if (result.Refusal is { } refusal)
+            activity.Refused(refusal);
+        else if (result.Error is { } error)
+            activity.Refused(error);
+        else if (result.Pushed is { } pushed)
+            activity.ResourceVersion(pushed.Version).Outcome(result.Created ? ProtostarOutcome.Created : ProtostarOutcome.Unchanged);
+        return result;
+    }
+
+    // Tags the span with whether a read or delete found what it asked for; a miss answers 404.
+    private static SnapshotLookup<T> Record<T>(Activity? activity, SnapshotLookup<T> lookup)
+    {
+        if (lookup.Missing is not null)
+            activity.Refused("not-found");
+        else
+            activity.Outcome(ProtostarOutcome.Ok);
+        return lookup;
     }
 }
 

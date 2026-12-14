@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
@@ -52,7 +51,7 @@ public sealed partial class EndpointArchitectureTests
     public void An_endpoint_calls_no_behavior_of_a_domain_type(string endpoints)
     {
         var domain = DomainTypes();
-        var calls = MembersUsedBy(Endpoint(endpoints))
+        var calls = Il.MembersUsedBy(Endpoint(endpoints))
             .OfType<MethodBase>()
             .Where(m => m.DeclaringType is { } t && domain.Contains(Definition(t)))
             .Where(m => !(m is MethodInfo { IsSpecialName: true } getter && getter.Name.StartsWith("get_", StringComparison.Ordinal)))
@@ -67,7 +66,7 @@ public sealed partial class EndpointArchitectureTests
     [MemberData(nameof(EndpointClasses))]
     public void An_endpoint_reaches_the_database_only_through_a_service(string endpoints)
     {
-        var uses = MembersUsedBy(Endpoint(endpoints))
+        var uses = Il.MembersUsedBy(Endpoint(endpoints))
             .Where(m => m.DeclaringType is { } t &&
                 (t == typeof(RegistryDbContext) || Definition(t) == typeof(DbSet<>) || t == typeof(EntityFrameworkQueryableExtensions)))
             .Select(Describe)
@@ -81,7 +80,7 @@ public sealed partial class EndpointArchitectureTests
     [MemberData(nameof(EndpointClasses))]
     public void An_endpoint_learns_who_calls_only_from_a_registry_caller(string endpoints)
     {
-        var reads = MembersUsedBy(Endpoint(endpoints))
+        var reads = Il.MembersUsedBy(Endpoint(endpoints))
             .Where(m => m.DeclaringType is { } t &&
                 (t == typeof(ClaimsPrincipal) || t == typeof(ClaimsIdentity) || t.Namespace?.StartsWith("OpenIddict", StringComparison.Ordinal) == true))
             .Select(Describe)
@@ -91,7 +90,7 @@ public sealed partial class EndpointArchitectureTests
         Assert.True(reads.Count == 0, $"{endpoints} reads claims itself instead of through RegistryCaller.From: {string.Join(", ", reads)}.");
     }
 
-    private static IEnumerable<Type> Endpoints() => Api.GetTypes()
+    internal static IEnumerable<Type> Endpoints() => Api.GetTypes()
         .Where(t => t is { IsClass: true, IsAbstract: true, IsSealed: true, IsNested: false } && t.Name.EndsWith("Endpoints", StringComparison.Ordinal)
             || t.IsDefined(typeof(McpServerToolTypeAttribute), inherit: false))
         .Where(t => !ProtocolEndpoints.Contains(t.Name))
@@ -122,93 +121,6 @@ public sealed partial class EndpointArchitectureTests
 
         var types = Api.GetTypes().Where(t => declared.Contains(t.Name.Split('`')[0]) && t.Namespace?.StartsWith("Protostar.Registry.Api", StringComparison.Ordinal) == true);
         return types.Where(t => !t.IsDefined(typeof(CompilerGeneratedAttribute), false)).ToHashSet();
-    }
-
-    /// <summary>Every method, constructor and field the IL of <paramref name="type"/> and its compiler-generated nested types refers to.</summary>
-    private static IEnumerable<MemberInfo> MembersUsedBy(Type type)
-    {
-        const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
-        foreach (var nested in new[] { type }.Concat(Nested(type)))
-        {
-            foreach (var method in nested.GetMethods(all).Cast<MethodBase>().Concat(nested.GetConstructors(all)))
-            {
-                if (method.GetMethodBody()?.GetILAsByteArray() is not { } il)
-                    continue;
-                foreach (var token in Tokens(il))
-                {
-                    if (Resolve(method, token) is { } member)
-                        yield return member;
-                }
-            }
-        }
-    }
-
-    private static IEnumerable<Type> Nested(Type type) =>
-        type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic).SelectMany(n => new[] { n }.Concat(Nested(n)));
-
-    private static MemberInfo? Resolve(MethodBase method, int token)
-    {
-        var typeArgs = method.DeclaringType is { IsGenericType: true } t ? t.GetGenericArguments() : null;
-        var methodArgs = method.IsGenericMethod ? method.GetGenericArguments() : null;
-        try
-        {
-            return method.Module.ResolveMember(token, typeArgs, methodArgs) as MemberInfo;
-        }
-        catch (ArgumentException)
-        {
-            // A token for a type or a signature rather than a member.
-            return null;
-        }
-    }
-
-    // The metadata tokens of the instructions that name a method or field: call, newobj, ldftn, ldfld and the like.
-    private static IEnumerable<int> Tokens(byte[] il)
-    {
-        var position = 0;
-        while (position < il.Length)
-        {
-            OpCode opCode;
-            if (il[position] == 0xFE)
-            {
-                opCode = TwoByte[il[position + 1]];
-                position += 2;
-            }
-            else
-            {
-                opCode = OneByte[il[position]];
-                position += 1;
-            }
-
-            if (opCode.OperandType is OperandType.InlineMethod or OperandType.InlineField or OperandType.InlineTok)
-                yield return BitConverter.ToInt32(il, position);
-
-            position += opCode.OperandType switch
-            {
-                OperandType.InlineNone => 0,
-                OperandType.ShortInlineBrTarget or OperandType.ShortInlineI or OperandType.ShortInlineVar => 1,
-                OperandType.InlineVar => 2,
-                OperandType.InlineI8 or OperandType.InlineR => 8,
-                OperandType.InlineSwitch => 4 + (4 * BitConverter.ToInt32(il, position)),
-                _ => 4,
-            };
-        }
-    }
-
-    private static readonly OpCode[] OneByte = OpCodeTable(twoByte: false);
-    private static readonly OpCode[] TwoByte = OpCodeTable(twoByte: true);
-
-    private static OpCode[] OpCodeTable(bool twoByte)
-    {
-        var table = new OpCode[256];
-        foreach (var field in typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static))
-        {
-            var opCode = (OpCode)field.GetValue(null)!;
-            var value = (ushort)opCode.Value;
-            if (twoByte ? opCode.Size == 2 : opCode.Size == 1)
-                table[value & 0xFF] = opCode;
-        }
-
-        return table;
     }
 
     [GeneratedRegex(@"\b(?:class|record|struct|interface|enum)\s+(?<name>[A-Z]\w*)")]

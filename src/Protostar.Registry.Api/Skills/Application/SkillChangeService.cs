@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Protostar.Registry.Api.Common;
@@ -31,6 +32,23 @@ public sealed class SkillChangeService
     /// <param name="newName">The name it takes.</param>
     /// <param name="cancellationToken">Cancels the rename.</param>
     public async Task<SkillChangeResult> RenameAsync(RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SkillChangeService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller).Project(projectId);
+        try
+        {
+            var result = await RenameSkillAsync(caller, projectId, name, newName, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<SkillChangeResult> RenameSkillAsync(RegistryCaller caller, Guid? projectId, string name, string newName, CancellationToken cancellationToken)
     {
         var creatorId = caller.UserId;
         var skill = await FindAsync(creatorId, projectId, name, cancellationToken);
@@ -81,6 +99,23 @@ public sealed class SkillChangeService
     /// <remarks>The versions and files are not loaded: the database cascades them from the skill row in the same statement.</remarks>
     public async Task<SkillChangeResult> DeleteAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<SkillChangeService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller).Project(projectId);
+        try
+        {
+            var result = await DeleteSkillAsync(caller, projectId, name, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<SkillChangeResult> DeleteSkillAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
+    {
         var creatorId = caller.UserId;
         var skill = await FindAsync(creatorId, projectId, name, cancellationToken);
         if (skill is null)
@@ -103,6 +138,15 @@ public sealed class SkillChangeService
         }
 
         return SkillChangeResult.Ok(name);
+    }
+
+    // Tags the span with how a rename or delete ended; a rename's new name is the skill's name now.
+    private static void Record(Activity? activity, SkillChangeResult result)
+    {
+        if (result.Error is { } error)
+            activity.Refused(error);
+        else
+            activity.Outcome(ProtostarOutcome.Ok);
     }
 
     private Task<Skill?> FindAsync(Guid creatorId, Guid? projectId, string name, CancellationToken cancellationToken) =>

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Common;
@@ -34,6 +35,23 @@ public sealed class AgentWriteService
 
     /// <summary>Creates an agent from <paramref name="content"/>, named by its front matter, personal or in the project <paramref name="project"/> names.</summary>
     public async Task<ResourceWrite> CreateAsync(RegistryCaller caller, string? content, string? project, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AgentWriteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent).Caller(caller);
+        try
+        {
+            var result = await CreateAgentAsync(caller, content, project, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ResourceWrite> CreateAgentAsync(RegistryCaller caller, string? content, string? project, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(content))
             return ResourceWrite.Fail(WriteFailure.Invalid, "content is required: the agent's Markdown file, front matter with its name and description first.");
@@ -88,6 +106,25 @@ public sealed class AgentWriteService
         RegistryCaller caller, string? name, string? project, bool personal, int baseVersion,
         IReadOnlyList<TextReplacement>? edits, string? content, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<AgentWriteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller);
+        try
+        {
+            var result = await EditAgentAsync(caller, name, project, personal, baseVersion, edits, content, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ResourceWrite> EditAgentAsync(
+        RegistryCaller caller, string? name, string? project, bool personal, int baseVersion,
+        IReadOnlyList<TextReplacement>? edits, string? content, CancellationToken cancellationToken)
+    {
         if ((edits is null) == (content is null))
             return ResourceWrite.Fail(WriteFailure.Invalid, "Give edits (a list of { old_text, new_text }) or content (the whole file), not both and not neither.");
 
@@ -117,6 +154,24 @@ public sealed class AgentWriteService
 
     /// <summary>Renames the caller's agent <paramref name="name"/> to <paramref name="newName"/>, keeping its versions.</summary>
     public async Task<ResourceWrite> RenameAsync(
+        RegistryCaller caller, string? name, string? project, bool personal, string? newName, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AgentWriteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller);
+        try
+        {
+            var result = await RenameAgentAsync(caller, name, project, personal, newName, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ResourceWrite> RenameAgentAsync(
         RegistryCaller caller, string? name, string? project, bool personal, string? newName, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(newName))
@@ -169,4 +224,22 @@ public sealed class AgentWriteService
         { Error: AgentPushError.TooLarge } => ResourceWrite.Fail(WriteFailure.TooLarge, pushed.Message!),
         _ => ResourceWrite.Fail(WriteFailure.Invalid, pushed.Message!),
     };
+
+    // Tags the span with the item a write stored and how, or why it refused.
+    private static void Record(Activity? activity, ResourceWrite result)
+    {
+        if (result.Value is not { } written)
+        {
+            activity.Refused(result.Failure);
+            return;
+        }
+
+        activity.ResourceName(written.Name).ResourceId(written.Id).ResourceVersion(written.Version).Project(written.ProjectId);
+        activity.Outcome(written.Change switch
+        {
+            "created" => ProtostarOutcome.Created,
+            "unchanged" => ProtostarOutcome.Unchanged,
+            _ => ProtostarOutcome.Ok,
+        });
+    }
 }

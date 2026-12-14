@@ -33,6 +33,23 @@ public sealed class ClientConsentService
     /// <summary>The client a sign-in names, as the consent page shows it; <c>null</c> for a seeded client, which needs no consent.</summary>
     public async Task<ConsentClient?> ClientNeedingConsentAsync(string clientId, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<ClientConsentService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.ClientConsent);
+        try
+        {
+            var result = await FindClientNeedingConsentAsync(clientId, cancellationToken);
+            activity.Outcome(result is null ? ProtostarOutcome.Skipped : ProtostarOutcome.Ok);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ConsentClient?> FindClientNeedingConsentAsync(string clientId, CancellationToken cancellationToken)
+    {
         if (await _applications.FindByClientIdAsync(clientId, cancellationToken) is not { } application ||
             await _applications.GetConsentTypeAsync(application, cancellationToken) != ConsentTypes.Explicit)
             return null;
@@ -50,6 +67,24 @@ public sealed class ClientConsentService
     public async Task<string?> CoveringConsentAsync(
         Guid userId, ConsentClient client, IReadOnlyCollection<string> requested, bool promptConsent, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<ClientConsentService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.ClientConsent).Owner(userId);
+        try
+        {
+            var result = await FindCoveringConsentAsync(userId, client, requested, promptConsent, cancellationToken);
+            activity.Outcome(result is null ? ProtostarOutcome.Skipped : ProtostarOutcome.Ok);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<string?> FindCoveringConsentAsync(
+        Guid userId, ConsentClient client, IReadOnlyCollection<string> requested, bool promptConsent, CancellationToken cancellationToken)
+    {
         var approved = await ApprovedAsync(userId, client, cancellationToken);
         if (ClientConsent.Required(approved.Select(a => a.Scopes), requested, promptConsent))
             return null;
@@ -58,6 +93,24 @@ public sealed class ClientConsentService
 
     /// <summary>Records that the user approved <paramref name="requested"/> for the client, and returns the consent the sign-in is tied to.</summary>
     public async Task<string> ApproveAsync(
+        Guid userId, ConsentClient client, IReadOnlyCollection<string> requested, ClaimsIdentity identity, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ClientConsentService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.ClientConsent).Owner(userId);
+        try
+        {
+            var result = await ApproveConsentAsync(userId, client, requested, identity, cancellationToken);
+            activity.Outcome(ProtostarOutcome.Created);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<string> ApproveConsentAsync(
         Guid userId, ConsentClient client, IReadOnlyCollection<string> requested, ClaimsIdentity identity, CancellationToken cancellationToken)
     {
         var approved = await ApprovedAsync(userId, client, cancellationToken);
@@ -69,6 +122,23 @@ public sealed class ClientConsentService
 
     /// <summary>The clients <paramref name="caller"/> has approved and not revoked, newest approval first.</summary>
     public async Task<IReadOnlyList<ClientConsentView>> ListAsync(RegistryCaller caller, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ClientConsentService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.ClientConsent).Caller(caller);
+        try
+        {
+            var result = await ListConsentsAsync(caller, cancellationToken);
+            activity.Items(result.Count).Outcome(ProtostarOutcome.Ok);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<IReadOnlyList<ClientConsentView>> ListConsentsAsync(RegistryCaller caller, CancellationToken cancellationToken)
     {
         var byClient = new Dictionary<string, (List<string> Scopes, DateTimeOffset? At)>(StringComparer.Ordinal);
         await foreach (var authorization in _authorizations.FindBySubjectAsync(caller.UserId.ToString(), cancellationToken))
@@ -103,6 +173,23 @@ public sealed class ClientConsentService
     /// <summary>Revokes every consent <paramref name="caller"/> gave the client <paramref name="applicationId"/> (an id <see cref="ListAsync"/> gives) and every token issued under them; false when there was none.</summary>
     public async Task<bool> RevokeAsync(RegistryCaller caller, string applicationId, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<ClientConsentService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.ClientConsent, id: Guid.TryParse(applicationId, out var id) ? id : null).Caller(caller);
+        try
+        {
+            var result = await RevokeConsentsAsync(caller, applicationId, cancellationToken);
+            _ = result ? activity.Outcome(ProtostarOutcome.Ok) : activity.Refused("not-found");
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<bool> RevokeConsentsAsync(RegistryCaller caller, string applicationId, CancellationToken cancellationToken)
+    {
         var revoked = false;
         var consents = new List<object>();
         await foreach (var authorization in _authorizations.FindAsync(
@@ -119,8 +206,25 @@ public sealed class ClientConsentService
     }
 
     /// <summary>The registry user a browser signed in as, by the GitHub id its sign-in carries; <c>null</c> before their first sign-in to a client.</summary>
-    public async Task<Guid?> UserForBrowserAsync(string gitHubId, CancellationToken cancellationToken) =>
-        await _db.Users.Where(u => u.GitHubId == gitHubId).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(cancellationToken);
+    public async Task<Guid?> UserForBrowserAsync(string gitHubId, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ClientConsentService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.ClientConsent);
+        try
+        {
+            var userId = await _db.Users.Where(u => u.GitHubId == gitHubId).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(cancellationToken);
+            if (userId is { } known)
+                activity.Owner(known).Outcome(ProtostarOutcome.Ok);
+            else
+                activity.Outcome(ProtostarOutcome.Skipped);
+            return userId;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     private async Task<List<(string Id, IReadOnlyCollection<string> Scopes)>> ApprovedAsync(
         Guid userId, ConsentClient client, CancellationToken cancellationToken)

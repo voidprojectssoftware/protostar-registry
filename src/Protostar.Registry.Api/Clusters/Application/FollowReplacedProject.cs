@@ -29,6 +29,22 @@ public sealed class FollowReplacedProject : IDomainEventHandler<ProjectReplaced>
 
     public async Task HandleAsync(ProjectReplaced domainEvent, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartHandler<FollowReplacedProject>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project, domainEvent.ReplacementId).Owner(domainEvent.OwnerId);
+        try
+        {
+            await FollowAsync(domainEvent, cancellationToken);
+            activity.Outcome(ProtostarOutcome.Ok);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task FollowAsync(ProjectReplaced domainEvent, CancellationToken cancellationToken)
+    {
         var (standIn, replacement) = (domainEvent.ProjectId, domainEvent.ReplacementId);
         for (var attempt = 1; ; attempt++)
         {

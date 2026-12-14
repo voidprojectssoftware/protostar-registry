@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Identity;
@@ -38,19 +39,29 @@ public sealed class ConfigurationDiffService
     public async Task<ConfigurationDiffResult> DiffAsync(
         RegistryCaller caller, string? harness, ConfigurationDiffRequestSide? left, ConfigurationDiffRequestSide? right, CancellationToken cancellationToken)
     {
-        harness ??= SnapshotService.DefaultHarness;
-        if (left is null || right is null)
-            return ConfigurationDiffResult.Fail(ConfigurationDiffError.Invalid, "Name both sides, left and right.");
+        using var activity = ProtostarTelemetry.StartService<ConfigurationDiffService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Configuration).Caller(caller);
+        try
+        {
+            harness ??= SnapshotService.DefaultHarness;
+            if (left is null || right is null)
+                return Record(activity, ConfigurationDiffResult.Fail(ConfigurationDiffError.Invalid, "Name both sides, left and right."));
 
-        var l = await SideAsync(caller, harness, DiffSideName.Left, left, cancellationToken);
-        if (l.Error is not null)
-            return l.Error;
-        var r = await SideAsync(caller, harness, DiffSideName.Right, right, cancellationToken);
-        if (r.Error is not null)
-            return r.Error;
+            var l = await SideAsync(caller, harness, DiffSideName.Left, left, cancellationToken);
+            if (l.Error is not null)
+                return Record(activity, l.Error);
+            var r = await SideAsync(caller, harness, DiffSideName.Right, right, cancellationToken);
+            if (r.Error is not null)
+                return Record(activity, r.Error);
 
-        var diff = ConfigurationDiff.Compare(l.Side!, r.Side!);
-        return new ConfigurationDiffResult(new ConfigurationDiffOutcome(harness, l.Described!, r.Described!, diff), null, null, []);
+            var diff = ConfigurationDiff.Compare(l.Side!, r.Side!);
+            return Record(activity, new ConfigurationDiffResult(new ConfigurationDiffOutcome(harness, l.Described!, r.Described!, diff), null, null, []));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>Compares two stored sides named as an agent names them, a configuration by name or a machine by id or name, with <see cref="DiffAsync"/>.</summary>
@@ -63,18 +74,48 @@ public sealed class ConfigurationDiffService
     public async Task<ConfigurationTargetDiff> DiffTargetsAsync(
         RegistryCaller caller, string? harness, ConfigurationDiffTarget left, ConfigurationDiffTarget right, CancellationToken cancellationToken)
     {
-        var l = await _configurations.FindTargetAsync(caller, left.Configuration, left.Machine, harness, cancellationToken);
-        if (l.Outcome != ConfigurationTargetOutcome.Found)
-            return new ConfigurationTargetDiff(l with { Message = $"The {DiffSideName.Left} side: {l.Message}" }, null);
-        var r = await _configurations.FindTargetAsync(caller, right.Configuration, right.Machine, harness, cancellationToken);
-        if (r.Outcome != ConfigurationTargetOutcome.Found)
-            return new ConfigurationTargetDiff(r with { Message = $"The {DiffSideName.Right} side: {r.Message}" }, null);
+        using var activity = ProtostarTelemetry.StartService<ConfigurationDiffService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Configuration).Caller(caller);
+        try
+        {
+            var l = await _configurations.FindTargetAsync(caller, left.Configuration, left.Machine, harness, cancellationToken);
+            if (l.Outcome != ConfigurationTargetOutcome.Found)
+                return Record(activity, new ConfigurationTargetDiff(l with { Message = $"The {DiffSideName.Left} side: {l.Message}" }, null));
+            var r = await _configurations.FindTargetAsync(caller, right.Configuration, right.Machine, harness, cancellationToken);
+            if (r.Outcome != ConfigurationTargetOutcome.Found)
+                return Record(activity, new ConfigurationTargetDiff(r with { Message = $"The {DiffSideName.Right} side: {r.Message}" }, null));
 
-        return new ConfigurationTargetDiff(null, await DiffAsync(caller, harness, Side(l, left.Version), Side(r, right.Version), cancellationToken));
+            return Record(activity, new ConfigurationTargetDiff(null, await DiffAsync(caller, harness, Side(l, left.Version), Side(r, right.Version), cancellationToken)));
 
-        static ConfigurationDiffRequestSide Side(ConfigurationTarget target, int? version) => target.Name is { } name
-            ? new ConfigurationDiffRequestSide(null, version, null, null, name)
-            : new ConfigurationDiffRequestSide(target.Snapshot!.MachineId, version, null);
+            static ConfigurationDiffRequestSide Side(ConfigurationTarget target, int? version) => target.Name is { } name
+                ? new ConfigurationDiffRequestSide(null, version, null, null, name)
+                : new ConfigurationDiffRequestSide(target.Snapshot!.MachineId, version, null);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // Tags the span with how a diff ended: refused by its error, or made.
+    private static ConfigurationDiffResult Record(Activity? activity, ConfigurationDiffResult result)
+    {
+        if (result.Error is { } error)
+            activity.Refused(error);
+        else
+            activity.Outcome(ProtostarOutcome.Ok);
+        return result;
+    }
+
+    // Tags the span with a side that was not found, or the diff's own outcome.
+    private static ConfigurationTargetDiff Record(Activity? activity, ConfigurationTargetDiff result)
+    {
+        if (result.Refused is { } refused)
+            activity.Refused(refused.Outcome);
+        else if (result.Diff is { } diff)
+            Record(activity, diff);
+        return result;
     }
 
     private sealed record ResolvedSide(ConfigurationDiffSide? Side, ConfigurationDiffSideDescription? Described, ConfigurationDiffResult? Error);

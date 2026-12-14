@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Clusters;
 using Protostar.Registry.Api.Common;
@@ -36,6 +37,24 @@ public sealed class SkillDeleteService
     public async Task<DeleteStep<SkillFind, SkillDeletePreview>> PreviewAsync(
         RegistryCaller caller, string? name, string? project, bool global, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<SkillDeleteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller);
+        try
+        {
+            var result = await PreviewSkillAsync(caller, name, project, global, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<DeleteStep<SkillFind, SkillDeletePreview>> PreviewSkillAsync(
+        RegistryCaller caller, string? name, string? project, bool global, CancellationToken cancellationToken)
+    {
         var find = await _queries.FindAsync(caller, name, project, global, cancellationToken);
         if (find.Skill is not { } skill)
             return DeleteStep<SkillFind, SkillDeletePreview>.NotFound(find);
@@ -58,6 +77,24 @@ public sealed class SkillDeleteService
     public async Task<DeleteStep<SkillFind, SkillDeletePreview>> DeleteAsync(
         RegistryCaller caller, string? name, string? project, bool global, string? confirm, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<SkillDeleteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller);
+        try
+        {
+            var result = await DeleteSkillAsync(caller, name, project, global, confirm, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<DeleteStep<SkillFind, SkillDeletePreview>> DeleteSkillAsync(
+        RegistryCaller caller, string? name, string? project, bool global, string? confirm, CancellationToken cancellationToken)
+    {
         var preview = await PreviewAsync(caller, name, project, global, cancellationToken);
         if (preview.Preview is not { } goes)
             return preview;
@@ -66,6 +103,17 @@ public sealed class SkillDeleteService
 
         var deleted = await _changes.DeleteAsync(caller, goes.ProjectId, goes.Name, cancellationToken);
         return deleted.Error is null ? preview : DeleteStep<SkillFind, SkillDeletePreview>.Refused(preview.Find, DeleteRefusal.NotFound, deleted.Message!);
+    }
+
+    // Tags the span with the item a preview or delete found, or why it stopped.
+    private static void Record(Activity? activity, DeleteStep<SkillFind, SkillDeletePreview> step)
+    {
+        if (step.Preview is { } preview)
+            activity.ResourceName(preview.Name).Project(preview.ProjectId).Outcome(ProtostarOutcome.Ok);
+        else if (step.Refusal != DeleteRefusal.None)
+            activity.Refused(step.Refusal);
+        else
+            activity.Refused(step.Find.Outcome);
     }
 }
 

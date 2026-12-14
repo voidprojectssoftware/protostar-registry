@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Identity;
@@ -42,6 +43,27 @@ public sealed class SessionHistoryService
     /// <param name="since">Only sessions active on or after this ISO 8601 date or time.</param>
     /// <param name="limit">1 to <see cref="MaxListLimit"/>.</param>
     public async Task<TranscriptResult<IReadOnlyList<TranscriptView>>> ListAsync(
+        RegistryCaller caller, string? project, string? machine, string? since, int limit, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SessionHistoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller);
+        try
+        {
+            var result = await ListCoreAsync(caller, project, machine, since, limit, cancellationToken);
+            if (result.Value is { } sessions)
+                activity.Items(sessions.Count).Outcome(ProtostarOutcome.Ok);
+            else
+                activity.Refused(result.Failure);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<TranscriptResult<IReadOnlyList<TranscriptView>>> ListCoreAsync(
         RegistryCaller caller, string? project, string? machine, string? since, int limit, CancellationToken cancellationToken)
     {
         Guid? machineId = null;
@@ -116,6 +138,23 @@ public sealed class SessionHistoryService
     /// <summary>The skills the session <paramref name="id"/> names used, its subagents' included; empty unless it was found.</summary>
     public async Task<SessionUses<SessionSkill>> GetSkillsAsync(RegistryCaller caller, string? id, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<SessionHistoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller);
+        try
+        {
+            var uses = await GetSkillsCoreAsync(caller, id, cancellationToken);
+            Record(activity, uses.Lookup).Items(uses.Uses.Count);
+            return uses;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<SessionUses<SessionSkill>> GetSkillsCoreAsync(RegistryCaller caller, string? id, CancellationToken cancellationToken)
+    {
         var lookup = await FindAsync(caller, id, cancellationToken);
         if (lookup.Session is not { } session)
             return new SessionUses<SessionSkill>(lookup, []);
@@ -125,6 +164,23 @@ public sealed class SessionHistoryService
 
     /// <summary>The caller's custom agents the session <paramref name="id"/> names delegated to, its subagents' included; empty unless it was found.</summary>
     public async Task<SessionUses<SessionAgent>> GetAgentsAsync(RegistryCaller caller, string? id, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SessionHistoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller);
+        try
+        {
+            var uses = await GetAgentsCoreAsync(caller, id, cancellationToken);
+            Record(activity, uses.Lookup).Items(uses.Uses.Count);
+            return uses;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<SessionUses<SessionAgent>> GetAgentsCoreAsync(RegistryCaller caller, string? id, CancellationToken cancellationToken)
     {
         var lookup = await FindAsync(caller, id, cancellationToken);
         if (lookup.Session is not { } session)
@@ -139,8 +195,28 @@ public sealed class SessionHistoryService
     /// right after the result of the call that started it. Without it, tool calls are listed but nothing they returned.
     /// </param>
     /// <param name="offset">The index of the first message wanted: 0 or more.</param>
-    /// <remarks>Each message carries its index in the whole conversation, so the next page starts at the first one not taken.</remarks>
+    /// <remarks>
+    /// Each message carries its index in the whole conversation, so the next page starts at the first one not taken. The span
+    /// covers the lookup only: the messages are read as the caller consumes them, after this method returns.
+    /// </remarks>
     public async Task<SessionConversation> ReadAsync(RegistryCaller caller, string? id, bool full, int offset, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SessionHistoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller);
+        try
+        {
+            var conversation = await ReadCoreAsync(caller, id, full, offset, cancellationToken);
+            Record(activity, conversation.Lookup);
+            return conversation;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<SessionConversation> ReadCoreAsync(RegistryCaller caller, string? id, bool full, int offset, CancellationToken cancellationToken)
     {
         if (offset < 0)
             return new SessionConversation(SessionLookup.Invalid("offset must be 0 or more."), Empty());
@@ -148,6 +224,19 @@ public sealed class SessionHistoryService
         return lookup.Session is { } session
             ? new SessionConversation(lookup, Indexed(ReadAsync(caller, session, lookup.Subagents, full, cancellationToken), offset, cancellationToken))
             : new SessionConversation(lookup, Empty());
+    }
+
+    // Tags the span with the session a lookup found, or why it found none.
+    private static Activity? Record(Activity? activity, SessionLookup lookup)
+    {
+        if (lookup.Session is { } session)
+        {
+            activity.ResourceId(session.Transcript.Id).Project(session.Transcript.ProjectId).Machine(session.Transcript.MachineId)
+                .Outcome(ProtostarOutcome.Ok);
+        }
+        else
+            activity.Refused(lookup.Outcome);
+        return activity;
     }
 
     private static async IAsyncEnumerable<(int Index, ShownEntry Entry)> Indexed(

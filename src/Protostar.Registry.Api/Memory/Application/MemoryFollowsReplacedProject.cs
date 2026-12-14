@@ -31,6 +31,22 @@ public sealed class MemoryFollowsReplacedProject : IDomainEventHandler<ProjectRe
 
     public async Task HandleAsync(ProjectReplaced domainEvent, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartHandler<MemoryFollowsReplacedProject>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project, domainEvent.ReplacementId).Owner(domainEvent.OwnerId);
+        try
+        {
+            await MoveFilesAsync(domainEvent, cancellationToken);
+            activity.Outcome(ProtostarOutcome.Ok);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task MoveFilesAsync(ProjectReplaced domainEvent, CancellationToken cancellationToken)
+    {
         var (owner, standIn, replacement) = (domainEvent.OwnerId, domainEvent.ProjectId, domainEvent.ReplacementId);
         var moving = await _db.MemoryFiles.Include(f => f.Versions).Include(f => f.Copies)
             .Where(f => f.OwnerId == owner && f.ProjectId == standIn)

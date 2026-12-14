@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Common;
@@ -25,6 +26,23 @@ public sealed class AgentQueryService
     /// <returns>The agents, or the refusal of <paramref name="project"/> when it names none or several.</returns>
     public async Task<(IReadOnlyList<AgentSummary> Agents, ProjectFind? Refused)> ListAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<AgentQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent).Caller(caller);
+        try
+        {
+            var result = await ListInProjectAsync(caller, project, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<(IReadOnlyList<AgentSummary> Agents, ProjectFind? Refused)> ListInProjectAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
+    {
         if (string.IsNullOrWhiteSpace(project))
             return (await ListAsync(caller, new AgentListFilter(IncludeProjects: true), cancellationToken), null);
 
@@ -36,6 +54,23 @@ public sealed class AgentQueryService
 
     /// <summary>The agents <paramref name="caller"/> has pushed that <paramref name="filter"/> selects, with their current versions, ordered by name.</summary>
     public async Task<IReadOnlyList<AgentSummary>> ListAsync(RegistryCaller caller, AgentListFilter filter, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AgentQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent).Caller(caller).Project(filter.ProjectId);
+        try
+        {
+            var result = await ListAgentsAsync(caller, filter, cancellationToken);
+            activity.Items(result.Count).Outcome(ProtostarOutcome.Ok);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<IReadOnlyList<AgentSummary>> ListAgentsAsync(RegistryCaller caller, AgentListFilter filter, CancellationToken cancellationToken)
     {
         var creatorId = caller.UserId;
         var query = _db.Agents.AsNoTracking().Where(a => a.CreatorId == creatorId && a.CurrentVersion != null);
@@ -82,6 +117,24 @@ public sealed class AgentQueryService
     public async Task<AgentVersionContent?> GetContentAsync(
         RegistryCaller caller, Guid? projectId, string name, int? version, bool redacted, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<AgentQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name, version: version).Caller(caller).Project(projectId);
+        try
+        {
+            var result = await GetAgentContentAsync(caller, projectId, name, version, redacted, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<AgentVersionContent?> GetAgentContentAsync(
+        RegistryCaller caller, Guid? projectId, string name, int? version, bool redacted, CancellationToken cancellationToken)
+    {
         var creatorId = caller.UserId;
         var agent = await _db.Agents.AsNoTracking()
             .Where(a => a.CreatorId == creatorId && a.ProjectId == projectId && a.Name == name)
@@ -112,6 +165,23 @@ public sealed class AgentQueryService
     /// <param name="cancellationToken">Cancels the query.</param>
     /// <remarks>The read <see cref="Skills.SkillQueryService.GetHistoryAsync"/> is for skills; <see cref="VersionHistory"/> says what a history holds.</remarks>
     public async Task<ItemHistory?> GetHistoryAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AgentQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller).Project(projectId);
+        try
+        {
+            var history = await GetHistoryCoreAsync(caller, projectId, name, cancellationToken);
+            _ = history is null ? activity.Refused("not-found") : activity.Items(history.Entries.Count).Outcome(ProtostarOutcome.Ok);
+            return history;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ItemHistory?> GetHistoryCoreAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
     {
         var creatorId = caller.UserId;
         var agentId = await _db.Agents.AsNoTracking()
@@ -157,6 +227,24 @@ public sealed class AgentQueryService
     public async Task<AgentRead> ReadAsync(
         RegistryCaller caller, string? name, string? project, bool personal, int? version, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<AgentQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, version: version).Caller(caller);
+        try
+        {
+            var result = await ReadAgentAsync(caller, name, project, personal, version, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<AgentRead> ReadAgentAsync(
+        RegistryCaller caller, string? name, string? project, bool personal, int? version, CancellationToken cancellationToken)
+    {
         if (version is < 1)
             return AgentRead.Refused(AgentReadOutcome.Invalid, "version must be 1 or more.");
         var find = await FindAsync(caller, name, project, personal, cancellationToken);
@@ -178,6 +266,23 @@ public sealed class AgentQueryService
     /// projects, comes back with the candidates. This was the CLI's local MCP server's rule (ADR 0007, story 10.2).
     /// </remarks>
     public async Task<AgentFind> FindAsync(RegistryCaller caller, string? name, string? project, bool personal, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AgentQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent).Caller(caller);
+        try
+        {
+            var result = await FindAgentAsync(caller, name, project, personal, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<AgentFind> FindAgentAsync(RegistryCaller caller, string? name, string? project, bool personal, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(name))
             return AgentFind.Refused(AgentReadOutcome.Invalid, "name is required: an agent's name from list_agents or search with kind agent.");
@@ -210,6 +315,23 @@ public sealed class AgentQueryService
     /// <summary>The names <paramref name="caller"/> deleted or renamed away that <paramref name="filter"/> selects, ordered by name.</summary>
     public async Task<IReadOnlyList<AgentRemoval>> ListRemovedAsync(RegistryCaller caller, AgentListFilter filter, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<AgentQueryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent).Caller(caller).Project(filter.ProjectId);
+        try
+        {
+            var result = await ListRemovedAgentsAsync(caller, filter, cancellationToken);
+            activity.Items(result.Count).Outcome(ProtostarOutcome.Ok);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<IReadOnlyList<AgentRemoval>> ListRemovedAgentsAsync(RegistryCaller caller, AgentListFilter filter, CancellationToken cancellationToken)
+    {
         var creatorId = caller.UserId;
         var query = _db.AgentTombstones.AsNoTracking().Where(t => t.CreatorId == creatorId);
         query = filter switch
@@ -221,6 +343,42 @@ public sealed class AgentQueryService
 
         var rows = await query.Select(t => new AgentRemoval(t.Name, t.ProjectId, t.LastVersion, t.RenamedTo, t.RemovedAt, t.Versions)).ToListAsync(cancellationToken);
         return rows.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    // Tags the span with how many agents a list found, or the refusal of its project argument.
+    private static void Record(Activity? activity, (IReadOnlyList<AgentSummary> Agents, ProjectFind? Refused) result)
+    {
+        if (result.Refused is { } refused)
+            activity.Refused(refused.Outcome);
+        else
+            activity.Items(result.Agents.Count).Outcome(ProtostarOutcome.Ok);
+    }
+
+    // Tags the span with the version read, or a refusal when there is no such agent or version.
+    private static void Record(Activity? activity, AgentVersionContent? content)
+    {
+        if (content is null)
+            activity.Refused(AgentReadOutcome.NotFound);
+        else
+            activity.ResourceVersion(content.Version).Bytes(content.Size).Outcome(ProtostarOutcome.Ok);
+    }
+
+    // Tags the span with the agent read, or why it was not.
+    private static void Record(Activity? activity, AgentRead read)
+    {
+        if (read.Content is { } content)
+            activity.ResourceName(content.Name).ResourceVersion(content.Version).Project(content.ProjectId).Outcome(ProtostarOutcome.Ok);
+        else
+            activity.Refused(read.Outcome);
+    }
+
+    // Tags the span with the agent found, or why it was not.
+    private static void Record(Activity? activity, AgentFind find)
+    {
+        if (find.Agent is { } agent)
+            activity.ResourceName(agent.Name).ResourceVersion(agent.Version).Project(agent.ProjectId).Outcome(ProtostarOutcome.Ok);
+        else
+            activity.Refused(find.Outcome);
     }
 }
 

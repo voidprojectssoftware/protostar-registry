@@ -100,11 +100,23 @@ public sealed class RefileShallowClones : IDomainEventHandler<ProjectRemoteAttac
 
     public async Task HandleAsync(ProjectRemoteAttached domainEvent, CancellationToken cancellationToken)
     {
-        var vacated = await _transcripts.RefileAsync(
-            domainEvent.OwnerId,
-            t => t.ProjectId != domainEvent.ProjectId && EF.Functions.JsonContains(t.ProjectFactsJson!, """{"shallow":true}"""),
-            cancellationToken);
-        await _transcripts.ForgetEmptyFolderProjectsAsync(domainEvent.OwnerId, vacated, cancellationToken);
+        // Never the event's Remote: a git remote URL can carry a user name and token.
+        using var activity = ProtostarTelemetry.StartHandler<RefileShallowClones>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project, domainEvent.ProjectId).Owner(domainEvent.OwnerId);
+        try
+        {
+            var vacated = await _transcripts.RefileAsync(
+                domainEvent.OwnerId,
+                t => t.ProjectId != domainEvent.ProjectId && EF.Functions.JsonContains(t.ProjectFactsJson!, """{"shallow":true}"""),
+                cancellationToken);
+            await _transcripts.ForgetEmptyFolderProjectsAsync(domainEvent.OwnerId, vacated, cancellationToken);
+            activity.Outcome(ProtostarOutcome.Ok);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 }
 
@@ -115,11 +127,28 @@ public sealed class RefileLinkedFolder : IDomainEventHandler<FolderLinkChanged>
 
     public RefileLinkedFolder(TranscriptProjects transcripts) => _transcripts = transcripts;
 
-    public Task HandleAsync(FolderLinkChanged domainEvent, CancellationToken cancellationToken)
+    public async Task HandleAsync(FolderLinkChanged domainEvent, CancellationToken cancellationToken)
     {
-        if (!ProjectIdentity.TryParseFolderKey(domainEvent.FolderKey, out var machineId, out var folder))
-            return Task.CompletedTask;
-        return _transcripts.RefileAsync(domainEvent.OwnerId, t => t.MachineId == machineId && t.ProjectFolder == folder, cancellationToken);
+        // Never the folder key: it holds an absolute local path.
+        using var activity = ProtostarTelemetry.StartHandler<RefileLinkedFolder>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project).Owner(domainEvent.OwnerId);
+        try
+        {
+            if (!ProjectIdentity.TryParseFolderKey(domainEvent.FolderKey, out var machineId, out var folder))
+            {
+                activity.Outcome(ProtostarOutcome.Skipped);
+                return;
+            }
+
+            activity.Machine(machineId);
+            await _transcripts.RefileAsync(domainEvent.OwnerId, t => t.MachineId == machineId && t.ProjectFolder == folder, cancellationToken);
+            activity.Outcome(ProtostarOutcome.Ok);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 }
 
