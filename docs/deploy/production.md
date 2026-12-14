@@ -125,7 +125,7 @@ An entry that is not an address or range stops startup. Loopback is always trust
 | Variable | Meaning | Example |
 |---|---|---|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` and the other `OTEL_*` variables | Send traces, logs and metrics to an OpenTelemetry collector. Unset means nothing is sent. See [Telemetry](#telemetry). | `http://otel-collector:4318` |
-| `Logging__LogLevel__Default` | Log level. EF Core logs every SQL command at `Information`; `Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command=Warning` quiets it. | `Information` |
+| `Logging__LogLevel__Default` | Log level. EF Core logs every SQL command at `Information`; `Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command=Warning` quiets it. `System.Net.Http.HttpClient` and `Polly` ship at `Warning`, so the telemetry exporter's own requests do not log every export; `Logging__LogLevel__System.Net.Http.HttpClient=Information` brings them back. | `Information` |
 
 ## Signing and encryption keys
 
