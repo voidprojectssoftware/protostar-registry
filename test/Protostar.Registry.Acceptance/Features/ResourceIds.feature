@@ -31,6 +31,7 @@ Feature: Every resource the API returns carries its id
       | MachineSpecificResponse        | a reason inside a computed comparison                                                            |
       | MemoryCopyView                 | one machine's copy of a memory file, named by machineId inside the file                          |
       | MemoryDeletePreview            | not yet: a memory delete preview names the file by project and path; follow-up for memory        |
+      | MemoryMoveOrigin               | where a moved memory file was (project and path); the file's id is on the move answer         |
       | MemoryProjectContentResponse   | envelope: a project's memory files (each with its id), named by projectId                        |
       | MemoryProjectFilesResponse     | envelope: a project's memory files (each with its id), named by projectId                        |
       | MemoryProjectResponse          | a summary of a project's memory, named by projectId                                              |
@@ -38,7 +39,9 @@ Feature: Every resource the API returns carries its id
       | MemoryPushResponse             | envelope: the outcome of a push, file by file                                                    |
       | MemoryVersionBase              | a version number inside a memory file                                                            |
       | MemoryVersionView              | a version inside a memory file, named by its number                                              |
+      | ProjectFolderListing           | a folder a project was seen in on a machine, not a resource; the machine carries its id          |
       | ProjectLinkResponse            | envelope: the project (with its id) and the names that moved                                     |
+      | ProjectRenameResponse          | envelope: the rename's outcome and the project, which carries its id                             |
       | ProjectSuggestion              | a suggestion naming a project by projectId                                                       |
       | ProjectViewResponse            | a folder's view: the project the folder resolves to, named by projectId                          |
       | SearchHit                      | not yet: a hit names its transcript by harness and key, its skill or agent by name; follow-up    |
@@ -48,8 +51,13 @@ Feature: Every resource the API returns carries its id
       | SkillRemovedItem               | a removed name, not a skill: a tombstone never takes over an id; the skill it named keeps its own |
       | SkillRemovedVersionItem        | a version number and hash inside a removed name                                                  |
       | SnapshotListResponse           | envelope: the snapshots, each with its id                                                        |
+      | SyncItemCurrent                | not yet: names the skill or agent a copy is about by name and project; follow-up                 |
+      | SyncStateAnswer                | how one local copy stands, answering a question about it; not a resource                         |
+      | SyncStateResponse              | envelope: one answer per copy asked about                                                        |
       | TokenResponse                  | an OAuth token answer, shaped by RFC 6749                                                        |
       | TranscriptAgentResponse        | a use of an agent in a transcript, naming the agent as agentId                                   |
       | TranscriptDetailResponse       | envelope: the transcript and its subagents, each with its id                                     |
       | TranscriptSkillResponse        | a use of a skill in a transcript, naming the skill as skillId                                    |
       | UserInfoResponse               | OpenID Connect userinfo, shaped by the standard (sub is the user's id)                           |
+      | VersionHistoryItem             | one version in a history, named by its number within its item; not a resource                   |
+      | VersionHistoryResponse         | not yet: a skill's or agent's history, which outlives it when deleted, by name and project; follow-up |
