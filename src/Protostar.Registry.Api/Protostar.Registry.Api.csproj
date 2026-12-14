@@ -25,6 +25,8 @@
     <PackageReference Include="OpenIddict.EntityFrameworkCore" Version="7.5.0" />
     <PackageReference Include="AspNet.Security.OAuth.GitHub" Version="10.0.0" />
     <PackageReference Include="YamlDotNet" Version="16.3.0" />
+    <!-- The MCP face (ADR 0007): Streamable HTTP at /mcp, protocol revision 2026-07-28. Pinned; the CLI pins the same 2.x core. -->
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
   </ItemGroup>
 
   <ItemGroup>
