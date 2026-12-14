@@ -132,7 +132,7 @@ public static class MemoryEndpoints
         // The singular routes predate the plural naming rule (ADR 0009). They stay, unchanged, for clients that use them,
         // and are marked deprecated; new routes go under /v1/memories.
         var memory = app.MapGroup("/v1/memory").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery().WithTags(ApiTags.Memory)
-            .Deprecated("Use `/v1/memories` (ADR 0009): `GET /v1/memories?projectId=` and `/v1/memories/{id}`.");
+            .Deprecated("Memory routes are moving to the plural `/v1/memories` (ADR 0009). A project's files are at `GET /v1/memories?projectId=` and one file at `/v1/memories/{id}`; this route keeps working until a new API major, and gets a plural replacement when it next changes.");
         var memories = app.MapGroup("/v1/memories").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery().WithTags(ApiTags.Memory);
 
         memory.MapPost("", PushAsync)
