@@ -183,7 +183,11 @@ Every action is one trace, from the CLI through the registry (ADR 0011, epic pro
   writes the event's type and Guids only. Trace and span ids are attached automatically inside a span; do not add them
   by hand. A library exception reaches no log without its message: ServiceDefaults strips it from OTLP records
   (`ForeignExceptionLogProcessor`) and console lines (`RedactingConsoleLoggerProvider`), ASP.NET Core's own
-  unhandled-exception line included. Outside Development the console writes JSON lines with `TraceId` and `SpanId`.
+  unhandled-exception line included, and from a library's text around the exception too (EF's save-failed message
+  holds the exception's `ToString()`; `ForeignExceptionMessages.Redact`). A library's own `exception` span event
+  (HttpClient's, Npgsql's) loses the message as it is recorded (`ForeignExceptionSpanEvents`). Outside Development the
+  console writes JSON lines with `TraceId` and `SpanId`. `System.Net.Http.HttpClient` and `Polly` ship at Warning in
+  `appsettings.json`, so the OTLP exporter's own requests do not log each export.
 - **The object store is reached through `IBlobStore` only,** which resolves to `TracedBlobStore` over `S3BlobStore`
   (`AddObjectStore`): one Client span per call, `S3.{Operation}`, with `aws.s3.bucket`, `aws.s3.key` and
   `protostar.bytes` or `protostar.item.count`. Keys are recorded because they are made of ids; a key that ever

@@ -30,16 +30,28 @@ public sealed class ForeignExceptionLogProcessor : BaseProcessor<LogRecord>
 
     public override void OnEnd(LogRecord data)
     {
-        if (data.Exception is not { } exception || !ForeignExceptionMessages.HasForeign(exception))
+        var foreign = data.Exception is { } thrown && ForeignExceptionMessages.HasForeign(thrown) ? thrown : null;
+        var heldInAttributes = data.Attributes?.Any(a => a.Value is Exception held && ForeignExceptionMessages.HasForeign(held)) == true;
+        if (foreign is null && !heldInAttributes)
             return;
 
-        var attributes = new List<KeyValuePair<string, object?>>(data.Attributes ?? [])
+        // The library's own text around the exception: EF writes the exception's ToString() into its message (#193).
+        if (data.FormattedMessage is { } formatted && foreign is not null)
+            data.FormattedMessage = ForeignExceptionMessages.Redact(formatted, foreign);
+        if (data.Body is { } body && foreign is not null)
+            data.Body = ForeignExceptionMessages.Redact(body, foreign);
+
+        var attributes = (data.Attributes ?? [])
+            .Select(a => new KeyValuePair<string, object?>(a.Key, ForeignExceptionMessages.RedactValue(a.Value, foreign)))
+            .ToList();
+        if (foreign is not null)
         {
-            new(ExceptionType, exception.GetType().FullName),
-            new(ExceptionStacktrace, ForeignExceptionMessages.Text(exception)),
-        };
+            attributes.Add(new(ExceptionType, foreign.GetType().FullName));
+            attributes.Add(new(ExceptionStacktrace, ForeignExceptionMessages.Text(foreign)));
+            data.Exception = null;
+        }
+
         data.Attributes = attributes;
-        data.Exception = null;
     }
 }
 
@@ -82,15 +94,39 @@ public sealed class RedactingConsoleLoggerProvider : ILoggerProvider, ISupportEx
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            if (exception is not null && ForeignExceptionMessages.HasForeign(exception))
+            var foreign = exception is not null && ForeignExceptionMessages.HasForeign(exception) ? exception : null;
+            var properties = state as IReadOnlyList<KeyValuePair<string, object?>>;
+            var heldInState = properties?.Any(p => p.Value is Exception held && ForeignExceptionMessages.HasForeign(held)) == true;
+            if (foreign is null && !heldInState)
             {
-                var redacted = new RedactedException(exception);
-                _inner.Log(logLevel, eventId, state, redacted, (s, _) => formatter(s, exception));
+                _inner.Log(logLevel, eventId, state, exception, formatter);
                 return;
             }
 
-            _inner.Log(logLevel, eventId, state, exception, formatter);
+            // The JSON formatter writes the state too (its ToString() and each property), so the library's text around the
+            // exception, such as EF's message holding the exception's ToString(), is redacted there as in the line (#193).
+            var message = formatter(state, exception);
+            var redacted = new RedactedState(
+                foreign is null ? message : ForeignExceptionMessages.Redact(message, foreign),
+                properties?.Select(p => new KeyValuePair<string, object?>(p.Key, ForeignExceptionMessages.RedactValue(p.Value, foreign))).ToList() ?? []);
+            _inner.Log(logLevel, eventId, redacted, foreign is null ? exception : new RedactedException(foreign), static (s, _) => s.Message);
         }
+    }
+
+    /// <summary>A log state with library messages taken out: the line's message and the original state's properties.</summary>
+    private sealed class RedactedState(string message, IReadOnlyList<KeyValuePair<string, object?>> properties) : IReadOnlyList<KeyValuePair<string, object?>>
+    {
+        public string Message { get; } = message;
+
+        public KeyValuePair<string, object?> this[int index] => properties[index];
+
+        public int Count => properties.Count;
+
+        public IEnumerator<KeyValuePair<string, object?>> GetEnumerator() => properties.GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+        public override string ToString() => Message;
     }
 }
 

@@ -236,6 +236,41 @@ then the server span. The MCP scenario does the same, because the MCP SDK client
 Docker's archive API, because the image has no shell and no `/tmp`. A refused push and a canary in a remote URL's
 password and an MCP search were added to the scenarios.
 
+As built (#193), three more ways a library's message left the process were closed, each by the mechanism its kind
+of output allows, and every Error record stays, with its trace and span ids:
+
+- **Other libraries' own log text: reshaped.** EF Core's "An exception occurred in the database while saving changes"
+  (written by `HandledFailureLogging` with EF's own text) puts the exception's `ToString()` into its message, so the log
+  body carried the Npgsql message even though the record's exception was already stripped. Filtering the category
+  would have lost an Error record, and lowering it would have hidden a real failure, so the text is reshaped instead:
+  `ForeignExceptionMessages.Redact` swaps each library exception's `ToString()` in the text for its type-and-stack form,
+  then any library message still found (and any string in the exception's `Data`, where Npgsql keeps `MessageText`)
+  for its type name, ignoring messages under 8 characters. `ForeignExceptionLogProcessor` applies it to the OTLP
+  record's body and string attributes, and turns an exception held as an attribute into its type and stack;
+  `RedactingConsoleLoggerProvider` applies it to the console line and hands the formatter a redacted state, because the
+  JSON formatter also writes the state's `ToString()` and properties. It covers any library that writes the exception
+  or its message into its text alongside the exception (Polly's `Result` does too). A library line that quotes input
+  without passing the exception is not covered; none is known.
+- **Libraries' own `exception` span events: reshaped as recorded.** The runtime's `System.Net.Http` client spans (the
+  AWS SDK's calls to the object store) and Npgsql's command spans call `Activity.AddException` themselves, which writes
+  `exception.message` and a `ToString()` stack ("Name or service not known (objectstore:9000)", the database's error
+  text). An event cannot be changed once it is on a span and the HttpClient instrumentation's own options do not reach
+  the runtime's span, so ServiceDefaults installs one process-wide `ActivityListener` whose `ExceptionRecorder` runs
+  inside every `AddException`, on every source, before the defaults are added (`ForeignExceptionSpanEvents`): a
+  library exception's event gets a null `exception.message` (not exported) and the type-and-stack form as
+  `exception.stacktrace`, the same shape `RecordFailure` gives our spans. It joins no sampling decision.
+- **The exporter's own HttpClient lines: lowered.** Every OTLP export goes through an `IHttpClientFactory` client with
+  the standard resilience handler, which at Information wrote two `System.Net.Http.HttpClient.*` lines and a `Polly`
+  line per export. The shipped `appsettings.json` puts `System.Net.Http.HttpClient` and `Polly` at Warning, so a
+  failed or retried call still shows; an operator can lower them again with `Logging__LogLevel__*`.
+
+Two scenarios prove it: an EF save that Postgres refuses with a fresh canary as its error (a trigger), and an append
+whose object store host does not resolve. Each asserts the failure is an Error trace with Kestrel's boundary Error
+record carrying the server span's ids, that the message is in no exported value, and that the console (read from the
+real console logger's output, `Support/CapturedConsole`) has the Error line with the trace id and not the message; the
+first also asserts no exporter line at Information. The scenario's own setup SQL holds the canary, so it runs inside
+`SuppressInstrumentationScope`: the host's tracer provider listens to Npgsql in the whole test process.
+
 The cross-program end-to-end test (a real CLI binary against a real registry) is CLI ADR 0006's, because the trace
 starts there.
 
