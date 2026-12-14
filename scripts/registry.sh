@@ -90,10 +90,12 @@ wait_for_postgres() {
 # --- backup ------------------------------------------------------------------------------------------------
 
 # write_backup <dir>: the database dump, the object store's files and the registry folder, as maintain.md
-# describes, plus the release it was taken on (rollback starts that release again).
-write_backup() {
+# describes, plus the release it was taken on (rollback starts that release again). A subshell, so its umask
+# keeps the backup readable by you alone.
+write_backup() (
   local dir="$1"
-  (umask 077 && mkdir -p "$dir")
+  umask 077
+  mkdir -p "$dir"
   say "Backing up to $dir"
   say "  database: pg_dump of $DB_NAME"
   docker exec "$POSTGRES_CONTAINER" pg_dump -U "$DB_USER" -Fc "$DB_NAME" > "$dir/registry.dump.partial"
@@ -101,7 +103,7 @@ write_backup() {
   say "  object store: $OBJECTSTORE_VOLUME (stopped for the copy, so it is consistent)"
   docker stop "$OBJECTSTORE_CONTAINER" >/dev/null
   if ! docker run --rm -v "$OBJECTSTORE_VOLUME:/data:ro" -v "$dir:/backup" -e OWNER="$(id -u):$(id -g)" alpine \
-      sh -c 'tar czf /backup/objectstore.tgz -C /data . && chown "$OWNER" /backup/objectstore.tgz'; then
+      sh -c 'umask 077 && tar czf /backup/objectstore.tgz -C /data . && chown "$OWNER" /backup/objectstore.tgz'; then
     docker start "$OBJECTSTORE_CONTAINER" >/dev/null
     fail "copying the object store failed; it is running again. The backup in $dir is incomplete."
   fi
@@ -110,7 +112,7 @@ write_backup() {
   cp -a "$here" "$dir/registry-folder"
   printf '%s\n' "$TAG" > "$dir/tag"
   say "  release: $TAG"
-}
+)
 
 # --- the registry container -------------------------------------------------------------------------------
 
