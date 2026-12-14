@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Protostar.Registry.Api.Agents;
@@ -42,6 +43,25 @@ public sealed class ProjectService
     public async Task<ProjectResolution> ResolveAsync(
         Guid ownerId, ProjectIdentity identity, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<ProjectService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project).Owner(ownerId);
+        try
+        {
+            var (resolution, created) = await ResolveCoreAsync(ownerId, identity, cancellationToken);
+            activity.ResourceId(resolution.ProjectId).Outcome(created ? ProtostarOutcome.Created : ProtostarOutcome.Ok);
+            return resolution;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // The resolution, and whether it made a new project.
+    private async Task<(ProjectResolution Resolution, bool Created)> ResolveCoreAsync(
+        Guid ownerId, ProjectIdentity identity, CancellationToken cancellationToken)
+    {
         for (var attempt = 1; ; attempt++)
         {
             var match = await MatchAsync(ownerId, identity, cancellationToken);
@@ -63,7 +83,7 @@ public sealed class ProjectService
                     await _db.SaveChangesRacingAsync(cancellationToken);
                 else
                     await _db.SaveChangesAsync(cancellationToken);
-                return new ProjectResolution(project.Id, project.Name, match.RecognisedBy);
+                return (new ProjectResolution(project.Id, project.Name, match.RecognisedBy), match.ProjectId is null);
             }
             catch (DbUpdateException ex) when (attempt < 3 && ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
@@ -141,29 +161,81 @@ public sealed class ProjectService
 
     /// <summary>The project the folder <paramref name="request"/> describes belongs to, or why the description cannot be read.</summary>
     /// <remarks>As <see cref="ShowAsync(Guid, ProjectIdentity, CancellationToken)"/>: nothing is created or attached.</remarks>
-    public async Task<(ProjectView? View, string? Problem)> ShowAsync(RegistryCaller caller, ProjectFolderRequest request, CancellationToken cancellationToken) =>
-        FolderProblem(request.MachineId, request.Facts) is { } problem
-            ? (null, problem)
-            : (await ShowAsync(caller.UserId, ProjectIdentity.From(request.MachineId, request.Facts), cancellationToken), null);
+    public async Task<(ProjectView? View, string? Problem)> ShowAsync(RegistryCaller caller, ProjectFolderRequest request, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ProjectService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project).Caller(caller).Machine(request.MachineId);
+        try
+        {
+            if (FolderProblem(request.MachineId, request.Facts) is { } problem)
+            {
+                activity.Refused(ProjectLinkFailure.Invalid);
+                return (null, problem);
+            }
+
+            var view = await ShowAsync(caller.UserId, ProjectIdentity.From(request.MachineId, request.Facts), cancellationToken);
+            activity.ResourceId(view.ProjectId).Outcome(ProtostarOutcome.Ok);
+            return (view, null);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     /// <summary>Links the folder <paramref name="request"/> describes to the project it names, by id or exact name.</summary>
     /// <remarks>See <see cref="LinkAsync(Guid, ProjectIdentity, string, CancellationToken)"/>.</remarks>
     public async Task<ProjectLinkResult> LinkAsync(RegistryCaller caller, LinkFolderRequest request, CancellationToken cancellationToken)
     {
-        if (FolderProblem(request.MachineId, request.Facts) is { } problem)
-            return ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, problem);
-        if (string.IsNullOrWhiteSpace(request.Project))
-            return ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, "Name the project to link to, by id or name.");
+        using var activity = ProtostarTelemetry.StartService<ProjectService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project).Caller(caller).Machine(request.MachineId);
+        try
+        {
+            if (FolderProblem(request.MachineId, request.Facts) is { } problem)
+                return Record(activity, ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, problem));
+            if (string.IsNullOrWhiteSpace(request.Project))
+                return Record(activity, ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, "Name the project to link to, by id or name."));
 
-        return await LinkAsync(caller.UserId, ProjectIdentity.From(request.MachineId, request.Facts), request.Project.Trim(), cancellationToken);
+            return Record(activity, await LinkAsync(caller.UserId, ProjectIdentity.From(request.MachineId, request.Facts), request.Project.Trim(), cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>Unlinks the folder <paramref name="request"/> describes.</summary>
     /// <remarks>See <see cref="UnlinkAsync(Guid, ProjectIdentity, CancellationToken)"/>.</remarks>
-    public async Task<ProjectLinkResult> UnlinkAsync(RegistryCaller caller, ProjectFolderRequest request, CancellationToken cancellationToken) =>
-        FolderProblem(request.MachineId, request.Facts) is { } problem
-            ? ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, problem)
-            : await UnlinkAsync(caller.UserId, ProjectIdentity.From(request.MachineId, request.Facts), cancellationToken);
+    public async Task<ProjectLinkResult> UnlinkAsync(RegistryCaller caller, ProjectFolderRequest request, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<ProjectService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project).Caller(caller).Machine(request.MachineId);
+        try
+        {
+            return Record(activity, FolderProblem(request.MachineId, request.Facts) is { } problem
+                ? ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, problem)
+                : await UnlinkAsync(caller.UserId, ProjectIdentity.From(request.MachineId, request.Facts), cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // Tags the span with the project a link or unlink left the folder in, and how it ended. A project's name is not
+    // recorded: it can be a local remote's path.
+    private static ProjectLinkResult Record(Activity? activity, ProjectLinkResult result)
+    {
+        if (result.Failure is { } failure)
+            activity.Refused(failure);
+        else
+            activity.ResourceId(result.View?.ProjectId).Items(result.MovedSkills.Count + result.MovedAgents.Count)
+                .Outcome(result.Outcome == ProjectLinkOutcome.NothingToUnlink ? ProtostarOutcome.Unchanged : ProtostarOutcome.Ok);
+        return result;
+    }
 
     // A body that leaves out a part binds it as null or empty; say which part, rather than fail on it further in.
     private static string? FolderProblem(Guid machineId, ProjectFacts? facts) =>
@@ -215,10 +287,21 @@ public sealed class ProjectService
     /// <remarks>A folder is marked linked when the user linked it to the project, rather than the registry recognising it.</remarks>
     public async Task<IReadOnlyList<ProjectListing>> ListAsync(RegistryCaller caller, CancellationToken cancellationToken)
     {
-        var ownerId = caller.UserId;
-        var projects = await _db.Projects.AsNoTracking().Include(p => p.Keys).Where(p => p.OwnerId == ownerId).ToListAsync(cancellationToken);
-        var folders = (await _filings.FoldersAsync(ownerId, cancellationToken)).ToLookup(f => f.ProjectId);
-        return projects.OrderBy(p => p.Name, StringComparer.Ordinal).Select(p => Listing(p, folders[p.Id])).ToList();
+        using var activity = ProtostarTelemetry.StartService<ProjectService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project).Caller(caller);
+        try
+        {
+            var ownerId = caller.UserId;
+            var projects = await _db.Projects.AsNoTracking().Include(p => p.Keys).Where(p => p.OwnerId == ownerId).ToListAsync(cancellationToken);
+            var folders = (await _filings.FoldersAsync(ownerId, cancellationToken)).ToLookup(f => f.ProjectId);
+            activity.Items(projects.Count).Outcome(ProtostarOutcome.Ok);
+            return projects.OrderBy(p => p.Name, StringComparer.Ordinal).Select(p => Listing(p, folders[p.Id])).ToList();
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>The caller's project a person named exactly (<see cref="NamedAsync"/>), with the folders its sessions came from.</summary>
@@ -337,26 +420,46 @@ public sealed class ProjectService
     /// </remarks>
     public async Task<ProjectLinkResult> LinkFolderAsync(RegistryCaller caller, string? machine, string? folder, string? project, CancellationToken cancellationToken)
     {
-        var (identity, refused) = await KnownFolderAsync(caller.UserId, machine, folder, cancellationToken);
-        if (refused is not null)
-            return refused;
-
-        var find = await FindAsync(caller, project, cancellationToken);
-        return find.Outcome switch
+        using var activity = ProtostarTelemetry.StartService<ProjectService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project).Caller(caller);
+        try
         {
-            ProjectFindOutcome.Found => await LinkAsync(caller.UserId, identity!, find.Project!.ProjectId.ToString(), cancellationToken),
-            ProjectFindOutcome.Ambiguous => ProjectLinkResult.Fail(ProjectLinkFailure.AmbiguousProject, find.Message!) with { Choices = find.Choices },
-            ProjectFindOutcome.Unknown => ProjectLinkResult.Fail(ProjectLinkFailure.UnknownProject, find.Message!) with { Choices = find.Choices },
-            _ => ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, find.Message!),
-        };
+            var (identity, refused) = await KnownFolderAsync(caller.UserId, machine, folder, cancellationToken);
+            if (refused is not null)
+                return Record(activity, refused);
+
+            var find = await FindAsync(caller, project, cancellationToken);
+            return Record(activity, find.Outcome switch
+            {
+                ProjectFindOutcome.Found => await LinkAsync(caller.UserId, identity!, find.Project!.ProjectId.ToString(), cancellationToken),
+                ProjectFindOutcome.Ambiguous => ProjectLinkResult.Fail(ProjectLinkFailure.AmbiguousProject, find.Message!) with { Choices = find.Choices },
+                ProjectFindOutcome.Unknown => ProjectLinkResult.Fail(ProjectLinkFailure.UnknownProject, find.Message!) with { Choices = find.Choices },
+                _ => ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, find.Message!),
+            });
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>Unlinks a folder the registry knows from its sessions, as <see cref="LinkFolderAsync"/> names it.</summary>
     /// <remarks>As <c>protostar project unlink</c> from that folder: see <see cref="UnlinkAsync(Guid, ProjectIdentity, CancellationToken)"/>.</remarks>
     public async Task<ProjectLinkResult> UnlinkFolderAsync(RegistryCaller caller, string? machine, string? folder, CancellationToken cancellationToken)
     {
-        var (identity, refused) = await KnownFolderAsync(caller.UserId, machine, folder, cancellationToken);
-        return refused ?? await UnlinkAsync(caller.UserId, identity!, cancellationToken);
+        using var activity = ProtostarTelemetry.StartService<ProjectService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Project).Caller(caller);
+        try
+        {
+            var (identity, refused) = await KnownFolderAsync(caller.UserId, machine, folder, cancellationToken);
+            return Record(activity, refused ?? await UnlinkAsync(caller.UserId, identity!, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     // The identity of the folder an agent named by machine and path, from its latest session; or why it cannot be had.
