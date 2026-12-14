@@ -615,7 +615,7 @@ public interface IFolderFilings
     /// <summary>Every folder the owner's sessions were backed up from, on each machine, with the project its sessions are filed under.</summary>
     Task<IReadOnlyList<KnownFolder>> FoldersAsync(Guid ownerId, CancellationToken cancellationToken);
 
-    /// <summary>The identity of <paramref name=folder/> on <paramref name=machineId/>, from the facts its latest backed-up session sent; <c>null</c> when no session came from it.</summary>
+    /// <summary>The identity of <paramref name="folder"/> on <paramref name="machineId"/>, from the facts its latest backed-up session sent; <c>null</c> when no session came from it.</summary>
     Task<ProjectIdentity?> IdentityOfFolderAsync(Guid ownerId, Guid machineId, string folder, CancellationToken cancellationToken);
 }
 
