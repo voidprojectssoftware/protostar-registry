@@ -77,6 +77,7 @@ src/Protostar.Registry.Api/
   Skills/          # the Skills feature: aggregate + value objects + policy + events + service + endpoints + EF config
   Clusters/        # named groups of skills, agents and projects, which do not know about it (ADR 0005)
   Identity/        # the Identity feature: User, auth/OIDC endpoints, EF config
+  Mcp/             # the MCP face at /mcp (ADR 0007): hosting, read-only classification, the tool result envelope
   Infrastructure/  # cross-cutting persistence: RegistryDbContext (unit of work) + Migrations
 ```
 
@@ -136,6 +137,14 @@ Skills/
 - **A read endpoint is marked.** An endpoint that changes nothing calls `.AllowReadOnlyTokens()`; one without the mark
   refuses read-only access tokens (ADR 0006). Decide by what it does, not by its HTTP method, and add it to the table
   in `AccessTokens.feature`, which fails until every mapped endpoint is classified.
+- **A tool is thin.** An MCP tool (`Application/<Feature>Tools.cs`, served at `/mcp` by the `Mcp/` module) is an endpoint
+  for agents: it maps its arguments to a service call and shapes the result in `ToolResult`'s envelope (at most 80,000
+  characters, a refusal as `isError` with the registry's problem type). It builds its caller with `McpEndpoint.Caller`.
+  A rule in a tool is a defect, as in an endpoint, and `EndpointArchitectureTests` checks tool classes the same way.
+- **A tool is classified.** A tool that changes nothing says so with the SDK's own mark,
+  `[McpServerTool(ReadOnly = true)]`, which clients also see as `readOnlyHint`; a tool without it is a write, and a
+  read-only token is refused it (`ReadOnlyTokens`). Decide by what it does, and add it to the table in
+  `McpEndpoint.feature`, which fails until every served tool is classified.
 - **Ubiquitous language.** Use the domain's words in code (push, skill, version, creator). "Creator" is
   provenance, not an ownership or permissions grant.
 

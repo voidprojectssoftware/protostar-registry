@@ -4,15 +4,16 @@ using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using ModelContextProtocol.Server;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Skills;
 
 namespace Protostar.Registry.Tests.Architecture;
-
+/// <summary>Endpoint handlers and MCP tools map a request to an application service call and back, so every rule is a service's (ADR 0007).</summary>
 /// <summary>Endpoint handlers map a request to an application service call and back, so every rule is a service's (ADR 0007).</summary>
 /// <remarks>
-/// The registry gets a second face, MCP tools, beside its HTTP endpoints, and both must get every rule from the application
+/// services. These tests read the IL of each endpoint class and each MCP tool class (its handlers, and the state machines and lambdas the compiler
 /// services. These tests read the IL of each endpoint class (its handlers, and the state machines and lambdas the compiler
 /// makes of them) and fail on three things a handler must leave to a service: calling behavior of a domain type, reaching the
 /// database, and reading the caller from claims instead of through <see cref="RegistryCaller.From"/>.
@@ -41,6 +42,7 @@ public sealed partial class EndpointArchitectureTests
     public void Every_feature_with_endpoints_is_checked()
     {
         Assert.Contains("SkillEndpoints", Endpoints().Select(t => t.Name));
+        Assert.Contains("SessionTools", Endpoints().Select(t => t.Name));
         Assert.True(Endpoints().Count() >= 8, "Expected the registry's resource endpoint classes; found " + string.Join(", ", Endpoints().Select(t => t.Name)));
         Assert.NotEmpty(DomainTypes());
     }
@@ -90,7 +92,8 @@ public sealed partial class EndpointArchitectureTests
     }
 
     private static IEnumerable<Type> Endpoints() => Api.GetTypes()
-        .Where(t => t is { IsClass: true, IsAbstract: true, IsSealed: true, IsNested: false } && t.Name.EndsWith("Endpoints", StringComparison.Ordinal))
+        .Where(t => t is { IsClass: true, IsAbstract: true, IsSealed: true, IsNested: false } && t.Name.EndsWith("Endpoints", StringComparison.Ordinal)
+            || t.IsDefined(typeof(McpServerToolTypeAttribute), inherit: false))
         .Where(t => !ProtocolEndpoints.Contains(t.Name))
         .OrderBy(t => t.Name);
 

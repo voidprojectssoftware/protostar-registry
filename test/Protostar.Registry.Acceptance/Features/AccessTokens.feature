@@ -27,7 +27,8 @@ Feature: A container signs in with an access token
 
   # The classification of every endpoint the registry maps. A new endpoint fails this scenario until it is added here:
   # read (changes nothing, read-only tokens may call it), write, signed-in (no access token may), or public (no
-  # credential is looked at, or the OAuth protocol's own).
+  # credential is looked at, or the OAuth protocol's own). /mcp is "tools": every access token is let in, and each tool it
+  # serves is classified read or write in McpEndpoint.feature, where a read-only token is refused every write tool.
   Scenario: A read-only token is refused by every endpoint that is not marked as readable
     Given alice has created the access token "ci"
     And alice has created the read-only access token "viewer"
@@ -81,6 +82,7 @@ Feature: A container signs in with an access token
       | GET    | /v1/transcripts/{harness}/{key}/content      | read      |
       | POST   | /v1/transcripts/{harness}/{key}/content      | write     |
       | GET    | /v1/transcripts/{harness}/{key}/skills       | read      |
+      | POST   | /mcp                                         | tools     |
       | GET    | /v1/meta                                     | public    |
       | ANY    | /health                                      | public    |
       | ANY    | /alive                                       | public    |
@@ -95,6 +97,7 @@ Feature: A container signs in with an access token
       | GET    | /login/challenge                             | public    |
     And alice's token "viewer" is refused as read-only by every "write" endpoint
     And alice's token "viewer" is let in by every "read" endpoint
+    And alice's token "viewer" is let in by every "tools" endpoint
     And alice's token "ci" is let in by every "write" endpoint
     And alice's token "ci" is refused as a token by every "signed-in" endpoint
     And alice's token "viewer" is refused by every "signed-in" endpoint
