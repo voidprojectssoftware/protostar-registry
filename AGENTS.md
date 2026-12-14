@@ -158,6 +158,31 @@ Skills/
 - **Ubiquitous language.** Use the domain's words in code (push, skill, version, creator). "Creator" is
   provenance, not an ownership or permissions grant.
 
+## Telemetry
+
+Every action is one trace, from the CLI through the registry (ADR 0009, epic protostar-cli#252). The rules:
+
+- **A span per service method.** Every public method of an application service that an endpoint or tool calls starts
+  with `using var activity = ProtostarTelemetry.StartService<TheService>();`, which names the span
+  `{Service}.{Method}` without `Async`. It sets `protostar.resource.kind` and the ids and names it has, and
+  `protostar.outcome` before it returns. Domain event handlers (`{Handler}.Handle`) and background passes
+  (`{Service}.Pass`) start their own. Never put a name, id or path in a span name; those are attributes.
+- **Attributes come from `ProtostarAttributes` or a semantic convention.** Names, ids, versions, counts, sizes,
+  durations and outcomes only. Never file contents, transcript, memory or search text, skill or agent bodies,
+  configuration values, tokens, secrets, authorization headers, git remote URLs (record `protostar.remote.host`), or
+  absolute local paths.
+- **A refusal is not an error.** A 4xx answer leaves the span status Unset and records `protostar.outcome=refused` and
+  `protostar.refusal`. A failure sets status Error through `ProtostarTelemetry.RecordFailure(activity, exception)`,
+  which records the exception once and its message only when the type is ours (a library's message can quote input).
+- **Logs go through `[LoggerMessage]` methods** with PascalCase named properties that are ids, names, counts or
+  outcomes, and the exception in its own parameter. Never log an object (`{DomainEvent}`), whose `ToString()` decides
+  what leaks. Trace and span ids are attached automatically inside a span; do not add them by hand.
+- **Leave the redaction defaults alone:** no `OTEL_DOTNET_EXPERIMENTAL_*_DISABLE_URL_QUERY_REDACTION`, no
+  `EnableSensitiveDataLogging`, no Npgsql `Include Error Detail`, no MCP opt-in content attributes.
+- **Checks** (they land with stories 11.1 to 11.4): `TelemetryArchitectureTests` fails on a service method an endpoint
+  or tool calls without a span, an undeclared attribute key, or a `LoggerExtensions.Log*` call; the canary scenario in
+  `Telemetry.feature` fails when any exported attribute or log holds content or a token.
+
 ## API capabilities
 
 `GET /v1/meta` lists `capabilities`: stable kebab-case names for the features added within API v1, defined in
