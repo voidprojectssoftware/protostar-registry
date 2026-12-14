@@ -6,11 +6,12 @@ using Protostar.Registry.Api.Sessions;
 
 namespace Protostar.Registry.Api.Configurations;
 
-/// <summary>Application service that compares two configuration documents for a caller: stored snapshots, or one sent as it is now.</summary>
+/// <summary>Application service that compares two configuration documents for a caller: stored snapshots, named configurations, or one sent as it is now.</summary>
 /// <remarks>
 /// The one diff every client uses (ADR 0007): <c>config diff</c> over HTTP, the apply preview, and the MCP <c>diff_config</c>
-/// tool. A side is a stored snapshot (a machine, and a version or the current one), or a document the client sends for its
-/// machine as it is now. A sent document is checked as a push is, secrets refused, and never stored. Changes nothing.
+/// tool. A side is a stored snapshot (a machine, and a version or the current one), a named configuration (a name, and a
+/// version or the current one), or a document the client sends for its machine as it is now. A sent document is checked as a
+/// push is, secrets refused, and never stored. Changes nothing.
 /// </remarks>
 public sealed class ConfigurationDiffService
 {
@@ -19,11 +20,13 @@ public sealed class ConfigurationDiffService
 
     private readonly RegistryDbContext _db;
     private readonly SnapshotService _snapshots;
+    private readonly ConfigurationService _configurations;
 
-    public ConfigurationDiffService(RegistryDbContext db, SnapshotService snapshots)
+    public ConfigurationDiffService(RegistryDbContext db, SnapshotService snapshots, ConfigurationService configurations)
     {
         _db = db;
         _snapshots = snapshots;
+        _configurations = configurations;
     }
 
     /// <summary>Compares <paramref name="left"/> with <paramref name="right"/> for <paramref name="caller"/>.</summary>
@@ -55,8 +58,25 @@ public sealed class ConfigurationDiffService
     private async Task<ResolvedSide> SideAsync(
         RegistryCaller caller, string harness, string name, ConfigurationDiffRequestSide side, CancellationToken cancellationToken)
     {
+        if (side.Configuration is { } configurationName)
+        {
+            if (side.MachineId is not null || side.Document is not null)
+                return Failed(ConfigurationDiffError.Invalid, $"The {name} side names a configuration, so it has no machineId or document.");
+            var stored = await _configurations.FindVersionAsync(caller, configurationName, harness, side.Version, cancellationToken);
+            if (stored.Value is not { } configuration)
+                return Failed(ConfigurationDiffError.UnknownConfiguration, stored.Missing!);
+
+            // A configuration belongs to no machine; when it is a copy of a snapshot, that machine's system is the one its
+            // values may be tied to.
+            var origin = configuration.Source?.OperatingSystem ?? "unknown";
+            return new ResolvedSide(
+                new ConfigurationDiffSide(configuration.Document, configuration.Files, origin),
+                new ConfigurationDiffSideDescription(null, null, origin, configuration.Version, configuration.Name),
+                null);
+        }
+
         if (side.MachineId is not { } machineId || machineId == Guid.Empty)
-            return Failed(ConfigurationDiffError.Invalid, $"The {name} side needs machineId, a GUID.");
+            return Failed(ConfigurationDiffError.Invalid, $"The {name} side needs machineId, a GUID, or configuration, a name.");
 
         if (side.Document is null)
         {
@@ -106,15 +126,21 @@ public sealed class ConfigurationDiffService
     private static ResolvedSide Failed(ConfigurationDiffError error, string message) => new(null, null, ConfigurationDiffResult.Fail(error, message));
 }
 
-/// <summary>One side of a diff as a client names it: a machine's stored snapshot, or a document sent for that machine as it is now.</summary>
-/// <param name="MachineId">The caller's machine.</param>
-/// <param name="Version">For a stored snapshot, the version; <c>null</c> for the current one. Never given with <paramref name="Document"/>.</param>
-/// <param name="Document">A document as a push sends it, for the machine as it is now; <c>null</c> to read the stored snapshot.</param>
+/// <summary>One side of a diff as a client names it: a machine's stored snapshot, a named configuration, or a document sent for a machine as it is now.</summary>
+/// <param name="MachineId">The caller's machine; <c>null</c> with <paramref name="Configuration"/>.</param>
+/// <param name="Version">For a stored snapshot or configuration, the version; <c>null</c> for the current one. Never given with <paramref name="Document"/>.</param>
+/// <param name="Document">A document as a push sends it, for the machine as it is now; <c>null</c> to read what is stored.</param>
 /// <param name="OperatingSystem">With <paramref name="Document"/>, the system the machine runs, used when the machine is not registered.</param>
-public sealed record ConfigurationDiffRequestSide(Guid? MachineId, int? Version, JsonNode? Document, string? OperatingSystem = null);
+/// <param name="Configuration">The name of one of the caller's configurations; never given with a machine or a document.</param>
+public sealed record ConfigurationDiffRequestSide(Guid? MachineId, int? Version, JsonNode? Document, string? OperatingSystem = null, string? Configuration = null);
 
-/// <summary>Which machine a side is, and which stored version; <see cref="Version"/> is <c>null</c> for a document sent as it is now.</summary>
-public sealed record ConfigurationDiffSideDescription(Guid MachineId, string MachineName, string OperatingSystem, int? Version);
+/// <summary>Which machine or configuration a side is, and which stored version; <see cref="Version"/> is <c>null</c> for a document sent as it is now.</summary>
+/// <param name="MachineId">The machine; <c>null</c> for a configuration.</param>
+/// <param name="MachineName">Its name; <c>null</c> for a configuration.</param>
+/// <param name="OperatingSystem">The machine's system; for a configuration, the system of the machine it was copied from, or <c>unknown</c>.</param>
+/// <param name="Version">The stored version compared.</param>
+/// <param name="Configuration">The configuration's name; <c>null</c> for a machine.</param>
+public sealed record ConfigurationDiffSideDescription(Guid? MachineId, string? MachineName, string OperatingSystem, int? Version, string? Configuration = null);
 
 /// <summary>A diff and the two sides it compared.</summary>
 public sealed record ConfigurationDiffOutcome(string Harness, ConfigurationDiffSideDescription Left, ConfigurationDiffSideDescription Right, ConfigurationDiff Diff);
@@ -136,6 +162,9 @@ public enum ConfigurationDiffError
 
     /// <summary>A sent document's machine is not one of the caller's registered machines.</summary>
     UnknownMachine,
+
+    /// <summary>A side names a configuration or version the caller does not have.</summary>
+    UnknownConfiguration,
 }
 
 /// <summary>The outcome of a diff: the diff, or why there is none.</summary>

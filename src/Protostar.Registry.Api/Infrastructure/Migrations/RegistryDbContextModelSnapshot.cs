@@ -426,6 +426,45 @@ namespace Protostar.Registry.Api.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.Configuration", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CurrentDocumentHash")
+                        .HasColumnType("text");
+
+                    b.Property<int>("CurrentVersionNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("FirstVersionNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Harness")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatorId", "Harness", "Name")
+                        .IsUnique();
+
+                    b.ToTable("Configurations", (string)null);
+                });
+
             modelBuilder.Entity("Protostar.Registry.Api.Configurations.ConfigurationFile", b =>
                 {
                     b.Property<Guid>("VersionId")
@@ -442,6 +481,120 @@ namespace Protostar.Registry.Api.Migrations
                     b.HasKey("VersionId", "Key");
 
                     b.ToTable("ConfigurationFiles", (string)null);
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.ConfigurationTombstone", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CreatorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Harness")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("LastVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTimeOffset>("RemovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RenamedTo")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatorId", "Harness", "Name")
+                        .IsUnique();
+
+                    b.ToTable("ConfigurationTombstones");
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.ConfigurationVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ConfigurationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Document")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("DocumentHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("EntryCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Harness")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("PushedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("PushedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Size")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid?>("SourceMachineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SourceMachineName")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("SourceOperatingSystem")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int?>("SourceVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConfigurationId", "VersionNumber")
+                        .IsUnique();
+
+                    b.ToTable("ConfigurationVersions");
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.ConfigurationVersionFile", b =>
+                {
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Key")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.HasKey("VersionId", "Key");
+
+                    b.ToTable("ConfigurationVersionFiles", (string)null);
                 });
 
             modelBuilder.Entity("Protostar.Registry.Api.Configurations.MachineSnapshot", b =>
@@ -1396,9 +1549,45 @@ namespace Protostar.Registry.Api.Migrations
                         .OnDelete(DeleteBehavior.Cascade);
                 });
 
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.Configuration", b =>
+                {
+                    b.HasOne("Protostar.Registry.Api.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Protostar.Registry.Api.Configurations.ConfigurationFile", b =>
                 {
                     b.HasOne("Protostar.Registry.Api.Configurations.MachineSnapshotVersion", null)
+                        .WithMany("Files")
+                        .HasForeignKey("VersionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.ConfigurationTombstone", b =>
+                {
+                    b.HasOne("Protostar.Registry.Api.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.ConfigurationVersion", b =>
+                {
+                    b.HasOne("Protostar.Registry.Api.Configurations.Configuration", null)
+                        .WithMany("Versions")
+                        .HasForeignKey("ConfigurationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.ConfigurationVersionFile", b =>
+                {
+                    b.HasOne("Protostar.Registry.Api.Configurations.ConfigurationVersion", null)
                         .WithMany("Files")
                         .HasForeignKey("VersionId")
                         .OnDelete(DeleteBehavior.Cascade)
@@ -1642,6 +1831,16 @@ namespace Protostar.Registry.Api.Migrations
             modelBuilder.Entity("Protostar.Registry.Api.Clusters.Cluster", b =>
                 {
                     b.Navigation("Members");
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.Configuration", b =>
+                {
+                    b.Navigation("Versions");
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.ConfigurationVersion", b =>
+                {
+                    b.Navigation("Files");
                 });
 
             modelBuilder.Entity("Protostar.Registry.Api.Configurations.MachineSnapshot", b =>

@@ -52,6 +52,11 @@ Feature: A container signs in with an access token
       | POST   | /v1/clusters/{name}/members                  | write     |
       | POST   | /v1/clusters/{name}/members/remove           | write     |
       | POST   | /v1/clusters/{name}/rename                   | write     |
+      | GET    | /v1/configurations                           | read      |
+      | POST   | /v1/configurations                           | write     |
+      | DELETE | /v1/configurations/{name}                    | write     |
+      | GET    | /v1/configurations/{name}/content            | read      |
+      | POST   | /v1/configurations/{name}/rename             | write     |
       | GET    | /v1/machines                                 | read      |
       | PUT    | /v1/machines/{machineId:guid}                | write     |
       | GET    | /v1/memories                                 | read      |

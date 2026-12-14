@@ -69,6 +69,7 @@ public sealed class CapabilitySteps
             ["mcp-browser-sign-in"] = UseMcpBrowserSignInAsync,
             ["client-consents"] = UseClientConsentsAsync,
             ["memory-file-ids"] = UseMemoryFileIdsAsync,
+            ["configurations"] = UseConfigurationsAsync,
         };
     }
 
@@ -501,6 +502,19 @@ public sealed class CapabilitySteps
         var file = await user.GetJsonAsync($"/v1/memories/{id}?content=true");
         Assert.Equal((id, "notes.md"), (file["id"]!.GetValue<Guid>(), file["path"]!.GetValue<string>()));
         Assert.Equal("by id", Encoding.UTF8.GetString(Convert.FromBase64String(file["content"]!["content"]!.GetValue<string>())));
+    }
+
+    private static async Task UseConfigurationsAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSnapshotAsync(MachineSnapshotSteps.Document("opus")), HttpStatusCode.Created);
+        var created = await AssertStatusAsync(
+            user.Http.PostAsJsonAsync("/v1/configurations", new { name = "global", baseVersion = 0, fromMachine = new { machineId = await user.EnsureMachineAsync() } }),
+            HttpStatusCode.Created);
+        Assert.Equal(1, created["version"]!.GetValue<int>());
+        var stale = await user.Http.PostAsJsonAsync("/v1/configurations", new { name = "global", baseVersion = 0, document = MachineSnapshotSteps.Document("sonnet") });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        var listed = await user.GetJsonAsync("/v1/configurations");
+        Assert.Equal("global", Assert.Single(listed["configurations"]!.AsArray())!["name"]!.GetValue<string>());
     }
 
     private static async Task UseMemoryStandInAsync(RegistryUser user)
