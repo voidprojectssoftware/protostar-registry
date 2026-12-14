@@ -397,6 +397,99 @@ public sealed class MemoryService
         }
     }
 
+    /// <summary>Moves the owner's memory file <paramref name="id"/> names to another project, or another path, keeping its id (registry#161).</summary>
+    /// <param name="caller">Who asks; only their own files and projects are found.</param>
+    /// <param name="id">The file's id, or one it absorbed.</param>
+    /// <param name="request">Where to: the project by id or full name, optionally a new path, and whether to merge into a file already there.</param>
+    /// <param name="cancellationToken">Cancels the lookups and the save.</param>
+    /// <remarks>
+    /// <see cref="MemoryFile.MoveByHand"/> and <see cref="MemoryFile.TakeInMoved"/> hold the rules. A path the destination already
+    /// has is refused (<see cref="MemoryFailure.PathTaken"/>, naming that file) unless <see cref="MemoryMoveRequest.Merge"/> is
+    /// set; then that file takes this one in and keeps its own id, and this id reads it. Everything is one save, so a crash leaves
+    /// the file in one project, never both or neither. A push that creates the path in the destination meanwhile collides on the
+    /// unique index; the move is then decided again over it.
+    /// </remarks>
+    public async Task<MemoryResult<MemoryMoveResult>> MoveAsync(RegistryCaller caller, Guid id, MemoryMoveRequest request, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<MemoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory, id: id).Caller(caller);
+        try
+        {
+            return Record(activity, await MoveCoreAsync(caller, id, request, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<MemoryResult<MemoryMoveResult>> MoveCoreAsync(RegistryCaller caller, Guid id, MemoryMoveRequest request, CancellationToken cancellationToken)
+    {
+        var ownerId = caller.UserId;
+        if (string.IsNullOrWhiteSpace(request.Project))
+            return MemoryResult<MemoryMoveResult>.Invalid("project is required: the id or full name of the project to move the file to.");
+        RelativePath? newPath = null;
+        if (request.Path is not null && (request.Path.Length > MemoryLimits.MaxPathLength || !RelativePath.TryCreate(request.Path, out newPath)))
+            return MemoryResult<MemoryMoveResult>.Invalid($"'{request.Path}' is not a valid relative path of at most {MemoryLimits.MaxPathLength} characters.");
+
+        var target = request.Project.Trim();
+        var candidates = await ProjectsNamedExactly.FindAsync(_db.Projects.AsNoTracking().Where(p => p.OwnerId == ownerId), target, cancellationToken);
+        if (candidates.Count == 0)
+            return MemoryResult<MemoryMoveResult>.UnknownProject($"No project '{target}'. Use its name or id, as `protostar projects list` or list_projects shows them.");
+        if (candidates.Count > 1)
+            return MemoryResult<MemoryMoveResult>.AmbiguousProject(
+                $"More than one project has the origin '{target}'. Use its name: {string.Join(", ", candidates.Select(p => p.Name).Order(StringComparer.Ordinal))}.");
+        var to = (candidates[0].Id, candidates[0].Name);
+
+        for (var attempt = 1; ; attempt++)
+        {
+            if (await LocateAsync(caller, id, cancellationToken) is not { } found)
+                return MemoryResult<MemoryMoveResult>.UnknownFile($"No memory file {id}.");
+            var file = await _db.MemoryFiles.Include(f => f.Versions).Include(f => f.Copies).SingleAsync(f => f.Id == found.Id, cancellationToken);
+            var path = newPath ?? file.Path;
+            if (file.ProjectId == to.Id && file.Path == path)
+                return MemoryResult<MemoryMoveResult>.Invalid($"{path.Value} is already in {to.Name}. Name another project, or another path with path.");
+            if (file.IsErased)
+                return MemoryResult<MemoryMoveResult>.UnknownFile($"{file.Path.Value} in {found.ProjectName} was erased with every version: there is nothing of it to move.");
+
+            var there = await _db.MemoryFiles.Include(f => f.Versions).Include(f => f.Copies)
+                .SingleOrDefaultAsync(f => f.OwnerId == ownerId && f.ProjectId == to.Id && f.Path == path, cancellationToken);
+            if (there is not null && !request.Merge)
+                return MemoryResult<MemoryMoveResult>.PathTaken(
+                    $"{to.Name} already has a memory file {path.Value} ({there.Id}). Nothing moved. Merge the two with merge, or give this one another path.", there.Id);
+            if (there is { IsErased: true })
+                return MemoryResult<MemoryMoveResult>.PathTaken(
+                    $"{to.Name}'s {path.Value} ({there.Id}) was erased with every version, so it takes nothing in. Nothing moved. Give this one another path.", there.Id);
+
+            var now = DateTimeOffset.UtcNow;
+            if (there is null)
+            {
+                file.MoveByHand(to.Id, path, now);
+            }
+            else
+            {
+                there.TakeInMoved(file, now);
+                _db.MemoryFiles.Remove(file);
+            }
+
+            try
+            {
+                if (attempt < 3)
+                    await _db.SaveChangesRacingAndDispatchAsync(_events, cancellationToken);
+                else
+                    await _db.SaveChangesAndDispatchAsync(_events, cancellationToken);
+                return MemoryResult<MemoryMoveResult>.Ok(new MemoryMoveResult(
+                    there?.Id ?? file.Id, found.ProjectId, found.ProjectName, found.Path, to.Id, to.Name, path.Value, Merged: there is not null));
+            }
+            catch (DbUpdateException ex) when (attempt < 3 && ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                // A push created the path in the destination first. Decide again over what it stored.
+                _db.ChangeTracker.Clear();
+            }
+        }
+    }
+
     /// <summary>Records which versions one checkout took in a pull, so the listing names the machines that hold a file without having sent it.</summary>
     /// <remarks>
     /// <see cref="MemoryFile.RecordPulled"/> holds the rules. The checkout is named by its facts, from which the folder is
@@ -901,6 +994,10 @@ public sealed class MemoryService
                 activity.ResourceId(deleted.Id).ResourceName(deleted.Path).Project(deleted.ProjectId)
                     .Outcome(deleted.Change == MemoryFileChange.Unchanged ? ProtostarOutcome.Unchanged : ProtostarOutcome.Ok);
                 break;
+            case MemoryMoveResult moved:
+                // Ids only: the span names the file it ended in and the project it went to, never a project's name.
+                activity.ResourceId(moved.Id).ResourceName(moved.Path).Project(moved.ProjectId).Outcome(ProtostarOutcome.Ok);
+                break;
             case MemoryPulledResult pulled:
                 activity.Items(pulled.Files.Count).Outcome(ProtostarOutcome.Ok);
                 break;
@@ -1025,6 +1122,24 @@ public sealed record MemoryPulledOutcome(string Path, MemoryPulledChange Change,
 /// <param name="Versions">How many versions the file keeps after a delete, or how many were erased.</param>
 /// <param name="Id">The file's id, which an erased file keeps.</param>
 public sealed record MemoryDeleteResult(Guid ProjectId, string ProjectName, string Path, MemoryFileChange Change, int Versions, Guid Id);
+
+/// <summary>Where to move a memory file.</summary>
+/// <param name="Project">The project, by id, short name or whole origin, ignoring case (ADR 0010).</param>
+/// <param name="Path">A new path within the memory folder; absent to keep the file's.</param>
+/// <param name="Merge">Whether to merge into a file the destination already has at the path, instead of refusing.</param>
+public sealed record MemoryMoveRequest(string? Project, string? Path = null, bool Merge = false);
+
+/// <summary>What a move did.</summary>
+/// <param name="Id">The file's id now: its own, or for a merge the id of the file it was merged into (which its own id now reads).</param>
+/// <param name="FromProjectId">The project it was in.</param>
+/// <param name="FromProjectName">That project's name.</param>
+/// <param name="FromPath">Its path there.</param>
+/// <param name="ProjectId">The project it is in now.</param>
+/// <param name="ProjectName">That project's name.</param>
+/// <param name="Path">Its path now.</param>
+/// <param name="Merged">Whether it was merged into a file already there.</param>
+public sealed record MemoryMoveResult(
+    Guid Id, Guid FromProjectId, string FromProjectName, string FromPath, Guid ProjectId, string ProjectName, string Path, bool Merged);
 
 /// <summary>What a write did.</summary>
 /// <param name="Change"><c>Created</c>, <c>Versioned</c>, or <c>Unchanged</c> (the content is a version already, which is now current).</param>
@@ -1151,6 +1266,12 @@ public enum MemoryFailure
 
     /// <summary>A create named a path that is in use.</summary>
     Exists,
+
+    /// <summary>A move's destination already has a file at the path, and no merge was asked for (or that file was erased).</summary>
+    PathTaken,
+
+    /// <summary>A name fits more than one of the caller's projects.</summary>
+    AmbiguousProject,
 }
 
 /// <summary>A value, or why a memory request was refused.</summary>
@@ -1172,6 +1293,13 @@ public sealed record MemoryResult<T>(T? Value, MemoryFailure Failure, string? Me
     public static MemoryResult<T> Stale(string message, int currentVersion) => new(default, MemoryFailure.Stale, message, currentVersion);
 
     public static MemoryResult<T> Exists(string message, int currentVersion) => new(default, MemoryFailure.Exists, message, currentVersion);
+
+    public static MemoryResult<T> PathTaken(string message, Guid takenBy) => new(default, MemoryFailure.PathTaken, message) { TakenBy = takenBy };
+
+    public static MemoryResult<T> AmbiguousProject(string message) => new(default, MemoryFailure.AmbiguousProject, message);
+
+    /// <summary>For <see cref="MemoryFailure.PathTaken"/>, the id of the file already at the path.</summary>
+    public Guid? TakenBy { get; init; }
 }
 
 /// <summary>Memory listed for an agent: each project with its files, or the refusal of the project asked for.</summary>

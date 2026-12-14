@@ -213,6 +213,14 @@ public static class MemoryEndpoints
                 $"An id no file of yours has is `404` with `{MemoryProblemTypes.UnknownFile}`. A read-only access token is refused.")
             .Produces<MemoryDeleteResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound);
+        memories.MapPost("/{id:guid}/move", MoveAsync)
+            .WithName("MoveMemoryFile")
+            .WithSummary("Move one memory file to another project, by its id")
+            .WithDescription(MoveDescription)
+            .Produces<MemoryMoveResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
         memory.MapGet("", ListProjectsAsync)
             .AllowReadOnlyTokens()
             .WithName("ListMemoryProjects")
@@ -262,6 +270,39 @@ public static class MemoryEndpoints
             return Results.Unauthorized();
 
         return WriteOutcome(await service.WriteByIdAsync(caller, id, request, cancellationToken));
+    }
+
+    private const string MoveDescription =
+        "Moves the file to `project` (its id, its name, or its whole origin, ignoring case, as ADR 0010 names a project), optionally to another `path`, keeping its id, versions and " +
+        "numbers (capability `memory-move`). One transaction: the file is in one project afterwards, never both or neither. The machines " +
+        "that held it stay in the old project, so their copies are dropped and the version that was current becomes the written one: " +
+        "the new project's checkouts pull it, and the old project's stop seeing it there (`GET /v1/memories/{id}` says where it went). " +
+        $"When the destination already has a file at the path, the move is refused, `409` with problem `type` `{MemoryProblemTypes.PathTaken}` " +
+        "and `id` naming that file, unless `merge` is `true`: then that file takes this one in by the stand-in rules of ADR 0008 (every " +
+        "version of both kept, erased content stays erased), keeps its own id, and this id reads it. A file erased there takes nothing in " +
+        $"and is refused even with `merge`. `404` with `{MemoryProblemTypes.UnknownFile}` for an id you have no file by or an erased file, " +
+        $"`{MemoryProblemTypes.UnknownProject}` for a project you have none by; `409` `{MemoryProblemTypes.AmbiguousProject}` when an " +
+        "origin fits several. A read-only access token is refused.";
+
+    private static async Task<IResult> MoveAsync(
+        [Description("The file's id, or one it absorbed.")] Guid id,
+        MemoryMoveRequest request, ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await service.MoveAsync(caller, id, request, cancellationToken);
+        return result.Failure switch
+        {
+            MemoryFailure.None => Results.Ok(MemoryMoveResponse.Of(result.Value!)),
+            MemoryFailure.UnknownProject => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: MemoryProblemTypes.UnknownProject),
+            MemoryFailure.UnknownFile => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: MemoryProblemTypes.UnknownFile),
+            MemoryFailure.AmbiguousProject => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Message, type: MemoryProblemTypes.AmbiguousProject),
+            MemoryFailure.PathTaken => Results.Problem(
+                statusCode: StatusCodes.Status409Conflict, title: result.Message, type: MemoryProblemTypes.PathTaken,
+                extensions: new Dictionary<string, object?> { ["id"] = result.TakenBy }),
+            _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
+        };
     }
 
     private static async Task<IResult> DeleteByIdAsync(
@@ -439,7 +480,26 @@ public static class MemoryProblemTypes
 
     /// <summary>A create named a memory file that is present on some machine or written (status <c>409</c>); carries <c>currentVersion</c>.</summary>
     public const string FileExists = "https://protostar.dev/problems/memory-file-exists";
+
+    /// <summary>A move's destination already has a memory file at the path, and no merge was asked for (status <c>409</c>); carries <c>id</c>, that file's.</summary>
+    public const string PathTaken = "https://protostar.dev/problems/memory-path-taken";
 }
+
+/// <summary>What a memory move did.</summary>
+/// <param name="Id">The file's id now: its own, or for a merge the id of the file it was merged into, which its own id now reads.</param>
+/// <param name="From">Where it was: project id, project name and path.</param>
+/// <param name="ProjectId">The project it is in now.</param>
+/// <param name="ProjectName">Its display name.</param>
+/// <param name="Path">Its path now.</param>
+/// <param name="Merged">Whether it was merged into a file already at the path.</param>
+public sealed record MemoryMoveResponse(Guid Id, MemoryMoveOrigin From, Guid ProjectId, string ProjectName, string Path, bool Merged)
+{
+    internal static MemoryMoveResponse Of(MemoryMoveResult r) =>
+        new(r.Id, new MemoryMoveOrigin(r.FromProjectId, r.FromProjectName, r.FromPath), r.ProjectId, r.ProjectName, r.Path, r.Merged);
+}
+
+/// <summary>Where a moved memory file was.</summary>
+public sealed record MemoryMoveOrigin(Guid ProjectId, string ProjectName, string Path);
 
 /// <summary>What a memory write did.</summary>
 /// <param name="ProjectId">The project.</param>
