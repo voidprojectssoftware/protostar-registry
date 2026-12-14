@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.9.0...v0.10.0) (2026-12-14)
+
+
+### Features
+
+* **api:** connect any MCP client with a consent page ([#135](https://github.com/voidprojectssoftware/protostar-registry/issues/135), [#151](https://github.com/voidprojectssoftware/protostar-registry/issues/151)) ([#153](https://github.com/voidprojectssoftware/protostar-registry/issues/153)) ([86e7277](https://github.com/voidprojectssoftware/protostar-registry/commit/86e7277eaf3a8b0acc5b44ced9a328be4357972b))
+* **api:** MCP clients sign in to /mcp with the browser ([#128](https://github.com/voidprojectssoftware/protostar-registry/issues/128)) ([#150](https://github.com/voidprojectssoftware/protostar-registry/issues/150)) ([90503d0](https://github.com/voidprojectssoftware/protostar-registry/commit/90503d047a590de3131f0cbd60eda648c951e72a))
+
 ## [0.9.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.8.0...v0.9.0) (2026-12-14)
 
 
