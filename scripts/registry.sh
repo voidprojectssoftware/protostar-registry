@@ -99,10 +99,13 @@ wait_for_postgres() {
 
 # ensure_rsync_image: builds RSYNC_IMAGE (alpine with rsync) once on this machine, so later backups need no network.
 ensure_rsync_image() {
+  local out
   docker image inspect "$RSYNC_IMAGE" >/dev/null 2>&1 && return 0
   say "Building $RSYNC_IMAGE (alpine with rsync), which copies the object store; this happens once"
-  printf 'FROM alpine\nRUN apk add --no-cache rsync\n' | docker build -q -t "$RSYNC_IMAGE" - >/dev/null ||
+  if ! out="$(printf 'FROM alpine\nRUN apk add --no-cache rsync\n' | docker build -q -t "$RSYNC_IMAGE" - 2>&1)"; then
+    printf '%s\n' "$out" >&2
     fail "could not build $RSYNC_IMAGE (it needs to download alpine and rsync once). Nothing changed."
+  fi
 }
 
 # previous_copy <dir>: the name of the newest complete backup in BACKUP_DIR, other than <dir>, with an objectstore
