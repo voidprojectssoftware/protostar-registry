@@ -13,7 +13,7 @@ Feature: An agent deletes one item it names in full, after a preview says what g
   Background:
     Given a running registry
     And the users "alice" and "bob" are signed in
-    And alice has the skill "notes", the agent "reviewer" and the project "github.com/example/demo"
+    And alice has the skill "notes", the agent "reviewer" and the project "demo"
     And alice has created the access token "agent"
 
   Rule: a preview says what goes and changes nothing, as the HTTP preview does
@@ -53,10 +53,10 @@ Feature: An agent deletes one item it names in full, after a preview says what g
       Given alice's project has the skill "deploy"
       When alice's agent connects to the MCP endpoint with the token "agent"
       And the agent previews deleting the skill "deploy"
-      Then the preview's confirm is "github.com/example/demo/deploy"
+      Then the preview's confirm is "demo/deploy"
       When the agent deletes the skill "deploy" confirming "deploy"
       Then the agent's call is refused with problem "delete-not-confirmed"
-      When the agent deletes the skill "deploy" confirming "github.com/example/demo/deploy"
+      When the agent deletes the skill "deploy" confirming "demo/deploy"
       Then the agent answers deleted, with 1 version gone
 
     Scenario: A custom agent is deleted with its full name, and its name stays reserved
