@@ -82,13 +82,19 @@ public sealed class RegistryScenario
     }
 
     /// <summary>Starts the registry over this scenario's database, creating the database first if needed.</summary>
-    /// <remarks>Returns once Program has migrated the database and the hosted services (the client seeder) have started.</remarks>
+    /// <remarks>
+    /// Returns once Program has migrated the database and the hosted services (the client seeder) have started.
+    /// <paramref name="settings"/> adds to or overrides the production configuration <see cref="RegistryFactory"/> sets.
+    /// </remarks>
     /// <param name="services">Test-only services to add to the host; <c>null</c> for the registry as it ships.</param>
-    public async Task StartAsync(Action<Microsoft.Extensions.DependencyInjection.IServiceCollection>? services = null)
+    /// <param name="settings">Settings to add or override, such as <c>Database:Migrate</c>; <c>null</c> for none.</param>
+    public async Task StartAsync(
+        Action<Microsoft.Extensions.DependencyInjection.IServiceCollection>? services = null,
+        IReadOnlyDictionary<string, string>? settings = null)
     {
         if (!_databaseCreated)
             await CreateDatabaseAsync();
-        _factory = new RegistryFactory(Database, _bucket, services);
+        _factory = new RegistryFactory(Database, _bucket, services, settings);
         _ = _factory.Server;
     }
 

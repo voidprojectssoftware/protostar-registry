@@ -49,15 +49,23 @@ public sealed class MigrationSteps
     {
         await _scenario.CreateDatabaseAsync();
         await _scenario.MigrateToFirstMigrationAsync();
+        _rowCountsBeforeStart = await _scenario.TableRowCountsAsync();
+        _migrationsBeforeStart = await _scenario.AppliedMigrationsAsync();
         Assert.Single(await _scenario.AppliedMigrationsAsync());
     }
 
     [When("the registry starts against it")]
-    public async Task WhenTheRegistryStartsAgainstIt()
+    public Task WhenTheRegistryStartsAgainstIt() => StartAsync(null);
+
+    [When("the registry starts against it with Database:Migrate set to {string}")]
+    public Task WhenTheRegistryStartsAgainstItWithMigrate(string mode) =>
+        StartAsync(new Dictionary<string, string> { ["Database:Migrate"] = mode });
+
+    private async Task StartAsync(IReadOnlyDictionary<string, string>? settings)
     {
         try
         {
-            await _scenario.StartAsync();
+            await _scenario.StartAsync(settings: settings);
         }
         catch (Exception failure)
         {
@@ -75,6 +83,20 @@ public sealed class MigrationSteps
         var refusal = Assert.Single(_scenario.Factory.Logs.Entries, entry => entry.Level == LogLevel.Critical);
         Assert.Contains(migration, refusal.ToString());
         Assert.Contains("newer registry", refusal.ToString());
+    }
+
+    [Then("the registry refuses to start, naming every migration after the first")]
+    public void ThenTheRegistryRefusesToStartNamingEveryMigrationAfterTheFirst()
+    {
+        Assert.Null(_startFailure);
+        Assert.False(_scenario.Factory.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStarted.IsCancellationRequested,
+            "The registry started on a database with pending migrations.");
+        var refusal = Assert.Single(_scenario.Factory.Logs.Entries, entry => entry.Level == LogLevel.Critical).ToString();
+        Assert.Contains("validate", refusal);
+        using var scope = _scenario.Factory.Services.CreateScope();
+        var shipped = scope.ServiceProvider.GetRequiredService<RegistryDbContext>().Database.GetMigrations().ToList();
+        Assert.DoesNotContain(shipped[0], refusal);
+        Assert.All(shipped.Skip(1), migration => Assert.Contains(migration, refusal));
     }
 
     [Then("the database is exactly as it was before the start")]

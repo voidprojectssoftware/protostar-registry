@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Console;
 using OpenIddict.Abstractions;
 using Protostar.Registry.Api;
 using Protostar.Registry.Api.Agents;
@@ -19,6 +20,13 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults();
+
+// Database:Migrate: apply (default), validate or off. Read now so a misspelt value stops the host before anything runs.
+var migrationMode = SchemaMigration.ReadMode(builder.Configuration);
+
+// `migrate --script` writes SQL to stdout, so the migrate commands keep every log line on stderr.
+if (args is ["migrate", ..])
+    builder.Services.Configure<ConsoleLoggerOptions>(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 
 // Postgres + EF Core. Aspire injects the "registrydb" connection string. UseOpenIddict() adds
 // OpenIddict's tables (applications, authorizations, scopes, tokens) to the same context.
@@ -198,6 +206,16 @@ if (builder.Environment.IsDevelopment())
 
 var app = builder.Build();
 
+// Operator entry point for a deployment that migrates as its own step (a Helm pre-upgrade Job, `docker run --rm`):
+// `migrate` applies pending migrations and exits; `migrate --script` prints the idempotent SQL that would, and changes
+// nothing. Both refuse a database a newer build migrated. They run whatever Database:Migrate says.
+if (args is ["migrate", ..])
+{
+    return args.Contains("--script")
+        ? await SchemaMigration.ScriptCommandAsync(app.Services, Console.Out)
+        : await SchemaMigration.MigrateCommandAsync(app.Services);
+}
+
 // Operator and test entry point: `dotnet Protostar.Registry.Api.dll sweep-orphan-blobs` runs one sweep pass
 // with this host's configuration and exits, without serving HTTP. Deliberately not an endpoint. It runs even
 // when ObjectStore:OrphanSweepEnabled is false, so only point it at a bucket that belongs to this database.
@@ -214,7 +232,7 @@ if (args is ["sweep-orphan-blobs", ..])
 // this is for doing it on demand. `reindex-search` (registry#67) is the same pass under its earlier name.
 if (args is ["reparse-sessions" or "reindex-search", ..])
 {
-    if (!await SchemaMigration.MigrateOrRefuseAsync(app.Services))
+    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
         return 1;
     var (transcripts, search) = await ReprocessingService.RunPassAsync(app.Services, CancellationToken.None);
     Console.WriteLine(
@@ -234,12 +252,13 @@ app.UseMcpOriginCheck();
 app.UseAuthentication();
 app.UseAuthorization();
 
-// Apply pending migrations before serving, in every environment but the database-free test host. It runs
+// Prepare the schema before serving as Database:Migrate says (apply by default), in every environment but the
+// database-free test host. It runs
 // before app.Run starts the hosted services (the client seeders, the orphan sweep), so they always see the
 // current schema. EF Core takes a database lock for the duration, so two instances starting together do not
 // both migrate; the registry runs as one instance anyway (docs/deploy/production.md). A database a newer build
 // migrated is refused, untouched, with a non-zero exit (SchemaMigration).
-if (!app.Environment.IsEnvironment("Testing") && !await SchemaMigration.MigrateOrRefuseAsync(app.Services))
+if (!app.Environment.IsEnvironment("Testing") && !await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
     return 1;
 
 if (app.Environment.IsDevelopment())

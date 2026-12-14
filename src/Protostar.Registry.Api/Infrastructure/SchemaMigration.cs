@@ -1,44 +1,122 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace Protostar.Registry.Api.Infrastructure;
 
-/// <summary>Brings the database up to this build's schema at startup, or refuses a database a newer build migrated.</summary>
+/// <summary>What the registry does about its database schema when it starts: the <c>Database:Migrate</c> setting.</summary>
+public enum MigrationMode
+{
+    /// <summary>Apply pending migrations, then serve. The default.</summary>
+    Apply,
+
+    /// <summary>Serve only when no migration is pending; otherwise exit naming them. For a deployment that migrates as its own step.</summary>
+    Validate,
+
+    /// <summary>Do not look at the schema at all. For a deployment that manages it entirely elsewhere.</summary>
+    Off,
+}
+
+/// <summary>Brings the database up to this build's schema, checks it, or prints the SQL that would; and refuses a database a newer build migrated.</summary>
 /// <remarks>
 /// <para>
-/// EF Core applies the migrations it knows and ignores any others in the history table, so without this check an older
-/// build starts silently against a schema it does not understand: the operator rolled the image back but not the
-/// database. The check compares the history table with the migrations compiled into this build. A database that is
-/// behind (fewer migrations, all known) is the normal upgrade and is migrated forward; a database with a migration this
-/// build does not know is refused before anything is written, so the data stays as the newer build left it.
+/// EF Core applies the migrations it knows and ignores any others in the history table, so without the newer-schema
+/// check an older build starts silently against a schema it does not understand: the operator rolled the image back
+/// but not the database. Every mode but <see cref="MigrationMode.Off"/> compares the history table with the migrations
+/// compiled into this build first. A database that is behind (fewer migrations, all known) is the normal upgrade; a
+/// database with a migration this build does not know is refused before anything is written.
 /// </para>
 /// <para>
-/// It costs one read of the history table, which <c>MigrateAsync</c> makes anyway.
+/// The check costs one read of the history table, which <c>MigrateAsync</c> makes anyway. The script and the
+/// migration run in-process, so neither needs the .NET SDK or <c>dotnet ef</c> in the image.
 /// </para>
 /// </remarks>
 public static class SchemaMigration
 {
-    /// <summary>Applies this build's pending migrations, or logs why it will not and returns <see langword="false"/>.</summary>
-    /// <returns><see langword="false"/> when the database holds migrations this build does not know; nothing was changed.</returns>
-    public static async Task<bool> MigrateOrRefuseAsync(IServiceProvider services, CancellationToken cancellationToken = default)
+    /// <summary>The configuration key that selects the <see cref="MigrationMode"/>.</summary>
+    public const string ModeSetting = "Database:Migrate";
+
+    /// <summary>Reads <see cref="ModeSetting"/>: <c>apply</c> (or unset), <c>validate</c> or <c>off</c>, in any case.</summary>
+    /// <exception cref="InvalidOperationException">The setting holds anything else; the message names the three values.</exception>
+    public static MigrationMode ReadMode(IConfiguration configuration)
+    {
+        var value = configuration[ModeSetting];
+        return value?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "apply" => MigrationMode.Apply,
+            "validate" => MigrationMode.Validate,
+            "off" => MigrationMode.Off,
+            _ => throw new InvalidOperationException($"{ModeSetting} is '{value}'; it takes apply, validate or off."),
+        };
+    }
+
+    /// <summary>Prepares the schema before the registry serves, as <paramref name="mode"/> says, or logs why it will not.</summary>
+    /// <returns><see langword="false"/> when the registry must not start; nothing was changed.</returns>
+    public static async Task<bool> PrepareForStartAsync(IServiceProvider services, MigrationMode mode, CancellationToken cancellationToken = default)
+    {
+        if (mode == MigrationMode.Off)
+            return true;
+
+        await using var scope = services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<RegistryDbContext>().Database;
+        var logger = Logger(scope.ServiceProvider);
+        if (!await RefuseNewerSchemaAsync(database, logger, cancellationToken))
+            return false;
+
+        if (mode == MigrationMode.Apply)
+        {
+            await database.MigrateAsync(cancellationToken);
+            return true;
+        }
+
+        var pending = (await database.GetPendingMigrationsAsync(cancellationToken)).ToList();
+        if (pending.Count == 0)
+            return true;
+        logger.LogCritical(
+            "{Setting} is validate and the database is missing {Count} migration(s) this build needs: {Migrations}. Refusing to " +
+            "start, and nothing was changed. Apply them first (run this image with the argument migrate), or set {Setting} to apply.",
+            ModeSetting, pending.Count, string.Join(", ", pending), ModeSetting);
+        return false;
+    }
+
+    /// <summary>The <c>migrate</c> operator command: applies pending migrations and returns the exit code.</summary>
+    /// <remarks>It applies whatever <see cref="ModeSetting"/> says, because running it is the operator asking for exactly this.</remarks>
+    public static async Task<int> MigrateCommandAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
         await using var scope = services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<RegistryDbContext>().Database;
+        var logger = Logger(scope.ServiceProvider);
+        if (!await RefuseNewerSchemaAsync(database, logger, cancellationToken))
+            return 1;
 
-        var unknown = UnknownMigrations(database.GetMigrations(), await database.GetAppliedMigrationsAsync(cancellationToken));
-        if (unknown.Count > 0)
-        {
-            scope.ServiceProvider.GetRequiredService<ILoggerFactory>()
-                .CreateLogger(typeof(SchemaMigration).FullName!)
-                .LogCritical(
-                    "This database was migrated by a newer registry than this one ({Version}). It has {Count} migration(s) this " +
-                    "build does not know: {Migrations}. Refusing to start, and nothing was changed. Run the newer release " +
-                    "again, or restore the backup taken before updating to it (on a home server: ./registry.sh rollback).",
-                    ApiInfo.Version, unknown.Count, string.Join(", ", unknown));
-            return false;
-        }
-
+        var pending = (await database.GetPendingMigrationsAsync(cancellationToken)).ToList();
         await database.MigrateAsync(cancellationToken);
-        return true;
+        logger.LogInformation(
+            pending.Count == 0 ? "The database is up to date; nothing to apply." : "Applied {Count} migration(s): {Migrations}.",
+            pending.Count, string.Join(", ", pending));
+        return 0;
+    }
+
+    /// <summary>The <c>migrate --script</c> operator command: writes the SQL that would bring the database up to date, changing nothing.</summary>
+    /// <remarks>
+    /// The script is idempotent (each migration guarded by a check of the history table), so it is safe to run on the
+    /// database it was made from or one that moved on since. It starts from the last migration the database has, so a
+    /// reviewer reads only what would change; on an empty database it is the whole schema.
+    /// </remarks>
+    public static async Task<int> ScriptCommandAsync(IServiceProvider services, TextWriter output, CancellationToken cancellationToken = default)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<RegistryDbContext>().Database;
+        if (!await RefuseNewerSchemaAsync(database, Logger(scope.ServiceProvider), cancellationToken))
+            return 1;
+
+        var applied = (await database.GetAppliedMigrationsAsync(cancellationToken)).ToList();
+        var script = database.GetService<IMigrator>().GenerateScript(
+            fromMigration: applied.Count == 0 ? null : applied[^1],
+            options: MigrationsSqlGenerationOptions.Idempotent);
+        await output.WriteAsync(script);
+        await output.FlushAsync(cancellationToken);
+        return 0;
     }
 
     /// <summary>The applied migrations, in history order, that are not among this build's.</summary>
@@ -48,4 +126,21 @@ public static class SchemaMigration
         var known = thisBuild.ToHashSet(StringComparer.Ordinal);
         return applied.Where(migration => !known.Contains(migration)).ToList();
     }
+
+    // Logs the refusal and returns false when the database holds migrations this build does not know.
+    private static async Task<bool> RefuseNewerSchemaAsync(DatabaseFacade database, ILogger logger, CancellationToken cancellationToken)
+    {
+        var unknown = UnknownMigrations(database.GetMigrations(), await database.GetAppliedMigrationsAsync(cancellationToken));
+        if (unknown.Count == 0)
+            return true;
+        logger.LogCritical(
+            "This database was migrated by a newer registry than this one ({Version}). It has {Count} migration(s) this " +
+            "build does not know: {Migrations}. Refusing to start, and nothing was changed. Run the newer release " +
+            "again, or restore the backup taken before updating to it (on a home server: ./registry.sh rollback).",
+            ApiInfo.Version, unknown.Count, string.Join(", ", unknown));
+        return false;
+    }
+
+    private static ILogger Logger(IServiceProvider services) =>
+        services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SchemaMigration).FullName!);
 }
