@@ -98,10 +98,11 @@ public sealed class RegistryUser
     }
 
     /// <summary>Registers a second machine of this user, other than <see cref="EnsureMachineAsync"/>'s, and returns it.</summary>
-    public async Task<Guid> RegisterAnotherMachineAsync()
+    /// <param name="operatingSystem">The system it runs, as the CLI names it.</param>
+    public async Task<Guid> RegisterAnotherMachineAsync(string operatingSystem = "linux")
     {
         var id = Guid.NewGuid();
-        var response = await Http.PutAsJsonAsync($"/v1/machines/{id}", new { name = $"{Login}-desktop", operatingSystem = "linux" });
+        var response = await Http.PutAsJsonAsync($"/v1/machines/{id}", new { name = $"{Login}-desktop", operatingSystem });
         Assert.True(response.IsSuccessStatusCode, $"Registering {Login}'s other machine answered {(int)response.StatusCode}.");
         return id;
     }

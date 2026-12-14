@@ -65,6 +65,7 @@ public sealed class CapabilitySteps
             ["config-snapshots"] = UseConfigSnapshotsAsync,
             ["memory-stand-in"] = UseMemoryStandInAsync,
             ["mcp-endpoint"] = UseMcpEndpointAsync,
+            ["config-diff"] = UseConfigDiffAsync,
         };
     }
 
@@ -478,6 +479,16 @@ public sealed class CapabilitySteps
         var files = (await user.GetJsonAsync($"/v1/memory/{projectId}"))["files"]!.AsArray();
         Assert.NotNull(files.Single(f => f!["path"]!.GetValue<string>() == "notes.md")!["deletedAt"]);
         Assert.True(files.Single(f => f!["path"]!.GetValue<string>() == "secret.md")!["erased"]!.GetValue<bool>());
+    }
+
+    private static async Task UseConfigDiffAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSnapshotAsync(MachineSnapshotSteps.Document("opus")), HttpStatusCode.Created);
+        var machine = await user.EnsureMachineAsync();
+        var diff = await AssertStatusAsync(
+            ConfigurationDiffSteps.DiffAsync(user, ConfigurationDiffSteps.Stored(machine), ConfigurationDiffSteps.Sent(machine, MachineSnapshotSteps.Document("sonnet"))),
+            HttpStatusCode.OK);
+        Assert.Equal("changed", Assert.Single(diff["entries"]!.AsArray())!["change"]!.GetValue<string>());
     }
 
     private static async Task UseMemoryStandInAsync(RegistryUser user)

@@ -56,7 +56,8 @@ public sealed record ConfigurationDiff(int Equal, IReadOnlyList<EntryDifference>
         return new ConfigurationDiff(equal, differences);
     }
 
-    private sealed record SideEntry(JsonObject Entry, byte[]? Content);
+    // Raw is the stored bytes, to tell text from binary; Shown is the redacted bytes a line diff is made of.
+    private sealed record SideEntry(JsonObject Entry, byte[]? Raw, byte[]? Shown);
 
     // Each entry as shown (redacted, without its base64 content), with a file's redacted bytes beside it.
     private static Dictionary<string, SideEntry> SideEntries(ConfigurationDiffSide side)
@@ -65,11 +66,12 @@ public sealed record ConfigurationDiff(int Equal, IReadOnlyList<EntryDifference>
         var entries = new Dictionary<string, SideEntry>(StringComparer.Ordinal);
         foreach (var entry in json["entries"]!.AsArray().OfType<JsonObject>())
         {
-            byte[]? content = null;
+            var key = entry["key"]!.GetValue<string>();
+            byte[]? shown = null;
             if (entry["content"] is JsonValue base64 && base64.TryGetValue<string>(out var text))
-                content = Convert.FromBase64String(text);
+                shown = Convert.FromBase64String(text);
             entry.Remove("content");
-            entries[entry["key"]!.GetValue<string>()] = new SideEntry(entry, content);
+            entries[key] = new SideEntry(entry, side.Files.GetValueOrDefault(key), shown);
         }
 
         return entries;
@@ -89,16 +91,22 @@ public sealed record ConfigurationDiff(int Equal, IReadOnlyList<EntryDifference>
 
     private static string? TextDiffOf(string key, SideEntry? left, SideEntry? right)
     {
-        if (left?.Content is not { } a || right?.Content is not { } b || a.Length > MaxTextDiffBytes || b.Length > MaxTextDiffBytes)
+        if (left is not { Raw: { } a, Shown: { } shownLeft } || right is not { Raw: { } b, Shown: { } shownRight }
+            || a.Length > MaxTextDiffBytes || b.Length > MaxTextDiffBytes || !IsText(a) || !IsText(b))
             return null;
-        var strict = new UTF8Encoding(false, throwOnInvalidBytes: true);
+        return TextDiff.Unified(Encoding.UTF8.GetString(shownLeft), Encoding.UTF8.GetString(shownRight), $"left/{key}", $"right/{key}");
+    }
+
+    private static bool IsText(byte[] bytes)
+    {
         try
         {
-            return TextDiff.Unified(strict.GetString(a), strict.GetString(b), $"left/{key}", $"right/{key}");
+            _ = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes);
+            return !bytes.Contains((byte)0);
         }
         catch (DecoderFallbackException)
         {
-            return null;
+            return false;
         }
     }
 }
