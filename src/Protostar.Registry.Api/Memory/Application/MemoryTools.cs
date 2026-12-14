@@ -25,7 +25,7 @@ public sealed class MemoryTools
 
     [McpServerTool(Name = "list_memory", Title = "List memory", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("List the memory files the developer's agents keep, for every project that has memory or for one, without content: each project " +
-        "with its files, and each file with its versions (newest first: version, the machineId that wrote it, createdAt) and which " +
+        "with its files, and each file with its id, its versions (newest first: version, the machineId that wrote it, createdAt) and which " +
         "machine's copy holds which version (copies: machineName, folder, version, deleted). Read a file with get_memory.")]
     public async Task<CallToolResult> ListMemoryAsync(
         RequestContext<CallToolRequestParams> context,
@@ -55,24 +55,26 @@ public sealed class MemoryTools
         WriteResult.From(await _writes.CreateAsync(McpEndpoint.Caller(context), project, path, content, cancellationToken), Problems, "path");
 
     [McpServerTool(Name = "edit_memory", Title = "Edit a memory file", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Edit one memory file, making a new version written by this token's machine. Give base_version (the version get_memory showed) " +
+    [Description("Edit one memory file, making a new version written by this token's machine. Name it by id, or by project and path. Give base_version (the version get_memory showed) " +
         "and edits: replacements, each old_text found exactly once in the text get_memory returned. Secrets you saw as [redacted:...] are kept as " +
         "they are stored: an old_text may not cover a marker, and new text may not contain [redacted:. content replaces the whole file instead, " +
         "only when it holds no redacted secret. Refused when the file changed since base_version: read it again.")]
     public async Task<CallToolResult> EditMemoryAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("The project: its id, or text in its name.")] string project,
-        [Description("The file's path in the project's memory folder, as get_memory shows it.")] string path,
         [Description("The version the edit was made on, from get_memory.")] int base_version,
+        [Description("The project: its id, or text in its name. Not given with id.")] string? project = null,
+        [Description("The file's path in the project's memory folder, as get_memory shows it. Not given with id.")] string? path = null,
         [Description("Replacements, each { old_text, new_text }, all matched in the text as read. Not given with content.")] IReadOnlyList<EditArgument>? edits = null,
         [Description("The whole new text. Only for a file with no [redacted:...] marker. Not given with edits.")] string? content = null,
+        [Description("The file's id, as list_memory and get_memory show it, instead of project and path.")] string? id = null,
         CancellationToken cancellationToken = default) =>
         WriteResult.From(
-            await _writes.EditAsync(McpEndpoint.Caller(context), project, path, base_version, WriteResult.Replacements(edits), content, cancellationToken),
+            await _writes.EditAsync(McpEndpoint.Caller(context), project, path, base_version, WriteResult.Replacements(edits), content, cancellationToken, id),
             Problems, "path");
 
     private static JsonNode FileRecord(MemoryFileView file) => new JsonObject
     {
+        ["id"] = file.Id,
         ["path"] = file.Path,
         ["deleted"] = file.DeletedAt is null ? null : true,
         ["erased"] = file.Erased ? true : null,
@@ -89,16 +91,17 @@ public sealed class MemoryTools
 
     [McpServerTool(Name = "get_memory", Title = "Read memory", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read the memory files the developer's agents keep about a project, as the registry has them now, with secrets redacted: each " +
-        "file's path, version, the machine that wrote it and its content. Without path, every file of the project; files that do not fit are " +
+        "file's id, path, version, the machine that wrote it and its content. Name one file by id instead of project and path. Without path, every file of the project; files that do not fit are " +
         "listed under omitted, to read one at a time with path. To change a file, pass its version to edit_memory as base_version.")]
     public async Task<CallToolResult> GetMemoryAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("The project: its id, or text in its name. search and list_sessions show projects.")] string project,
+        [Description("The project: its id, or text in its name. search and list_sessions show projects. Not given with id.")] string? project = null,
         [Description("Only this file, by its path in the project's memory folder (for example MEMORY.md).")] string? path = null,
-        [Description("That file's version to read, which needs path. The current one when left out.")] int? version = null,
+        [Description("That file's version to read, which needs path or id. The current one when left out.")] int? version = null,
+        [Description("One file by its id, as list_memory shows it, instead of project and path.")] string? id = null,
         CancellationToken cancellationToken = default)
     {
-        var read = await _memory.ReadAsync(McpEndpoint.Caller(context), project, path, version, cancellationToken);
+        var read = await _memory.ReadAsync(McpEndpoint.Caller(context), project, path, version, cancellationToken, id);
         return read.Outcome == MemoryReadOutcome.Found ? ToolResult.Ok(Record(read.Content!, ToolResult.MaxChars)) : Refusal(read);
     }
 
@@ -125,7 +128,7 @@ public sealed class MemoryTools
         var used = ToolResult.EnvelopeChars;
         foreach (var file in content.Files)
         {
-            var record = new JsonObject { ["path"] = file.Path, ["version"] = file.Version, ["machineId"] = file.MachineId };
+            var record = new JsonObject { ["id"] = file.Id, ["path"] = file.Path, ["version"] = file.Version, ["machineId"] = file.MachineId };
             if (file.MachineName is { } machine)
                 record["machineName"] = machine;
             if (file.DeletedEverywhere)

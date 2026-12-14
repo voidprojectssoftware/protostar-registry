@@ -111,9 +111,29 @@ public static class MemoryEndpoints
         a `400` with `{{SessionProblemTypes.UnknownMachine}}` means `machineId` is not registered.
         """;
 
+    private static readonly string GetFileDescription =
+        $$"""
+        One memory file by its id: its project, path, versions and each machine's copy, as `GET /v1/memory/{projectId}`
+        lists them. With `content=true`, also `content`: the current version's bytes, as `GET .../content?path=` serves
+        them; with `version`, that version's; with `redacted=true`, redacted. An erased file is answered with no content.
+
+        Every memory file has an id that never changes while it exists (ADR 0009): a rename of its project, a move from a
+        stand-in to the real project, an erase and a create again all keep it. When a stand-in is replaced and its file is
+        taken into the real project's file at the same path, the absorbed file's id keeps finding the file it was taken
+        into. The answer's `id` is then that file's own id, not the one asked for, so a client can tell it was redirected
+        and record the new one.
+
+        A `404` with problem `type` `{{MemoryProblemTypes.UnknownFile}}` means no file of yours has that id, or it has no
+        such version.
+        """;
+
     public static void MapMemoryEndpoints(this WebApplication app)
     {
-        var memory = app.MapGroup("/v1/memory").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery().WithTags(ApiTags.Memory);
+        // The singular routes predate the plural naming rule (ADR 0009). They stay, unchanged, for clients that use them,
+        // and are marked deprecated; new routes go under /v1/memories.
+        var memory = app.MapGroup("/v1/memory").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery().WithTags(ApiTags.Memory)
+            .Deprecated("Memory routes are moving to the plural `/v1/memories` (ADR 0009). A project's files are at `GET /v1/memories?projectId=` and one file at `/v1/memories/{id}`; this route keeps working until a new API major, and gets a plural replacement when it next changes.");
+        var memories = app.MapGroup("/v1/memories").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery().WithTags(ApiTags.Memory);
 
         memory.MapPost("", PushAsync)
             .WithName("PushMemory")
@@ -147,6 +167,40 @@ public static class MemoryEndpoints
             .Produces<MemoryPulledResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound);
+        memories.MapGet("", ListFilesByQueryAsync)
+            .AllowReadOnlyTokens()
+            .WithName("ListMemories")
+            .WithSummary("List a project's memory files")
+            .WithDescription($"As `GET /v1/memory/{{projectId}}`: every memory file of the project, each with its `id`, versions and copies. `projectId` is required. A `404` with problem `type` `{MemoryProblemTypes.UnknownProject}` means the project is not yours or does not exist.")
+            .Produces<MemoryProjectFilesResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+        memories.MapGet("/{id:guid}", GetFileAsync)
+            .AllowReadOnlyTokens()
+            .WithName("GetMemoryFile")
+            .WithSummary("Read one memory file by its id")
+            .WithDescription(GetFileDescription)
+            .Produces<MemoryFileResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+        memories.MapPut("/{id:guid}", WriteByIdAsync)
+            .WithName("WriteMemoryFileById")
+            .WithSummary("Create again or edit one memory file by its id")
+            .WithDescription("As `PUT /v1/memory/{projectId}/files`, for the file the id names, at its project and path; the body has no `path`. " +
+                $"An id no file of yours has, its own or absorbed, is `404` with `{MemoryProblemTypes.UnknownFile}`.")
+            .WithMetadata(new RequestSizeLimitAttribute((MemoryFileSizePolicy.MaxBytes * 4 / 3) + (64 * 1024)))
+            .Produces<MemoryWriteResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
+        memories.MapDelete("/{id:guid}", DeleteByIdAsync)
+            .WithName("DeleteMemoryFileById")
+            .WithSummary("Delete one memory file by its id, keeping or erasing its versions")
+            .WithDescription("As `DELETE /v1/memory/{projectId}/files`, for the file the id names. An erased file keeps its id. " +
+                $"An id no file of yours has is `404` with `{MemoryProblemTypes.UnknownFile}`. A read-only access token is refused.")
+            .Produces<MemoryDeleteResponse>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
         memory.MapGet("", ListProjectsAsync)
             .AllowReadOnlyTokens()
             .WithName("ListMemoryProjects")
@@ -170,6 +224,45 @@ public static class MemoryEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
     }
 
+    private static async Task<IResult> GetFileAsync(
+        [Description("The file's id, as a listing, a download or a push answer gives it.")] Guid id,
+        [Description("`true` to include the content of the current version.")] bool? content,
+        [Description("This version's content instead; implies `content`.")] int? version,
+        [Description("`true` to redact known secrets from the content.")] bool? redacted,
+        ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await service.GetFileAsync(caller, id, content ?? false, version, redacted ?? false, cancellationToken);
+        return result.Failure switch
+        {
+            MemoryFailure.None => Results.Ok(MemoryFileResponse.From(result.Value!)),
+            MemoryFailure.UnknownFile => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: MemoryProblemTypes.UnknownFile),
+            _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
+        };
+    }
+
+    private static async Task<IResult> WriteByIdAsync(
+        [Description("The file's id.")] Guid id, MemoryFileWriteRequest request, ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        return WriteOutcome(await service.WriteByIdAsync(caller, id, request, cancellationToken));
+    }
+
+    private static async Task<IResult> DeleteByIdAsync(
+        [Description("The file's id.")] Guid id,
+        [Description("`true` to erase every version for good; `false` (the default) to keep them.")] bool? allVersions,
+        ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        return DeleteOutcome(await service.DeleteByIdAsync(caller, id, allVersions ?? false, cancellationToken));
+    }
+
     private static async Task<IResult> WriteAsync(
         [Description("The project, as `GET /v1/memory` or `POST /v1/projects/resolve` gives it.")] Guid projectId,
         MemoryWriteRequest request, ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
@@ -177,8 +270,11 @@ public static class MemoryEndpoints
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await service.WriteAsync(caller, projectId, request, cancellationToken);
-        return result.Failure switch
+        return WriteOutcome(await service.WriteAsync(caller, projectId, request, cancellationToken));
+    }
+
+    private static IResult WriteOutcome(MemoryResult<MemoryWriteResult> result) =>
+        result.Failure switch
         {
             MemoryFailure.None => Results.Ok(MemoryWriteResponse.From(result.Value!)),
             MemoryFailure.UnknownMachine => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message, type: SessionProblemTypes.UnknownMachine),
@@ -192,7 +288,6 @@ public static class MemoryEndpoints
                 extensions: new Dictionary<string, object?> { ["currentVersion"] = result.CurrentVersion }),
             _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
         };
-    }
 
     private static async Task<IResult> DeleteAsync(
         [Description("The project, as `GET /v1/memory` or `POST /v1/projects/resolve` gives it.")] Guid projectId,
@@ -203,15 +298,17 @@ public static class MemoryEndpoints
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var result = await service.DeleteAsync(caller, projectId, path, allVersions ?? false, cancellationToken);
-        return result.Failure switch
+        return DeleteOutcome(await service.DeleteAsync(caller, projectId, path, allVersions ?? false, cancellationToken));
+    }
+
+    private static IResult DeleteOutcome(MemoryResult<MemoryDeleteResult> result) =>
+        result.Failure switch
         {
             MemoryFailure.None => Results.Ok(MemoryDeleteResponse.From(result.Value!)),
             MemoryFailure.UnknownProject => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: MemoryProblemTypes.UnknownProject),
             MemoryFailure.UnknownFile => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: MemoryProblemTypes.UnknownFile),
             _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
         };
-    }
 
     private static async Task<IResult> PushAsync(MemoryPushRequest request, ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
     {
@@ -253,6 +350,13 @@ public static class MemoryEndpoints
         var projects = await service.ListProjectsAsync(caller, cancellationToken);
         return Results.Ok(projects.Select(MemoryProjectResponse.From).ToArray());
     }
+
+    private static Task<IResult> ListFilesByQueryAsync(
+        [Description("The project, as `GET /v1/memory` or `protostar project` shows it. Required.")] Guid? projectId,
+        ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken) =>
+        projectId is { } project
+            ? ListFilesAsync(project, user, service, cancellationToken)
+            : Task.FromResult(Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "projectId is required: the project whose memory files to list."));
 
     private static async Task<IResult> ListFilesAsync(
         [Description("The project, as `GET /v1/memory` or `protostar project` shows it.")] Guid projectId,
@@ -316,9 +420,10 @@ public static class MemoryProblemTypes
 /// <param name="Path">The file's path.</param>
 /// <param name="Change">`created`, `versioned`, or `unchanged`.</param>
 /// <param name="Version">The file's current version after the write.</param>
-public sealed record MemoryWriteResponse(Guid ProjectId, string ProjectName, string Path, MemoryFileChange Change, int Version)
+/// <param name="Id">The file's id (ADR 0009).</param>
+public sealed record MemoryWriteResponse(Guid ProjectId, string ProjectName, string Path, MemoryFileChange Change, int Version, Guid Id)
 {
-    internal static MemoryWriteResponse From(MemoryWriteResult r) => new(r.ProjectId, r.ProjectName, r.Path, r.Change, r.Version);
+    internal static MemoryWriteResponse From(MemoryWriteResult r) => new(r.ProjectId, r.ProjectName, r.Path, r.Change, r.Version, r.Id);
 }
 
 /// <summary>What a memory delete did.</summary>
@@ -327,9 +432,10 @@ public sealed record MemoryWriteResponse(Guid ProjectId, string ProjectName, str
 /// <param name="Path">The file's path.</param>
 /// <param name="Change">`deleted` (versions kept), `erased` (every version removed), or `unchanged` (it already was).</param>
 /// <param name="Versions">How many versions the file keeps after a delete, or how many were erased.</param>
-public sealed record MemoryDeleteResponse(Guid ProjectId, string ProjectName, string Path, MemoryFileChange Change, int Versions)
+/// <param name="Id">The file's id, which an erased file keeps (ADR 0009).</param>
+public sealed record MemoryDeleteResponse(Guid ProjectId, string ProjectName, string Path, MemoryFileChange Change, int Versions, Guid Id)
 {
-    internal static MemoryDeleteResponse From(MemoryDeleteResult r) => new(r.ProjectId, r.ProjectName, r.Path, r.Change, r.Versions);
+    internal static MemoryDeleteResponse From(MemoryDeleteResult r) => new(r.ProjectId, r.ProjectName, r.Path, r.Change, r.Versions, r.Id);
 }
 
 /// <summary>What a memory push did.</summary>
@@ -340,14 +446,15 @@ public sealed record MemoryDeleteResponse(Guid ProjectId, string ProjectName, st
 public sealed record MemoryPushResponse(Guid ProjectId, string ProjectName, string Folder, IReadOnlyList<MemoryFileOutcomeResponse> Files)
 {
     internal static MemoryPushResponse From(MemoryPushResult r) =>
-        new(r.ProjectId, r.ProjectName, r.Folder, r.Files.Select(f => new MemoryFileOutcomeResponse(f.Path, f.Change, f.Version)).ToList());
+        new(r.ProjectId, r.ProjectName, r.Folder, r.Files.Select(f => new MemoryFileOutcomeResponse(f.Path, f.Change, f.Version, f.Id)).ToList());
 }
 
 /// <summary>One file's outcome.</summary>
 /// <param name="Path">The file's path.</param>
 /// <param name="Change">`created`, `versioned`, `unchanged`, `markedDeleted`, `unknown` (a deletion of a path the registry has no file for), or `erased` (the file or this content was erased; nothing recorded).</param>
 /// <param name="Version">The version this machine's copy now points at; absent for `unknown` and `erased`.</param>
-public sealed record MemoryFileOutcomeResponse(string Path, MemoryFileChange Change, int? Version);
+/// <param name="Id">The file's id (ADR 0009); absent for `unknown`.</param>
+public sealed record MemoryFileOutcomeResponse(string Path, MemoryFileChange Change, int? Version, Guid? Id);
 
 /// <summary>What recording a pull did.</summary>
 /// <param name="ProjectId">The project.</param>
@@ -357,14 +464,15 @@ public sealed record MemoryFileOutcomeResponse(string Path, MemoryFileChange Cha
 public sealed record MemoryPulledResponse(Guid ProjectId, string ProjectName, string Folder, IReadOnlyList<MemoryPulledOutcomeResponse> Files)
 {
     internal static MemoryPulledResponse From(MemoryPulledResult r) =>
-        new(r.ProjectId, r.ProjectName, r.Folder, r.Files.Select(f => new MemoryPulledOutcomeResponse(f.Path, f.Change, f.Version)).ToList());
+        new(r.ProjectId, r.ProjectName, r.Folder, r.Files.Select(f => new MemoryPulledOutcomeResponse(f.Path, f.Change, f.Version, f.Id)).ToList());
 }
 
 /// <summary>One reported file's outcome.</summary>
 /// <param name="Path">The file's path.</param>
 /// <param name="Change">`recorded`, `unchanged`, `notCurrent` or `unknown`.</param>
 /// <param name="Version">The version reported.</param>
-public sealed record MemoryPulledOutcomeResponse(string Path, MemoryPulledChange Change, int Version);
+/// <param name="Id">The file's id (ADR 0009); absent for `unknown`.</param>
+public sealed record MemoryPulledOutcomeResponse(string Path, MemoryPulledChange Change, int Version, Guid? Id);
 
 /// <summary>A project that has memory.</summary>
 /// <param name="ProjectId">The project.</param>
@@ -389,4 +497,23 @@ public sealed record MemoryProjectFilesResponse(Guid ProjectId, string ProjectNa
 public sealed record MemoryProjectContentResponse(Guid ProjectId, string ProjectName, IReadOnlyList<MemoryFileContent> Files)
 {
     internal static MemoryProjectContentResponse From(MemoryProjectContent c) => new(c.ProjectId, c.ProjectName, c.Files);
+}
+
+/// <summary>One memory file found by id: where it is filed, its versions and copies, and the content asked for.</summary>
+/// <param name="Id">The file's own id. It differs from the id in the request when that one was absorbed into this file (ADR 0009).</param>
+/// <param name="ProjectId">The project the file is filed under now.</param>
+/// <param name="ProjectName">Its display name.</param>
+/// <param name="Path">The file's path in the memory folder.</param>
+/// <param name="Versions">Every version, oldest first, without content.</param>
+/// <param name="Copies">Each machine's copy: the version it holds, and when it was deleted there.</param>
+/// <param name="UpdatedAt">When a version was added or a copy changed.</param>
+/// <param name="DeletedAt">When the file was deleted for every machine; absent while it is not.</param>
+/// <param name="Erased">Whether every version was erased.</param>
+/// <param name="Content">The version read, with <c>content=true</c> or <c>version</c>; absent otherwise, and for an erased file.</param>
+public sealed record MemoryFileResponse(
+    Guid Id, Guid ProjectId, string ProjectName, string Path, IReadOnlyList<MemoryVersionView> Versions, IReadOnlyList<MemoryCopyView> Copies,
+    DateTimeOffset UpdatedAt, DateTimeOffset? DeletedAt, bool Erased, MemoryFileContent? Content)
+{
+    internal static MemoryFileResponse From(MemoryFileDetail d) =>
+        new(d.File.Id, d.ProjectId, d.ProjectName, d.File.Path, d.File.Versions, d.File.Copies, d.File.UpdatedAt, d.File.DeletedAt, d.File.Erased, d.Content);
 }

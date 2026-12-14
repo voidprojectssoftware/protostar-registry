@@ -110,6 +110,17 @@ public static class OpenApiExtensions
             return Task.CompletedTask;
         });
 
+    /// <summary>Marks every operation of <paramref name="builder"/> deprecated, adding <paramref name="replacement"/> to its description.</summary>
+    /// <remarks>For a route that keeps working for older clients while a newer one replaces it.</remarks>
+    public static TBuilder Deprecated<TBuilder>(this TBuilder builder, string replacement)
+        where TBuilder : IEndpointConventionBuilder =>
+        builder.AddOpenApiOperationTransformer((operation, _, _) =>
+        {
+            operation.Deprecated = true;
+            operation.Description = $"**Deprecated.** {replacement}\n\n{operation.Description}";
+            return Task.CompletedTask;
+        });
+
     /// <summary>Replaces the generic description of the <paramref name="statusCode"/> response with <paramref name="description"/>.</summary>
     public static RouteHandlerBuilder WithResponseDescription(this RouteHandlerBuilder builder, int statusCode, string description) =>
         builder.AddOpenApiOperationTransformer((operation, _, _) =>

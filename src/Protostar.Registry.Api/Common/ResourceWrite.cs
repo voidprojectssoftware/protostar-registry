@@ -57,7 +57,8 @@ public enum WriteFailure
 /// <param name="ProjectName">That project's name.</param>
 /// <param name="Version">The current version after the write.</param>
 /// <param name="Change"><c>created</c>, <c>versioned</c> (a new version of an existing item), <c>unchanged</c> or <c>renamed</c>.</param>
-public sealed record Written(string Name, Guid? ProjectId, string? ProjectName, int Version, string Change);
+/// <param name="Id">The item's own id (ADR 0009), for a resource that serves one yet: memory files; <c>null</c> otherwise.</param>
+public sealed record Written(string Name, Guid? ProjectId, string? ProjectName, int Version, string Change, Guid? Id = null);
 
 /// <summary>A write's outcome: <see cref="Written"/>, or why nothing was stored.</summary>
 public sealed record ResourceWrite

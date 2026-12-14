@@ -36,6 +36,8 @@ Feature: Memory nobody can place is backed up under a stand-in project
     And the laptop's copy of "MEMORY.md" there is filed by "/home/alice/src/zoe" at version 2
     And the laptop's copy of "port.md" there is filed by "/home/alice/src/zoe" at version 1
     And searching alice's memory for "zanzibar" finds "MEMORY.md" under the repo's project
+    And the stand-in's "port.md" kept its id, which reads it under the repo's project
+    And the stand-in's "MEMORY.md" kept its id, which reads it under the repo's project
 
   Scenario: A MEMORY.md the real project already has keeps both histories in one file
     Given alice's desktop has backed up "MEMORY.md" reading "shared start", then "desktop line", from the checkout "/home/alice/work/zoe"
@@ -51,6 +53,8 @@ Feature: Memory nobody can place is backed up under a stand-in project
     And the desktop's copy of "MEMORY.md" there is filed by "/home/alice/work/zoe" at version 2
     And the laptop's copy of "MEMORY.md" there is filed by "/home/alice/src/zoe" at version 3
     And downloading the repo's memory serves "MEMORY.md" at version 3, the copy changed last
+    And the stand-in's "MEMORY.md" id reads the repo's "MEMORY.md", which answers with its own id
+    And writing to the stand-in's "MEMORY.md" id on version 3 versions the repo's "MEMORY.md"
 
   Scenario: A push that names neither facts nor a usable harness folder is refused
     When alice's laptop backs up "MEMORY.md" with neither facts nor a harness folder

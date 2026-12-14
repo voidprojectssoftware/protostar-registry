@@ -40,7 +40,9 @@ public static class SnapshotEndpoints
         Compares two configuration documents entry by entry and stores nothing. Each of `left` and `right` is a `machineId` of the
         caller's, with either an optional `version` (that machine's stored snapshot, the current version when left out) or a
         `document` sent as a push sends it (that machine's setup as it is now), with `operatingSystem` for a machine that is not
-        registered, such as a read-only token's. A sent document is checked as a push is,
+        registered, such as a read-only token's; or a `configuration`, one of the caller's named configurations by name, with an
+        optional `version` (capability `configurations`). A configuration side answers with `configuration` and no `machineId`;
+        its `operatingSystem` is that of the machine it was copied from, or `unknown`. A sent document is checked as a push is,
         refused the same way (400 `{{ConfigurationProblemTypes.Secret}}`, 413), and never stored. `harness` defaults to
         `{{DefaultHarness}}`.
 
@@ -52,7 +54,8 @@ public static class SnapshotEndpoints
         `side`, what in that side's value is tied to its machine compared with the other: a path outside the home folder, a
         Windows drive path, a shell script against a Windows machine, a PowerShell script against any other.
 
-        404 `{{ConfigurationProblemTypes.UnknownSnapshot}}` when a side names a snapshot or version the caller does not have; 400
+        404 `{{ConfigurationProblemTypes.UnknownSnapshot}}` when a side names a snapshot or version the caller does not have, 404
+        `{{ConfigurationProblemTypes.UnknownConfiguration}}` when it names such a configuration; 400
         `{{SessionProblemTypes.UnknownMachine}}` when a sent document's machine is not registered and no `operatingSystem` is sent.
         """;
 
@@ -204,6 +207,8 @@ public static class SnapshotEndpoints
         {
             ConfigurationDiffError.UnknownSnapshot =>
                 Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: ConfigurationProblemTypes.UnknownSnapshot),
+            ConfigurationDiffError.UnknownConfiguration =>
+                Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Message, type: ConfigurationProblemTypes.UnknownConfiguration),
             ConfigurationDiffError.UnknownMachine =>
                 Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message, type: SessionProblemTypes.UnknownMachine),
             ConfigurationDiffError.Secret => Results.Problem(
@@ -217,10 +222,10 @@ public static class SnapshotEndpoints
         };
 
         static ConfigurationDiffRequestSide? Side(ConfigurationDiffSideRequest? side) =>
-            side is null ? null : new ConfigurationDiffRequestSide(side.MachineId, side.Version, side.Document, side.OperatingSystem);
+            side is null ? null : new ConfigurationDiffRequestSide(side.MachineId, side.Version, side.Document, side.OperatingSystem, side.Configuration);
 
         static ConfigurationDiffSideResponse SideResponse(ConfigurationDiffSideDescription side) =>
-            new(side.MachineId, side.MachineName, side.OperatingSystem, side.Version);
+            new(side.MachineId, side.MachineName, side.OperatingSystem, side.Version, side.Configuration);
     }
 
     private static async Task<IResult> DeleteAsync(
@@ -250,6 +255,21 @@ public static class ConfigurationProblemTypes
 
     /// <summary>A read or delete named a snapshot, or a version of one, the caller does not have (404).</summary>
     public const string UnknownSnapshot = "https://protostar.dev/problems/unknown-snapshot";
+
+    /// <summary>A read, rename, delete or diff named a configuration, or a version of one, the caller does not have (404).</summary>
+    public const string UnknownConfiguration = "https://protostar.dev/problems/unknown-configuration";
+
+    /// <summary>A configuration push named a base version that is not the current one (409); carries <c>currentVersion</c>.</summary>
+    public const string StaleVersion = "https://protostar.dev/problems/stale-configuration-version";
+
+    /// <summary>A configuration push was based on a version of a configuration deleted since (409); carries <c>lastVersion</c>.</summary>
+    public const string Deleted = "https://protostar.dev/problems/configuration-deleted";
+
+    /// <summary>A configuration push was based on a version of a configuration renamed since (409); carries <c>lastVersion</c> and <c>renamedTo</c>.</summary>
+    public const string Renamed = "https://protostar.dev/problems/configuration-renamed";
+
+    /// <summary>A rename named a configuration the caller already has (409).</summary>
+    public const string NameTaken = "https://protostar.dev/problems/configuration-name-taken";
 }
 
 /// <summary>The JSON body of a snapshot push.</summary>
@@ -276,15 +296,16 @@ public sealed record SnapshotContentResponse(
 /// <summary>The JSON body of a diff: two sides and the harness.</summary>
 public sealed record ConfigurationDiffRequest(string? Harness, ConfigurationDiffSideRequest? Left, ConfigurationDiffSideRequest? Right);
 
-/// <summary>One side of a diff: a machine, with a stored <c>version</c> or a <c>document</c> as it is now.</summary>
-public sealed record ConfigurationDiffSideRequest(Guid? MachineId, int? Version, JsonNode? Document, string? OperatingSystem);
+/// <summary>One side of a diff: a machine, with a stored <c>version</c> or a <c>document</c> as it is now; or a named <c>configuration</c> with an optional <c>version</c>.</summary>
+public sealed record ConfigurationDiffSideRequest(Guid? MachineId, int? Version, JsonNode? Document, string? OperatingSystem, string? Configuration = null);
 
 /// <summary>The JSON shape returned by a diff.</summary>
 public sealed record ConfigurationDiffResponse(
     string Harness, ConfigurationDiffSideResponse Left, ConfigurationDiffSideResponse Right, int Equal, IReadOnlyList<EntryDifferenceResponse> Entries);
 
 /// <summary>A side of a diff; <c>version</c> is <c>null</c> for a document sent as it is now.</summary>
-public sealed record ConfigurationDiffSideResponse(Guid MachineId, string MachineName, string OperatingSystem, int? Version);
+/// <remarks><c>MachineId</c> and <c>MachineName</c> are null for a named configuration, which <c>Configuration</c> names.</remarks>
+public sealed record ConfigurationDiffSideResponse(Guid? MachineId, string? MachineName, string OperatingSystem, int? Version, string? Configuration);
 
 /// <summary>One entry that is on one side only, or differs.</summary>
 public sealed record EntryDifferenceResponse(

@@ -245,6 +245,27 @@ internal static class ApiCapabilities
     /// </summary>
     public const string ClientConsents = "client-consents";
 
+    /// <summary>
+    /// Every memory file has an <c>id</c> that never changes while it exists (ADR 0009), in every memory answer: the file listing,
+    /// the content download, push, write, delete and pulled outcomes. <c>GET</c>, <c>PUT</c> and <c>DELETE /v1/memories/{id}</c>
+    /// read, write and delete one file by it, as the project and path routes do, and <c>GET /v1/memories?projectId=</c> lists a project's files. An id absorbed when a stand-in was replaced still
+    /// finds the file it was taken into, which answers with its own <c>id</c>.
+    /// </summary>
+    public const string MemoryFileIds = "memory-file-ids";
+
+    /// <summary>
+    /// Named configurations (ADR 0004, protostar-cli#214): a harness setup under a name, such as <c>global</c>, that belongs to no
+    /// machine. <c>POST /v1/configurations</c> with <c>name</c>, a required <c>baseVersion</c> (0 to create) and either a
+    /// <c>document</c> or <c>fromMachine</c> (copy a stored snapshot) answers <c>201</c> or <c>200 unchanged</c>; a stale base is
+    /// <c>409 stale-configuration-version</c> with <c>currentVersion</c>, and a base from a name deleted or renamed away is
+    /// <c>409 configuration-deleted</c> or <c>configuration-renamed</c> with <c>lastVersion</c> and <c>renamedTo</c>.
+    /// <c>GET /v1/configurations</c> lists them with <c>removed</c>; <c>GET /v1/configurations/{name}/content</c> reads one with
+    /// <c>version</c> and <c>redacted</c>; <c>POST /v1/configurations/{name}/rename</c> and <c>DELETE /v1/configurations/{name}</c>
+    /// leave tombstones. A diff side may be a <c>configuration</c>. Secrets are refused as for snapshots. Read-only tokens may list,
+    /// read and diff.
+    /// </summary>
+    public const string Configurations = "configurations";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -269,5 +290,7 @@ internal static class ApiCapabilities
         ConfigDiff,
         McpBrowserSignIn,
         ClientConsents,
+        MemoryFileIds,
+        Configurations,
     ];
 }
