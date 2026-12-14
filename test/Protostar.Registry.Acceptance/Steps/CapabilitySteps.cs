@@ -66,6 +66,7 @@ public sealed class CapabilitySteps
             ["memory-stand-in"] = UseMemoryStandInAsync,
             ["mcp-endpoint"] = UseMcpEndpointAsync,
             ["config-diff"] = UseConfigDiffAsync,
+            ["mcp-browser-sign-in"] = UseMcpBrowserSignInAsync,
         };
     }
 
@@ -518,6 +519,21 @@ public sealed class CapabilitySteps
         await using var client = await RegistryMcp.ConnectAsync(_scenario, created["value"]!.GetValue<string>());
         var read = RegistryMcp.Json(await client.CallToolAsync("get_session", new Dictionary<string, object?> { ["id"] = key }));
         Assert.Equal("read me through mcp", read["messages"]![0]!["text"]!.GetValue<string>());
+    }
+
+    // An MCP client with no token signs in with the browser as protostar-mcp and reads a session; its token is for /mcp only.
+    private async Task UseMcpBrowserSignInAsync(RegistryUser user)
+    {
+        var key = await user.BackUpSessionAsync("read me after a browser sign-in");
+        using var browser = await _scenario.CreateBrowserAsync(user.Login);
+        var tokens = new List<string>();
+        await using var client = await RegistryMcp.ConnectWithBrowserSignInAsync(_scenario, browser, tokens);
+        var read = RegistryMcp.Json(await client.CallToolAsync("get_session", new Dictionary<string, object?> { ["id"] = key }));
+        Assert.Equal("read me after a browser sign-in", read["messages"]![0]!["text"]!.GetValue<string>());
+
+        using var http = _scenario.CreateAnonymousClient();
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", Assert.Single(tokens));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/v1/clusters")).StatusCode);
     }
 
     private async Task UseAccessTokensAsync(RegistryUser user)

@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using OpenIddict.Abstractions;
-using OpenIddict.Validation.AspNetCore;
 using Protostar.Registry.Api.Skills;
 
 namespace Protostar.Registry.Api.Identity;
@@ -20,7 +19,7 @@ public static class RegistryAuthorization
     /// <summary>The scope of a signed-in client and of an access token that is not read-only.</summary>
     public const string FullScope = "registry";
 
-    /// <summary>The scope of a read-only access token.</summary>
+    /// <summary>The scope of a read-only access token, and of a browser sign-in for <c>/mcp</c> that asked only to read.</summary>
     public const string ReadScope = "registry:read";
 
     /// <summary>The scheme both policies use: it hands a bearer value to the one handler that understands it.</summary>
@@ -30,11 +29,13 @@ public static class RegistryAuthorization
     public static IServiceCollection AddRegistryAuthorization(this IServiceCollection services)
     {
         // Choosing by prefix keeps an access token away from OpenIddict, which would try to read it as a JWT.
+        // A signed-in client's token goes through ApiSignInTokenHandler, which refuses one issued for /mcp.
         services.AddAuthentication()
             .AddScheme<AuthenticationSchemeOptions, AccessTokenHandler>(AccessTokenHandler.SchemeName, null)
+            .AddScheme<AuthenticationSchemeOptions, ApiSignInTokenHandler>(ApiSignInTokenHandler.SchemeName, null, ApiSignInTokenHandler.Configure)
             .AddPolicyScheme(BearerScheme, null, options => options.ForwardDefaultSelector = context =>
                 AccessTokenHandler.Presented(context.Request) is null
-                    ? OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme
+                    ? ApiSignInTokenHandler.SchemeName
                     : AccessTokenHandler.SchemeName);
 
         services.AddAuthorization(options =>

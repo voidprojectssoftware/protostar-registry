@@ -68,4 +68,34 @@ public sealed class MachineTests
         Assert.Equal("unnamed", machine.Name);
         Assert.Equal("unknown", machine.OperatingSystem);
     }
+
+    [Fact]
+    public void An_mcp_client_is_the_same_machine_at_every_sign_in()
+    {
+        var owner = Guid.NewGuid();
+
+        Assert.Equal(Machine.IdForClient(owner, "protostar-mcp"), Machine.IdForClient(owner, "protostar-mcp"));
+    }
+
+    [Fact]
+    public void Each_user_and_each_client_is_a_machine_of_its_own()
+    {
+        var owner = Guid.NewGuid();
+        var ids = new[]
+        {
+            Machine.IdForClient(owner, "protostar-mcp"),
+            Machine.IdForClient(owner, "https://claude.ai/oauth/client.json"),
+            Machine.IdForClient(Guid.NewGuid(), "protostar-mcp"),
+        };
+
+        Assert.Equal(3, ids.Distinct().Count());
+        Assert.DoesNotContain(Guid.Empty, ids);
+    }
+
+    [Fact]
+    public void An_mcp_client_machine_id_is_never_a_random_one()
+    {
+        // Client-generated machine ids are random (version 4); these are version 8, so the two can never meet.
+        Assert.Equal(8, Machine.IdForClient(Guid.NewGuid(), "protostar-mcp").Version);
+    }
 }

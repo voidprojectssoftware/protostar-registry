@@ -190,9 +190,13 @@ The registry is both the authorization server and the resource server. It follow
      for any client configured by hand: `claude mcp add --transport http protostar https://REGISTRY/mcp --header
      "Authorization: Bearer protostar_pat_..."` ([Claude Code MCP][cc]). A read-only token sees read tools only.
   2. **An OpenIddict access token whose audience is the MCP endpoint.** The specification requires the server to check
-     that a token was issued for it (RFC 8707) and to accept no other token. OpenIddict sets the audience from the
-     `resource` parameter the client sends. Today's tokens carry no audience, so `/mcp` refuses them with `401`, and the
-     HTTP API keeps accepting them as it does now (changing that would sign every CLI out).
+     that a token was issued for it (RFC 8707) and to accept no other token. The authorize handler copies the `resource`
+     the client sends into the sign-in, and OpenIddict makes the access token's audience from it (see "Assumptions" for
+     what OpenIddict does and does not do on its own). Today's tokens carry no audience, so `/mcp` refuses them with `401`, and the
+     HTTP API keeps accepting them as it does now (changing that would sign every CLI out). **In the other direction, the
+     HTTP API refuses a token that has an audience** (`401 invalid_token`, story 10.3): a token handed to an MCP client is
+     good at `/mcp` and nowhere else. If story 10.12 wants one CLI sign-in for both, it adds the API as a second resource
+     and widens this rule to "no audience, or the API's".
 - **Scopes.** `registry:read` covers read tools; `registry` covers writes. A write tool called with a token that has only
   `registry:read` is answered `403` with `error="insufficient_scope", scope="registry"`, so an OAuth client can step up.
   The check runs in middleware on the `Mcp-Method` and `Mcp-Name` headers the transport requires, which the SDK has
@@ -204,10 +208,26 @@ The registry is both the authorization server and the resource server. It follow
      and PKCE. `claude mcp add --transport http --client-id protostar-mcp protostar https://REGISTRY/mcp` signs in with
      the browser, as the CLI does. Since the user has only ever signed in to their own registry with their own clients,
      consent stays implicit for it.
-  2. **Then, CIMD,** if the owner wants clients beyond the ones the registry seeds (owner question 3). A `client_id`
+  2. **Then, CIMD,** for clients beyond the ones the registry seeds (owner question 3: yes, claude.ai is one). A `client_id`
      that is an `https` URL is fetched (size and time limits, `https` only, no private addresses unless the
      operator allows them), its redirect URIs checked, and the user is shown a **consent page** naming the client and
      the scopes before any code is issued. Consent is new to the registry; today every client is first-party.
+- **What claude.ai needs on top (story 10.13, not 10.3).** Checked 2026-12-14 against Anthropic's connector guide
+  ([custom connectors][cai]): claude.ai signs in from Anthropic's cloud, so the registry must be reachable from the public
+  internet on port 443; its redirect is `https://claude.ai/api/mcp/auth_callback`; it registers by CIMD ("Claude's OAuth
+  client"), by DCR, or with a client id and secret the user types in; and it keeps users signed in only if the
+  authorization server issues refresh tokens and lists `offline_access`. Story 10.3 already gives it the protected
+  resource metadata, the authorization server metadata at both well-known paths, PKCE with S256, `iss` on the
+  authorization response, `offline_access`, and audience-bound tokens. What it lacks is a client claude.ai can use: the
+  seeded clients have loopback redirects only, and a seeded client with claude.ai's `https` redirect and implicit consent
+  would be unsafe: anyone could start a claude.ai connector to someone else's registry and send its sign-in link to a
+  user who is signed in there, and with no page asking that user, the code would go to the stranger's claude.ai session.
+  Stopping that is the consent page's job. So claude.ai waits for CIMD and the consent page (10.13), and nothing in 10.3 needs to change for it.
+- **Which machine a browser sign-in writes as (story 10.3).** A write needs a machine (memory versions name one; #129). A
+  sign-in for `/mcp` granted `registry` acts as a machine named after its OAuth client, registered at sign-in, whose id
+  (`Machine.IdForClient`, an RFC 9562 version 8 id from the user and client id) goes into the token as `machine_id`, as an
+  access token carries its own. Every Claude Code a user signs in with `protostar-mcp` is one machine, as containers sharing
+  an access token are; claude.ai becomes its own once 10.13 gives it a client. A read-only sign-in registers none (ADR 0006).
 - **No token passthrough.** The registry never forwards a token: tools call services in process.
 
 ### Tools: parity with the CLI's verbs
@@ -366,9 +386,20 @@ Stories filed with this record, as sub-issues of #120. "Depends on" is the order
   stateless HTTP by default ([C# SDK v2.0][sdk2]). Story 10.2 pins the version and checks the authentication extension
   against it.
 - OpenIddict can set an access token's audience from the `resource` parameter of RFC 8707 and validate it at `/mcp`.
-  Story 10.3 confirms it in the version the registry uses before relying on it.
+  Checked by story 10.3 in OpenIddict 7.5.0, the version in use. OpenIddict reads and validates `resource` (an absolute
+  URI without a fragment; registered with `RegisterResources` and permitted to the client, unless those checks are turned
+  off) and writes the access token's `aud` from the sign-in's resources (`PrepareAccessTokenPrincipal`). It does **not**
+  copy the request's `resource` into the sign-in: the authorize handler calls `SetResources(request.GetResources())`. It
+  also does not check that a token request's `resource` is one the code was issued for; the token handler does
+  (`invalid_target`). Because the resource is the registry's own origin plus `/mcp`, known only per request (any port,
+  behind a proxy), the registry turns off OpenIddict's fixed list and permission checks and accepts exactly that one
+  resource itself. Validation at `/mcp` checks `aud` in `McpTokenHandler`, not with OpenIddict's `AddAudiences`, which
+  would apply to the HTTP API too.
 - Claude Code accepts a pre-registered client id (`--client-id`) and a fixed or loopback callback, and discovers CIMD
-  on its own ([Claude Code MCP][cc]). Not checked against claude.ai's connectors or other clients.
+  on its own ([Claude Code MCP][cc]). Checked by story 10.3 with Claude Code 2.1.346: it follows the `401` to the
+  metadata, signs in as `protostar-mcp` on `http://localhost:<port>/callback` with S256 and
+  `resource=<registry>/mcp`, asks for the challenge's scope plus `offline_access`, and honours `oauth.scopes`.
+  claude.ai's needs are under "Signing in to `/mcp`".
 - A session's transcript can be read by range from the object store, so a page of `get_session` need not re-read from
   the start. If not, the server keeps CLI ADR 0001's re-read.
 
@@ -431,6 +462,7 @@ there.
 [sdk2]: https://devblogs.microsoft.com/dotnet/announcing-v20-of-the-official-mcp-csharp-sdk/
 [sdkauth]: https://csharp.sdk.modelcontextprotocol.io/v2/api/Microsoft.Extensions.DependencyInjection.HttpMcpServerBuilderExtensions.html
 [cc]: https://code.claude.com/docs/en/mcp
+[cai]: https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp
 
 - MCP specification, [Versioning][ver]: the current revision is 2026-07-28; per-request version, no handshake.
 - MCP specification 2026-07-28, [Streamable HTTP][sh]: one `POST` endpoint, no protocol sessions, `Origin` MUST be
@@ -442,3 +474,6 @@ there.
 - C# SDK API, [HttpMcpServerBuilderExtensions][sdkauth]: `AddAuthorizationFilters()` for `[Authorize]` on tools.
 - Claude Code, [Connect Claude Code to tools via MCP][cc]: `--transport http`, `--header`, OAuth with DCR, CIMD and
   `--client-id`.
+- Claude help center, [Getting started with custom connectors using remote MCP][cai]: claude.ai connects from Anthropic's
+  cloud over the public internet on port 443, redirect `https://claude.ai/api/mcp/auth_callback`, CIMD, DCR or a
+  user-supplied client, refresh tokens with `offline_access`.
