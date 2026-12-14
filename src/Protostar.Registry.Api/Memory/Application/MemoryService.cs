@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -52,6 +53,24 @@ public sealed class MemoryService
     /// unique index; the loser forgets its changes and applies them again over the winner's.
     /// </remarks>
     public async Task<MemoryResult<MemoryPushResult>> PushAsync(RegistryCaller caller, MemoryPushRequest request, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<MemoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory).Caller(caller).Machine(request.MachineId).Items((request.Files?.Count ?? 0) + (request.Deleted?.Count ?? 0));
+        try
+        {
+            var result = Record(activity, await PushCoreAsync(caller, request, cancellationToken));
+            if (result.Value is { } pushed)
+                activity.Project(pushed.ProjectId).Outcome(pushed.Files.Any(f => f.Change is MemoryFileChange.Created or MemoryFileChange.Versioned) ? ProtostarOutcome.Created : ProtostarOutcome.Unchanged);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<MemoryResult<MemoryPushResult>> PushCoreAsync(RegistryCaller caller, MemoryPushRequest request, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
         HarnessFolder? harnessFolder = null;
@@ -127,6 +146,21 @@ public sealed class MemoryService
     /// </remarks>
     public async Task<MemoryResult<MemoryWriteResult>> WriteAsync(RegistryCaller caller, Guid projectId, MemoryWriteRequest request, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<MemoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory).Caller(caller).Project(projectId).ResourceName(request.Path);
+        try
+        {
+            return Record(activity, await WriteCoreAsync(caller, projectId, request, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<MemoryResult<MemoryWriteResult>> WriteCoreAsync(RegistryCaller caller, Guid projectId, MemoryWriteRequest request, CancellationToken cancellationToken)
+    {
         var ownerId = caller.UserId;
         if (request.Path is null || request.Path.Length > MemoryLimits.MaxPathLength || !RelativePath.TryCreate(request.Path, out var path))
             return MemoryResult<MemoryWriteResult>.Invalid($"'{request.Path}' is not a valid relative path of at most {MemoryLimits.MaxPathLength} characters.");
@@ -197,6 +231,21 @@ public sealed class MemoryService
     /// answers. Deleting a file that already is changes nothing and answers <c>unchanged</c>.
     /// </remarks>
     public async Task<MemoryResult<MemoryDeleteResult>> DeleteAsync(RegistryCaller caller, Guid projectId, string? path, bool allVersions, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<MemoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory).Caller(caller).Project(projectId).ResourceName(path);
+        try
+        {
+            return Record(activity, await DeleteCoreAsync(caller, projectId, path, allVersions, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<MemoryResult<MemoryDeleteResult>> DeleteCoreAsync(RegistryCaller caller, Guid projectId, string? path, bool allVersions, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
         if (path is null || path.Length > MemoryLimits.MaxPathLength || !RelativePath.TryCreate(path, out var valid))
@@ -274,6 +323,25 @@ public sealed class MemoryService
     public async Task<MemoryResult<MemoryFileDetail>> GetFileAsync(
         RegistryCaller caller, Guid id, bool content, int? version, bool redacted, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<MemoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory).Caller(caller).ResourceId(id).ResourceVersion(version);
+        try
+        {
+            var result = Record(activity, await GetFileCoreAsync(caller, id, content, version, redacted, cancellationToken));
+            if (result.Value is { } detail)
+                activity.ResourceId(detail.File.Id).ResourceName(detail.File.Path).Project(detail.ProjectId);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<MemoryResult<MemoryFileDetail>> GetFileCoreAsync(
+        RegistryCaller caller, Guid id, bool content, int? version, bool redacted, CancellationToken cancellationToken)
+    {
         if (version is < 1)
             return MemoryResult<MemoryFileDetail>.Invalid("version must be 1 or more.");
         if (await LocateAsync(caller, id, cancellationToken) is not { } found)
@@ -284,7 +352,7 @@ public sealed class MemoryService
         MemoryFileContent? read = null;
         if ((content || version is not null) && (!file.Erased || version is not null))
         {
-            var got = await GetContentAsync(caller, found.ProjectId, found.Path, version, redacted, cancellationToken);
+            var got = await GetContentCoreAsync(caller, found.ProjectId, found.Path, version, redacted, cancellationToken);
             if (got.Failure != MemoryFailure.None)
                 return new MemoryResult<MemoryFileDetail>(null, got.Failure, got.Message);
             read = got.Value!.Files.Single();
@@ -294,16 +362,40 @@ public sealed class MemoryService
     }
 
     /// <summary>Creates or edits the owner's memory file <paramref name="id"/> names, as <see cref="WriteAsync"/> does at its project and path.</summary>
-    public async Task<MemoryResult<MemoryWriteResult>> WriteByIdAsync(RegistryCaller caller, Guid id, MemoryFileWriteRequest request, CancellationToken cancellationToken) =>
-        await LocateAsync(caller, id, cancellationToken) is { } found
-            ? await WriteAsync(caller, found.ProjectId, new MemoryWriteRequest(request.MachineId, found.Path, request.Content, request.BaseVersion), cancellationToken)
-            : MemoryResult<MemoryWriteResult>.UnknownFile($"No memory file {id}.");
+    public async Task<MemoryResult<MemoryWriteResult>> WriteByIdAsync(RegistryCaller caller, Guid id, MemoryFileWriteRequest request, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<MemoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory, id: id).Caller(caller).Machine(request.MachineId);
+        try
+        {
+            return Record(activity, await LocateAsync(caller, id, cancellationToken) is { } found
+                ? await WriteCoreAsync(caller, found.ProjectId, new MemoryWriteRequest(request.MachineId, found.Path, request.Content, request.BaseVersion), cancellationToken)
+                : MemoryResult<MemoryWriteResult>.UnknownFile($"No memory file {id}."));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     /// <summary>Deletes the owner's memory file <paramref name="id"/> names, as <see cref="DeleteAsync"/> does at its project and path.</summary>
-    public async Task<MemoryResult<MemoryDeleteResult>> DeleteByIdAsync(RegistryCaller caller, Guid id, bool allVersions, CancellationToken cancellationToken) =>
-        await LocateAsync(caller, id, cancellationToken) is { } found
-            ? await DeleteAsync(caller, found.ProjectId, found.Path, allVersions, cancellationToken)
-            : MemoryResult<MemoryDeleteResult>.UnknownFile($"No memory file {id}.");
+    public async Task<MemoryResult<MemoryDeleteResult>> DeleteByIdAsync(RegistryCaller caller, Guid id, bool allVersions, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<MemoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory, id: id).Caller(caller);
+        try
+        {
+            return Record(activity, await LocateAsync(caller, id, cancellationToken) is { } found
+                ? await DeleteCoreAsync(caller, found.ProjectId, found.Path, allVersions, cancellationToken)
+                : MemoryResult<MemoryDeleteResult>.UnknownFile($"No memory file {id}."));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     /// <summary>Records which versions one checkout took in a pull, so the listing names the machines that hold a file without having sent it.</summary>
     /// <remarks>
@@ -314,6 +406,21 @@ public sealed class MemoryService
     /// again over it.
     /// </remarks>
     public async Task<MemoryResult<MemoryPulledResult>> RecordPulledAsync(RegistryCaller caller, Guid projectId, MemoryPulledRequest request, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<MemoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory).Caller(caller).Project(projectId).Machine(request.MachineId).Items(request.Files?.Count ?? 0);
+        try
+        {
+            return Record(activity, await RecordPulledCoreAsync(caller, projectId, request, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<MemoryResult<MemoryPulledResult>> RecordPulledCoreAsync(RegistryCaller caller, Guid projectId, MemoryPulledRequest request, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
         if (request.Project is null)
@@ -425,6 +532,23 @@ public sealed class MemoryService
     /// <summary>The owner's projects that have memory, with counts, most recently changed first.</summary>
     public async Task<IReadOnlyList<MemoryProjectSummary>> ListProjectsAsync(RegistryCaller caller, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<MemoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory).Caller(caller);
+        try
+        {
+            var projects = await ListProjectsCoreAsync(caller, cancellationToken);
+            activity.Items(projects.Count).Outcome(ProtostarOutcome.Ok);
+            return projects;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<IReadOnlyList<MemoryProjectSummary>> ListProjectsCoreAsync(RegistryCaller caller, CancellationToken cancellationToken)
+    {
         var ownerId = caller.UserId;
         var groups = await _db.MemoryFiles.AsNoTracking()
             .Where(f => f.OwnerId == ownerId)
@@ -459,8 +583,25 @@ public sealed class MemoryService
     }
 
     /// <summary>Every memory file of one of the owner's projects, with its versions and copies but no content; <c>null</c> when the project is not the owner's.</summary>
-    public Task<MemoryProjectFiles?> ListFilesAsync(RegistryCaller caller, Guid projectId, CancellationToken cancellationToken) =>
-        ListFilesAsync(caller.UserId, projectId, null, cancellationToken);
+    public async Task<MemoryProjectFiles?> ListFilesAsync(RegistryCaller caller, Guid projectId, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<MemoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory).Caller(caller).Project(projectId);
+        try
+        {
+            var files = await ListFilesAsync(caller.UserId, projectId, null, cancellationToken);
+            if (files is null)
+                activity.Refused("not-found");
+            else
+                activity.Items(files.Files.Count).Outcome(ProtostarOutcome.Ok);
+            return files;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     // The project's files, or only the one with id `only`; `null` when the project is not the owner's.
     private async Task<MemoryProjectFiles?> ListFilesAsync(Guid ownerId, Guid projectId, Guid? only, CancellationToken cancellationToken)
@@ -523,6 +664,25 @@ public sealed class MemoryService
     /// </para>
     /// </remarks>
     public async Task<MemoryResult<MemoryProjectContent>> GetContentAsync(
+        RegistryCaller caller, Guid projectId, string? path, int? version, bool redacted, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<MemoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory).Caller(caller).Project(projectId).ResourceName(path).ResourceVersion(version);
+        try
+        {
+            var result = Record(activity, await GetContentCoreAsync(caller, projectId, path, version, redacted, cancellationToken));
+            if (result.Value is { } read)
+                activity.Items(read.Files.Count).Bytes(read.Files.Sum(f => f.Size));
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<MemoryResult<MemoryProjectContent>> GetContentCoreAsync(
         RegistryCaller caller, Guid projectId, string? path, int? version, bool redacted, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
@@ -617,6 +777,26 @@ public sealed class MemoryService
     /// </remarks>
     public async Task<MemoryRead> ReadAsync(RegistryCaller caller, string? project, string? path, int? version, CancellationToken cancellationToken, string? id = null)
     {
+        using var activity = ProtostarTelemetry.StartService<MemoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory).Caller(caller).ResourceName(path).ResourceVersion(version);
+        try
+        {
+            var read = await ReadCoreAsync(caller, project, path, version, cancellationToken, id);
+            if (read.Content is { } content)
+                activity.Project(content.ProjectId).Items(content.Files.Count).Outcome(ProtostarOutcome.Ok);
+            else
+                activity.Refused(read.Outcome);
+            return read;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<MemoryRead> ReadCoreAsync(RegistryCaller caller, string? project, string? path, int? version, CancellationToken cancellationToken, string? id = null)
+    {
         if (version is < 1)
             return MemoryRead.Refused(MemoryReadOutcome.Invalid, "version must be 1 or more.");
 
@@ -638,7 +818,7 @@ public sealed class MemoryService
             (projectId, projectName) = (found.ProjectId, found.ProjectName);
         }
 
-        var content = await GetContentAsync(caller, projectId, string.IsNullOrWhiteSpace(path) ? null : path, version, redacted: true, cancellationToken);
+        var content = await GetContentCoreAsync(caller, projectId, string.IsNullOrWhiteSpace(path) ? null : path, version, redacted: true, cancellationToken);
         return content.Failure switch
         {
             MemoryFailure.None => new MemoryRead(MemoryReadOutcome.Found, null, content.Value, []),
@@ -652,10 +832,30 @@ public sealed class MemoryService
     /// <remarks>Names the project as <see cref="ReadAsync"/> does. Each file lists which machine's copy holds which version.</remarks>
     public async Task<MemoryList> ListAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<MemoryService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory).Caller(caller);
+        try
+        {
+            var list = await ListCoreAsync(caller, project, cancellationToken);
+            if (list.Refused is { } refused)
+                activity.Refused(refused.Outcome);
+            else
+                activity.Items(list.Projects.Count).Outcome(ProtostarOutcome.Ok);
+            return list;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<MemoryList> ListCoreAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
+    {
         IReadOnlyList<MemoryProjectSummary> chosen;
         if (string.IsNullOrWhiteSpace(project))
         {
-            chosen = await ListProjectsAsync(caller, cancellationToken);
+            chosen = await ListProjectsCoreAsync(caller, cancellationToken);
         }
         else
         {
@@ -668,11 +868,46 @@ public sealed class MemoryService
         var listed = new List<(MemoryProjectSummary, MemoryProjectFiles)>(chosen.Count);
         foreach (var summary in chosen)
         {
-            if (await ListFilesAsync(caller, summary.ProjectId, cancellationToken) is { } files)
+            if (await ListFilesAsync(caller.UserId, summary.ProjectId, null, cancellationToken) is { } files)
                 listed.Add((summary, files));
         }
 
         return new MemoryList(null, listed);
+    }
+
+    // Tags the span with how a memory operation ended, and the file it acted on when there is one.
+    private static MemoryResult<T> Record<T>(Activity? activity, MemoryResult<T> result)
+    {
+        if (result.Failure != MemoryFailure.None)
+        {
+            activity.Refused(result.Failure);
+            return result;
+        }
+
+        switch (result.Value)
+        {
+            case MemoryWriteResult written:
+                activity.ResourceId(written.Id).ResourceName(written.Path).ResourceVersion(written.Version).Project(written.ProjectId)
+                    .Outcome(written.Change switch
+                    {
+                        MemoryFileChange.Created or MemoryFileChange.Versioned => ProtostarOutcome.Created,
+                        MemoryFileChange.Unchanged => ProtostarOutcome.Unchanged,
+                        _ => ProtostarOutcome.Ok,
+                    });
+                break;
+            case MemoryDeleteResult deleted:
+                activity.ResourceId(deleted.Id).ResourceName(deleted.Path).Project(deleted.ProjectId)
+                    .Outcome(deleted.Change == MemoryFileChange.Unchanged ? ProtostarOutcome.Unchanged : ProtostarOutcome.Ok);
+                break;
+            case MemoryPulledResult pulled:
+                activity.Items(pulled.Files.Count).Outcome(ProtostarOutcome.Ok);
+                break;
+            default:
+                activity.Outcome(ProtostarOutcome.Ok);
+                break;
+        }
+
+        return result;
     }
 
     // The project with memory that `project` names, or the refusal: an id, then a whole name, then text in the name or origin.
@@ -684,7 +919,7 @@ public sealed class MemoryService
         if (project == ".")
             return (null, MemoryRead.Refused(MemoryReadOutcome.Invalid, "project '.' means the folder the CLI runs in, which the registry cannot see: give the project's name or id."));
 
-        var projects = await ListProjectsAsync(caller, cancellationToken);
+        var projects = await ListProjectsCoreAsync(caller, cancellationToken);
         var named = ProjectName.TryCreate(project, out var name) ? name.Value : null;
         var matches = Guid.TryParse(project, out var id) ? projects.Where(p => p.ProjectId == id).ToList()
             : projects.Where(p => p.ProjectName == named) is var exactName && exactName.Any() ? exactName.ToList()

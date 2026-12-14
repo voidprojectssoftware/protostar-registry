@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
+using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Projects;
 using Protostar.Registry.Api.Skills;
 
@@ -32,6 +34,22 @@ public sealed class MemoryDeleteService
     public async Task<DeleteStep<ProjectFind, MemoryDeletePreview>> PreviewAsync(
         RegistryCaller caller, string? project, string? path, bool allVersions, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<MemoryDeleteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory, name: path).Caller(caller);
+        try
+        {
+            return Record(activity, await PreviewCoreAsync(caller, project, path, allVersions, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<DeleteStep<ProjectFind, MemoryDeletePreview>> PreviewCoreAsync(
+        RegistryCaller caller, string? project, string? path, bool allVersions, CancellationToken cancellationToken)
+    {
         var found = await _projects.FindAsync(caller, project, cancellationToken);
         if (found.Project is not { } target)
             return DeleteStep<ProjectFind, MemoryDeletePreview>.NotFound(found);
@@ -53,7 +71,26 @@ public sealed class MemoryDeleteService
     public async Task<DeleteStep<ProjectFind, MemoryDeletePreview>> DeleteAsync(
         RegistryCaller caller, string? project, string? path, bool allVersions, string? confirm, CancellationToken cancellationToken)
     {
-        var preview = await PreviewAsync(caller, project, path, allVersions, cancellationToken);
+        using var activity = ProtostarTelemetry.StartService<MemoryDeleteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory, name: path).Caller(caller);
+        try
+        {
+            var step = Record(activity, await DeleteCoreAsync(caller, project, path, allVersions, confirm, cancellationToken));
+            if (step.Preview is { Outcome: "unchanged" })
+                activity.Outcome(ProtostarOutcome.Unchanged);
+            return step;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<DeleteStep<ProjectFind, MemoryDeletePreview>> DeleteCoreAsync(
+        RegistryCaller caller, string? project, string? path, bool allVersions, string? confirm, CancellationToken cancellationToken)
+    {
+        var preview = await PreviewCoreAsync(caller, project, path, allVersions, cancellationToken);
         if (preview.Preview is not { } goes)
             return preview;
         if (DeleteConfirmation.Problem(goes.Confirm, confirm) is { } problem)
@@ -63,6 +100,20 @@ public sealed class MemoryDeleteService
         return deleted.Value is { } done
             ? preview with { Preview = goes with { Outcome = MemoryDeletePreview.OutcomeOf(done.Change) } }
             : preview with { Preview = null, Refusal = DeleteRefusal.NotFound, Message = deleted.Message };
+    }
+
+    // Tags the span with the project a preview or delete found and how it ended: a project lookup that found nothing carries the
+    // lookup's own outcome as its refusal.
+    private static DeleteStep<ProjectFind, MemoryDeletePreview> Record(Activity? activity, DeleteStep<ProjectFind, MemoryDeletePreview> step)
+    {
+        activity.Project(step.Find.Project?.ProjectId);
+        if (step.Refusal != DeleteRefusal.None)
+            activity.Refused(step.Refusal);
+        else if (step.Preview is null)
+            activity.Refused(step.Find.Outcome);
+        else
+            activity.Outcome(ProtostarOutcome.Ok);
+        return step;
     }
 }
 

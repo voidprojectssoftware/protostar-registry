@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Buffers;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -43,6 +44,27 @@ public sealed class TranscriptService
     /// refused as invalid.
     /// </remarks>
     public async Task<TranscriptResult<(Machine Machine, bool Created)>> RegisterMachineAsync(
+        RegistryCaller caller, Guid machineId, string name, string operatingSystem, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Machine).Caller(caller).Machine(machineId);
+        try
+        {
+            var result = await RegisterMachineCoreAsync(caller, machineId, name, operatingSystem, cancellationToken);
+            if (result.Failure == TranscriptFailure.None)
+                activity.ResourceId(machineId).Outcome(result.Value.Created ? ProtostarOutcome.Created : ProtostarOutcome.Ok);
+            else
+                activity.Refused(result.Failure);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<TranscriptResult<(Machine Machine, bool Created)>> RegisterMachineCoreAsync(
         RegistryCaller caller, Guid machineId, string name, string operatingSystem, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
@@ -91,6 +113,22 @@ public sealed class TranscriptService
     /// known from its lines but that was never filed gets a machine-and-folder project.
     /// </remarks>
     public async Task<TranscriptResult<Transcript>> RegisterTranscriptAsync(
+        RegistryCaller caller, string harnessRaw, string keyRaw, RegisterTranscriptRequest request, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller).Machine(request.MachineId);
+        try
+        {
+            return Record(activity, await RegisterTranscriptCoreAsync(caller, harnessRaw, keyRaw, request, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<TranscriptResult<Transcript>> RegisterTranscriptCoreAsync(
         RegistryCaller caller, string harnessRaw, string keyRaw, RegisterTranscriptRequest request, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
@@ -159,6 +197,23 @@ public sealed class TranscriptService
     /// is retried against the updated row, so the chunk is never lost to it.
     /// </remarks>
     public async Task<TranscriptResult<Transcript>> AppendAsync(
+        RegistryCaller caller, string harnessRaw, string keyRaw, int revision, long offset, Guid machineId,
+        Stream body, bool gzip, string? expectedSha256, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller).Machine(machineId);
+        try
+        {
+            return Record(activity, await AppendCoreAsync(caller, harnessRaw, keyRaw, revision, offset, machineId, body, gzip, expectedSha256, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<TranscriptResult<Transcript>> AppendCoreAsync(
         RegistryCaller caller, string harnessRaw, string keyRaw, int revision, long offset, Guid machineId,
         Stream body, bool gzip, string? expectedSha256, CancellationToken cancellationToken)
     {
@@ -279,6 +334,22 @@ public sealed class TranscriptService
     public async Task<TranscriptResult<IReadOnlyList<TranscriptLookupResponse>>> LookupAsync(
         RegistryCaller caller, IReadOnlyList<TranscriptReference> transcripts, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller).Items(transcripts.Count);
+        try
+        {
+            return Record(activity, await LookupCoreAsync(caller, transcripts, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<TranscriptResult<IReadOnlyList<TranscriptLookupResponse>>> LookupCoreAsync(
+        RegistryCaller caller, IReadOnlyList<TranscriptReference> transcripts, CancellationToken cancellationToken)
+    {
         var ownerId = caller.UserId;
         if (transcripts.Count > MaxLookup)
             return TranscriptResult<IReadOnlyList<TranscriptLookupResponse>>.Invalid($"Look up at most {MaxLookup} transcripts per request; this one names {transcripts.Count}.");
@@ -316,15 +387,48 @@ public sealed class TranscriptService
     }
 
     /// <summary>The caller's machines, most recently seen first.</summary>
-    public async Task<IReadOnlyList<Machine>> ListMachinesAsync(RegistryCaller caller, CancellationToken cancellationToken) =>
-        await _db.Machines.AsNoTracking().Where(m => m.OwnerId == caller.UserId).OrderByDescending(m => m.LastSeenAt).ToListAsync(cancellationToken);
+    public async Task<IReadOnlyList<Machine>> ListMachinesAsync(RegistryCaller caller, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Machine).Caller(caller);
+        try
+        {
+            var machines = await _db.Machines.AsNoTracking().Where(m => m.OwnerId == caller.UserId).OrderByDescending(m => m.LastSeenAt).ToListAsync(cancellationToken);
+            activity.Items(machines.Count).Outcome(ProtostarOutcome.Ok);
+            return machines;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     /// <summary>The refusal of a <c>keyPrefix</c> that is too short or holds a character no key can.</summary>
     public static readonly string InvalidKeyPrefix =
         $"keyPrefix must be at least {TranscriptKeyPrefix.MinLength} of the characters a transcript key may hold: letters, digits, '.', '_' or '-'.";
 
     /// <summary>Lists transcripts, most recently active first, or refuses a malformed key prefix or time.</summary>
-    public async Task<TranscriptResult<IReadOnlyList<TranscriptView>>> ListAsync(RegistryCaller caller, TranscriptListRequest request, CancellationToken cancellationToken)
+    public async Task<TranscriptResult<IReadOnlyList<TranscriptView>>> ListAsync(
+        RegistryCaller caller, TranscriptListRequest request, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller).Machine(request.Machine);
+        try
+        {
+            var result = Record(activity, await ListCoreAsync(caller, request, cancellationToken));
+            if (result.Value is { } views)
+                activity.Items(views.Count);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<TranscriptResult<IReadOnlyList<TranscriptView>>> ListCoreAsync(RegistryCaller caller, TranscriptListRequest request, CancellationToken cancellationToken)
     {
         TranscriptKeyPrefix? prefix = null;
         if (request.KeyPrefix is not null && !TranscriptKeyPrefix.TryCreate(request.KeyPrefix, out prefix))
@@ -375,6 +479,25 @@ public sealed class TranscriptService
     public async Task<TranscriptResult<(TranscriptView View, IReadOnlyList<TranscriptView> Subagents)>> GetAsync(
         RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller);
+        try
+        {
+            var result = Record(activity, await GetCoreAsync(caller, harnessRaw, keyRaw, cancellationToken));
+            if (result.Failure == TranscriptFailure.None)
+                Identify(activity, result.Value.View.Transcript);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<TranscriptResult<(TranscriptView View, IReadOnlyList<TranscriptView> Subagents)>> GetCoreAsync(
+        RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+    {
         var ownerId = caller.UserId;
         if (!HarnessId.TryCreate(harnessRaw, out var harness) || !TranscriptKey.TryCreate(keyRaw, out var key))
             return TranscriptResult<(TranscriptView, IReadOnlyList<TranscriptView>)>.NotFound();
@@ -402,6 +525,25 @@ public sealed class TranscriptService
     /// transcripts, skills and removed names are read.
     /// </remarks>
     public async Task<TranscriptResult<(Transcript Transcript, IReadOnlyList<SessionSkill> Skills)>> GetSkillsAsync(
+        RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller);
+        try
+        {
+            var result = Record(activity, await GetSkillsCoreAsync(caller, harnessRaw, keyRaw, cancellationToken));
+            if (result.Failure == TranscriptFailure.None)
+                Identify(activity, result.Value.Transcript).Items(result.Value.Skills.Count);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<TranscriptResult<(Transcript Transcript, IReadOnlyList<SessionSkill> Skills)>> GetSkillsCoreAsync(
         RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
@@ -447,6 +589,25 @@ public sealed class TranscriptService
     /// session: for a subagent, the end of the session it ran in, since that is when its agents were backed up.
     /// </remarks>
     public async Task<TranscriptResult<(Transcript Transcript, IReadOnlyList<SessionAgent> Agents)>> GetAgentsAsync(
+        RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller);
+        try
+        {
+            var result = Record(activity, await GetAgentsCoreAsync(caller, harnessRaw, keyRaw, cancellationToken));
+            if (result.Failure == TranscriptFailure.None)
+                Identify(activity, result.Value.Transcript).Items(result.Value.Agents.Count);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<TranscriptResult<(Transcript Transcript, IReadOnlyList<SessionAgent> Agents)>> GetAgentsCoreAsync(
         RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
@@ -514,7 +675,26 @@ public sealed class TranscriptService
     /// </para>
     /// <para>A subagent cannot be deleted alone, and another user's session is not found.</para>
     /// </remarks>
-    public async Task<TranscriptResult<int>> DeleteAsync(RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+    public async Task<TranscriptResult<int>> DeleteAsync(
+        RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller);
+        try
+        {
+            var result = Record(activity, await DeleteCoreAsync(caller, harnessRaw, keyRaw, cancellationToken));
+            if (result.Failure == TranscriptFailure.None)
+                activity.Items(result.Value);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<TranscriptResult<int>> DeleteCoreAsync(RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
         if (!HarnessId.TryCreate(harnessRaw, out var harness) || !TranscriptKey.TryCreate(keyRaw, out var key))
@@ -579,6 +759,27 @@ public sealed class TranscriptService
     public async Task<(Transcript Transcript, IReadOnlyList<TranscriptChunk> Chunks)?> OpenAsync(
         RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller);
+        try
+        {
+            var opened = await OpenCoreAsync(caller, harnessRaw, keyRaw, cancellationToken);
+            if (opened is { } found)
+                Identify(activity, found.Transcript).Items(found.Chunks.Count).Outcome(ProtostarOutcome.Ok);
+            else
+                activity.Refused("not-found");
+            return opened;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<(Transcript Transcript, IReadOnlyList<TranscriptChunk> Chunks)?> OpenCoreAsync(
+        RegistryCaller caller, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+    {
         var ownerId = caller.UserId;
         if (!HarnessId.TryCreate(harnessRaw, out var harness) || !TranscriptKey.TryCreate(keyRaw, out var key))
             return null;
@@ -602,7 +803,26 @@ public sealed class TranscriptService
     /// <see cref="Transcript.MaxChunkBytes"/> however long the transcript is. Without it the stored bytes are written
     /// unchanged, as backups, restores and verification need them.
     /// </remarks>
+    /// <remarks>The span covers the whole copy, written to <paramref name="destination"/> before this method returns.</remarks>
     public async Task CopyContentAsync(IReadOnlyList<TranscriptChunk> chunks, bool redacted, Stream destination, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<TranscriptService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Items(chunks.Count).Bytes(chunks.Sum(c => (long)c.StoredBytes));
+        if (chunks.Count > 0)
+            activity.ResourceId(chunks[0].TranscriptId);
+        try
+        {
+            await CopyChunksAsync(chunks, redacted, destination, cancellationToken);
+            activity.Outcome(ProtostarOutcome.Ok);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task CopyChunksAsync(IReadOnlyList<TranscriptChunk> chunks, bool redacted, Stream destination, CancellationToken cancellationToken)
     {
         foreach (var chunk in chunks)
         {
@@ -635,13 +855,36 @@ public sealed class TranscriptService
         foreach (var chunk in chunks)
         {
             using var content = new MemoryStream();
-            await CopyContentAsync([chunk], redacted: true, content, cancellationToken);
+            await CopyChunksAsync([chunk], redacted: true, content, cancellationToken);
             content.Position = 0;
             using var reader = new StreamReader(content);
             while (await reader.ReadLineAsync(cancellationToken) is { } line)
                 yield return line;
         }
     }
+
+    // Tags the span with how a transcript operation ended, and the transcript when the result carries one.
+    private static TranscriptResult<T> Record<T>(Activity? activity, TranscriptResult<T> result)
+    {
+        if (result.Failure == TranscriptFailure.None)
+        {
+            if (result.Value is Transcript transcript)
+                Identify(activity, transcript);
+            activity.Outcome(ProtostarOutcome.Ok);
+        }
+        else
+        {
+            if (result.Current is { } current)
+                Identify(activity, current);
+            activity.Refused(result.Failure);
+        }
+
+        return result;
+    }
+
+    // Tags the span with a transcript's id, project and machine: never its key's folder or source path.
+    private static Activity? Identify(Activity? activity, Transcript transcript) =>
+        activity.ResourceId(transcript.Id).Project(transcript.ProjectId).Machine(transcript.MachineId);
 
     private Task<bool> IsDeletedAsync(Guid ownerId, HarnessId harness, TranscriptKey sessionKey, CancellationToken cancellationToken) =>
         _db.DeletedTranscripts.AnyAsync(d => d.OwnerId == ownerId && d.Harness == harness && d.Key == sessionKey, cancellationToken);

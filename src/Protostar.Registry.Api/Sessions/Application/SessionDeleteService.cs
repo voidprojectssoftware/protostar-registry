@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
+using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Sessions;
 
@@ -22,31 +24,81 @@ public sealed class SessionDeleteService
     }
 
     /// <summary>What deleting the session <paramref name="id"/> names would remove; <paramref name="id"/> may be the start of one, as get_session takes it.</summary>
-    public async Task<DeleteStep<SessionLookup, SessionDeletePreview>> PreviewAsync(RegistryCaller caller, string? id, CancellationToken cancellationToken) =>
-        Preview(await _history.FindAsync(caller, id, cancellationToken));
+    public async Task<DeleteStep<SessionLookup, SessionDeletePreview>> PreviewAsync(RegistryCaller caller, string? id, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SessionDeleteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller);
+        try
+        {
+            return Record(activity, Preview(await _history.FindAsync(caller, id, cancellationToken)));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     /// <summary>What deleting the session with exactly that harness and key would remove, as the HTTP API names one.</summary>
     public async Task<DeleteStep<SessionLookup, SessionDeletePreview>> PreviewAsync(
-        RegistryCaller caller, string harness, string key, CancellationToken cancellationToken) =>
-        Preview(await _transcripts.GetAsync(caller, harness, key, cancellationToken) is { Failure: TranscriptFailure.None, Value: var found }
-            ? SessionLookup.Found(found.View, found.Subagents)
-            : SessionLookup.NotFound(key));
+        RegistryCaller caller, string harness, string key, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SessionDeleteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller);
+        try
+        {
+            var step = Preview(await _transcripts.GetAsync(caller, harness, key, cancellationToken) is { Failure: TranscriptFailure.None, Value: var found }
+                ? SessionLookup.Found(found.View, found.Subagents)
+                : SessionLookup.NotFound(key));
+            return Record(activity, step);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     /// <summary>Deletes the session <paramref name="id"/> names when <paramref name="confirm"/> is its whole id; answers what went.</summary>
     /// <param name="confirm">The session's whole id, ignoring case as the CLI's <c>--yes</c> does; the start of it is refused.</param>
     public async Task<DeleteStep<SessionLookup, SessionDeletePreview>> DeleteAsync(
         RegistryCaller caller, string? id, string? confirm, CancellationToken cancellationToken)
     {
-        var preview = await PreviewAsync(caller, id, cancellationToken);
-        if (preview.Preview is not { } goes)
-            return preview;
-        if (DeleteConfirmation.Problem(goes.Confirm, confirm, ignoreCase: true) is { } problem)
-            return preview with { Preview = null, Refusal = DeleteRefusal.NotConfirmed, Message = problem };
+        using var activity = ProtostarTelemetry.StartService<SessionDeleteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller);
+        try
+        {
+            var preview = Preview(await _history.FindAsync(caller, id, cancellationToken));
+            if (preview.Preview is not { } goes)
+                return Record(activity, preview);
+            if (DeleteConfirmation.Problem(goes.Confirm, confirm, ignoreCase: true) is { } problem)
+                return Record(activity, preview with { Preview = null, Refusal = DeleteRefusal.NotConfirmed, Message = problem });
 
-        var deleted = await _transcripts.DeleteAsync(caller, goes.Harness, goes.Id, cancellationToken);
-        return deleted.Failure == TranscriptFailure.None
-            ? preview
-            : preview with { Preview = null, Refusal = deleted.Failure == TranscriptFailure.NotFound ? DeleteRefusal.NotFound : DeleteRefusal.NotAllowed, Message = deleted.Message };
+            var deleted = await _transcripts.DeleteAsync(caller, goes.Harness, goes.Id, cancellationToken);
+            return Record(activity, deleted.Failure == TranscriptFailure.None
+                ? preview
+                : preview with { Preview = null, Refusal = deleted.Failure == TranscriptFailure.NotFound ? DeleteRefusal.NotFound : DeleteRefusal.NotAllowed, Message = deleted.Message });
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // Tags the span with the session a preview or delete found and how it ended: a lookup that found nothing carries the
+    // lookup's own outcome as its refusal.
+    private static DeleteStep<SessionLookup, SessionDeletePreview> Record(Activity? activity, DeleteStep<SessionLookup, SessionDeletePreview> step)
+    {
+        if (step.Find.Session is { } session)
+            activity.ResourceId(session.Transcript.Id).Project(session.Transcript.ProjectId).Machine(session.Transcript.MachineId);
+        if (step.Refusal != DeleteRefusal.None)
+            activity.Refused(step.Refusal);
+        else if (step.Preview is null)
+            activity.Refused(step.Find.Outcome);
+        else
+            activity.Outcome(ProtostarOutcome.Ok);
+        return step;
     }
 
     private static DeleteStep<SessionLookup, SessionDeletePreview> Preview(SessionLookup lookup)

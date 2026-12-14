@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Text;
 using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
+using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Projects;
 
 namespace Protostar.Registry.Api.Memory;
@@ -27,6 +29,21 @@ public sealed class MemoryWriteService
     /// <summary>Creates the memory file <paramref name="path"/> of the project <paramref name="project"/> names, with <paramref name="content"/>.</summary>
     public async Task<ResourceWrite> CreateAsync(RegistryCaller caller, string? project, string? path, string? content, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartService<MemoryWriteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory, name: path).Caller(caller);
+        try
+        {
+            return Record(activity, await CreateCoreAsync(caller, project, path, content, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ResourceWrite> CreateCoreAsync(RegistryCaller caller, string? project, string? path, string? content, CancellationToken cancellationToken)
+    {
         if (string.IsNullOrWhiteSpace(path))
             return ResourceWrite.Fail(WriteFailure.Invalid, "path is required: the file's path in the project's memory folder, for example notes/deploy.md.");
         if (content is null)
@@ -50,6 +67,25 @@ public sealed class MemoryWriteService
     public async Task<ResourceWrite> EditAsync(
         RegistryCaller caller, string? project, string? path, int baseVersion, IReadOnlyList<TextReplacement>? edits, string? content,
         CancellationToken cancellationToken, string? id = null)
+    {
+        using var activity = ProtostarTelemetry.StartService<MemoryWriteService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory, name: path).Caller(caller);
+        if (Guid.TryParse(id, out var fileId))
+            activity.ResourceId(fileId);
+        try
+        {
+            return Record(activity, await EditCoreAsync(caller, project, path, baseVersion, edits, content, cancellationToken, id));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<ResourceWrite> EditCoreAsync(
+        RegistryCaller caller, string? project, string? path, int baseVersion, IReadOnlyList<TextReplacement>? edits, string? content,
+        CancellationToken cancellationToken, string? id)
     {
         if ((edits is null) == (content is null))
             return ResourceWrite.Fail(WriteFailure.Invalid, "Give edits (a list of { old_text, new_text }) or content (the whole file), not both and not neither.");
@@ -89,6 +125,21 @@ public sealed class MemoryWriteService
 
         return Outcome(await _memory.WriteAsync(
             caller, target.ProjectId, new MemoryWriteRequest(machine, stored.Path, Encoding.UTF8.GetBytes(newText), baseVersion), cancellationToken));
+    }
+
+    // Tags the span with the file a write stored and how it ended.
+    private static ResourceWrite Record(Activity? activity, ResourceWrite write)
+    {
+        if (write.Value is { } written)
+        {
+            activity.ResourceId(written.Id).ResourceName(written.Name).ResourceVersion(written.Version).Project(written.ProjectId)
+                .Outcome(written.Change == "unchanged" ? ProtostarOutcome.Unchanged : ProtostarOutcome.Created);
+        }
+        else if (write.Failure == WriteFailure.Edit)
+            activity.Refused(write.Edit);
+        else
+            activity.Refused(write.Failure);
+        return write;
     }
 
     private static ResourceWrite NoMachine() => ResourceWrite.Fail(

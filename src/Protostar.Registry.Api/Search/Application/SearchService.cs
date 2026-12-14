@@ -44,7 +44,28 @@ public sealed class SearchService
     public SearchService(RegistryDbContext db) => _db = db;
 
     /// <summary>The owner's sessions and memory files (or, when asked, agents) matching <paramref name="query"/>, best first.</summary>
+    /// <remarks>The span records the owner, the hit count and how it ended, never the query text or the project filter.</remarks>
     public async Task<SearchResult> SearchAsync(RegistryCaller caller, SearchQuery query, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SearchService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Search).Caller(caller);
+        try
+        {
+            var result = await SearchCoreAsync(caller, query, cancellationToken);
+            if (result.Hits is { } hits)
+                activity.Items(hits.Count).Outcome(ProtostarOutcome.Ok);
+            else
+                activity.Refused("invalid-query");
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    private async Task<SearchResult> SearchCoreAsync(RegistryCaller caller, SearchQuery query, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
 
