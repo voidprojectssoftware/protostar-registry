@@ -192,7 +192,7 @@ public static class SessionEndpoints
             .WithSummary("Say what deleting a session removes, by its id")
             .WithDescription(
                 "As `GET /v1/transcripts/{harness}/{key}/delete-preview`, for the session the id names: what `DELETE /v1/transcripts/{id}` " +
-                "would remove, changing nothing. `registryId` is the id; `id` and `confirm` are the session's key, as the MCP tools name it.")
+                "would remove, changing nothing. `id` is the session's id, `key` its harness key, and `confirm` that whole key.")
             .Produces<SessionDeletePreview>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -252,7 +252,7 @@ public static class SessionEndpoints
             .WithSummary("Say what deleting a session removes")
             .WithDescription(
                 "What `DELETE /v1/transcripts/{harness}/{key}` would remove, changing nothing: the session's title, project, machine, " +
-                "dates, stored size with its subagents', how many subagent transcripts go with it, and `confirm`, its whole id, which the " +
+                "dates, stored size with its subagents', how many subagent transcripts go with it, its `id` and `key`, and `confirm`, its whole key, which the " +
                 "MCP tool `delete_session` needs.")
             .Produces<SessionDeletePreview>()
             .ProducesProblem(StatusCodes.Status400BadRequest)

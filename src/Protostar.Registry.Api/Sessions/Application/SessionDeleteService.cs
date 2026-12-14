@@ -23,7 +23,7 @@ public sealed class SessionDeleteService
         _transcripts = transcripts;
     }
 
-    /// <summary>What deleting the session <paramref name="id"/> names would remove; <paramref name="id"/> may be the start of one, as get_session takes it.</summary>
+    /// <summary>What deleting the session <paramref name="id"/> names would remove; <paramref name="id"/> is its id, its key or the start of its key, as get_session takes it.</summary>
     public async Task<DeleteStep<SessionLookup, SessionDeletePreview>> PreviewAsync(RegistryCaller caller, string? id, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<SessionDeleteService>();
@@ -77,8 +77,8 @@ public sealed class SessionDeleteService
         }
     }
 
-    /// <summary>Deletes the session <paramref name="id"/> names when <paramref name="confirm"/> is its whole id; answers what went.</summary>
-    /// <param name="confirm">The session's whole id, ignoring case as the CLI's <c>--yes</c> does; the start of it is refused.</param>
+    /// <summary>Deletes the session <paramref name="id"/> names when <paramref name="confirm"/> is its whole key; answers what went.</summary>
+    /// <param name="confirm">The session's whole key, ignoring case as the CLI's <c>--yes</c> does; the start of it is refused.</param>
     public async Task<DeleteStep<SessionLookup, SessionDeletePreview>> DeleteAsync(
         RegistryCaller caller, string? id, string? confirm, CancellationToken cancellationToken)
     {
@@ -92,7 +92,7 @@ public sealed class SessionDeleteService
             if (DeleteConfirmation.Problem(goes.Confirm, confirm, ignoreCase: true) is { } problem)
                 return Record(activity, preview with { Preview = null, Refusal = DeleteRefusal.NotConfirmed, Message = problem });
 
-            var deleted = await _transcripts.DeleteAsync(caller, goes.Harness, goes.Id, cancellationToken);
+            var deleted = await _transcripts.DeleteAsync(caller, goes.Harness, goes.Key, cancellationToken);
             return Record(activity, deleted.Failure == TranscriptFailure.None
                 ? preview
                 : preview with { Preview = null, Refusal = deleted.Failure == TranscriptFailure.NotFound ? DeleteRefusal.NotFound : DeleteRefusal.NotAllowed, Message = deleted.Message });
@@ -132,9 +132,10 @@ public sealed class SessionDeleteService
 }
 
 /// <summary>What deleting a session removes and what stays: the delete preview the CLI's question and <c>delete_session</c> share.</summary>
-/// <param name="Id">The session's whole id (its key).</param>
+/// <param name="Id">The id the registry gave the session (ADR 0009), which <c>/v1/transcripts/{id}</c> takes.</param>
+/// <param name="Key">The harness's key for the session.</param>
 /// <param name="Harness">The harness that wrote it.</param>
-/// <param name="Confirm">What <c>confirm</c> must be to delete it: its whole id.</param>
+/// <param name="Confirm">What <c>confirm</c> must be to delete it: its whole key.</param>
 /// <param name="Title">Its title, or its first prompt, redacted; <c>null</c> when it has neither.</param>
 /// <param name="ProjectId">Its project.</param>
 /// <param name="Project">That project's name.</param>
@@ -146,22 +147,20 @@ public sealed class SessionDeleteService
 /// <param name="Subagents">How many subagent transcripts go with it.</param>
 /// <param name="Goes">What the delete removes, in a sentence.</param>
 /// <param name="Stays">What it leaves, in a sentence or two.</param>
-/// <param name="RegistryId">The id the registry gave the session (ADR 0009), which <c>/v1/transcripts/{id}</c> takes; <c>Id</c> is its key, as the MCP session tools name it.</param>
 public sealed record SessionDeletePreview(
-    string Id, string Harness, string Confirm, string? Title, Guid? ProjectId, string? Project, Guid MachineId, string? MachineName,
-    DateTimeOffset? StartedAt, DateTimeOffset? LastActivityAt, long Bytes, int Subagents, string Goes, string Stays, Guid RegistryId)
+    Guid Id, string Key, string Harness, string Confirm, string? Title, Guid? ProjectId, string? Project, Guid MachineId, string? MachineName,
+    DateTimeOffset? StartedAt, DateTimeOffset? LastActivityAt, long Bytes, int Subagents, string Goes, string Stays)
 {
     internal static SessionDeletePreview Of(TranscriptView session, IReadOnlyList<TranscriptView> subagents)
     {
         var t = session.Transcript;
         var subagentWords = subagents.Count == 1 ? "its 1 subagent transcript" : $"its {subagents.Count} subagent transcripts";
         return new(
-            t.Key.Value, t.Harness.Value, t.Key.Value, session.Title, t.ProjectId, session.ProjectName, t.MachineId, session.Machine?.Name,
+            t.Id, t.Key.Value, t.Harness.Value, t.Key.Value, session.Title, t.ProjectId, session.ProjectName, t.MachineId, session.Machine?.Name,
             t.Summary.StartedAt, t.Summary.LastActivityAt, t.Length + subagents.Sum(s => s.Transcript.Length), subagents.Count,
             $"The session {t.Key.Value} goes from the registry for good, with {subagentWords}, their search entries and their stored content; " +
             "it cannot be undone.",
-            "Transcripts on machines are not deleted, and no machine backs the session up again: the registry keeps only its id, and refuses " +
-            "an upload of it. Backups of the registry made before the delete still hold it.",
-            t.Id);
+            "Transcripts on machines are not deleted, and no machine backs the session up again: the registry keeps only its key, and refuses " +
+            "an upload of it. Backups of the registry made before the delete still hold it.");
     }
 }

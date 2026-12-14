@@ -81,7 +81,7 @@ public sealed class McpDeleteSteps
     [Then("the preview's confirm is {string}")]
     public void ThenConfirmIs(string confirm) => Assert.Equal(confirm, Answer["confirm"]!.GetValue<string>());
 
-    [Then("the session preview names its title {string}, its machine, {int} subagent and its size, and confirm is its whole id")]
+    [Then("the session preview names its title {string}, its machine, {int} subagent and its size, and confirm is its whole key")]
     public async Task ThenSessionPreview(string title, int subagents)
     {
         var preview = Answer;
@@ -93,7 +93,8 @@ public sealed class McpDeleteSteps
         Assert.Equal(subagents, preview["subagents"]!.GetValue<int>());
         var size = session["transcript"]!["length"]!.GetValue<long>() + session["subagents"]!.AsArray().Sum(s => s!["length"]!.GetValue<long>());
         Assert.Equal(size, preview["bytes"]!.GetValue<long>());
-        Assert.Equal(key, preview["confirm"]!.GetValue<string>());
+        Assert.Equal((key, key), (preview["confirm"]!.GetValue<string>(), preview["key"]!.GetValue<string>()));
+        Assert.Equal(session["transcript"]!["id"]!.GetValue<Guid>(), preview["id"]!.GetValue<Guid>());
         Assert.NotNull(preview["startedAt"]);
     }
 
@@ -163,14 +164,14 @@ public sealed class McpDeleteSteps
         return CallAsync("delete_session", new() { ["id"] = key, ["confirm"] = key[..^1] });
     }
 
-    [When("the agent deletes the {string} session confirming its whole id")]
+    [When("the agent deletes the {string} session confirming its whole key")]
     public Task WhenDeleteSession(string topic)
     {
         var key = _sessions.Key(topic);
         return CallAsync("delete_session", new() { ["id"] = key[..8], ["confirm"] = key });
     }
 
-    [When("the agent deletes the subagent of the {string} session confirming its whole id")]
+    [When("the agent deletes the subagent of the {string} session confirming its whole key")]
     public Task WhenDeleteSubagent(string topic) =>
         CallAsync("delete_session", new() { ["id"] = _sessions.SubagentKey, ["confirm"] = _sessions.SubagentKey });
 

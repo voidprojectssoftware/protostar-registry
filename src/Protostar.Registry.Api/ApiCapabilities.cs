@@ -353,7 +353,8 @@ internal static class ApiCapabilities
     /// transcript's detail, a known transcript in a lookup, a registration's and an append's answer, and the skills and agents answers carry
     /// it. <c>GET /v1/transcripts/{id}</c>, <c>.../content</c>, <c>.../skills</c>, <c>.../agents</c> and <c>DELETE /v1/transcripts/{id}</c> act
     /// as the harness-and-key routes do (<c>404</c> <c>unknown-transcript</c> for an id you have no transcript by). A registration from another
-    /// machine and a move of its folder to another project keep it. The MCP session tools show it as <c>registryId</c> and take it as <c>id</c>.
+    /// machine and a move of its folder to another project keep it. The MCP session tools and the delete preview give it as <c>id</c>, with the
+    /// harness's key as <c>key</c>, and the session tools take either as <c>id</c>, the registry's id first.
     /// </summary>
     public const string TranscriptIds = "transcript-ids";
 

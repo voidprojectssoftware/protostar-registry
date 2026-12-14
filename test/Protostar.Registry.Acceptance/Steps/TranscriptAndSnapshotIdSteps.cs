@@ -128,8 +128,8 @@ public sealed class TranscriptAndSnapshotIdSteps
     {
         var preview = await Alice.GetJsonAsync($"/v1/transcripts/{_id}/delete-preview");
         Assert.Equal(
-            (_key, _key, _id, subagents),
-            (preview["id"]!.GetValue<string>(), preview["confirm"]!.GetValue<string>(), preview["registryId"]!.GetValue<Guid>(), preview["subagents"]!.GetValue<int>()));
+            (_id, _key, _key, subagents),
+            (preview["id"]!.GetValue<Guid>(), preview["key"]!.GetValue<string>(), preview["confirm"]!.GetValue<string>(), preview["subagents"]!.GetValue<int>()));
     }
 
     [When("alice deletes the subagent by its id")]
