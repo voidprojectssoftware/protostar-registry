@@ -53,15 +53,17 @@ public sealed class MemoryFileIdSteps
     public async Task ThenListingAndDownloadGiveTheId(string path)
     {
         var listed = Assert.Single((await Alice.GetJsonAsync($"/v1/memory/{_projectId}"))["files"]!.AsArray())!;
+        var plural = Assert.Single((await Alice.GetJsonAsync($"/v1/memories?projectId={_projectId}"))["files"]!.AsArray())!;
         var downloaded = Assert.Single((await Alice.GetJsonAsync($"/v1/memory/{_projectId}/content"))["files"]!.AsArray())!;
         Assert.Equal((path, _id), (listed["path"]!.GetValue<string>(), listed["id"]!.GetValue<Guid>()));
+        Assert.Equal((path, _id), (plural["path"]!.GetValue<string>(), plural["id"]!.GetValue<Guid>()));
         Assert.Equal((path, _id), (downloaded["path"]!.GetValue<string>(), downloaded["id"]!.GetValue<Guid>()));
     }
 
     [Then("reading that id answers {string} at version {int} with no content")]
     public async Task ThenReadingAnswers(string path, int version)
     {
-        var file = await Alice.GetJsonAsync($"/v1/memory/files/{_id}");
+        var file = await Alice.GetJsonAsync($"/v1/memories/{_id}");
         Assert.Equal((_id, _projectId, path), (file["id"]!.GetValue<Guid>(), file["projectId"]!.GetValue<Guid>(), file["path"]!.GetValue<string>()));
         Assert.Equal(version, Assert.Single(file["versions"]!.AsArray())!["version"]!.GetValue<int>());
         Assert.Single(file["copies"]!.AsArray());
@@ -71,7 +73,7 @@ public sealed class MemoryFileIdSteps
     [Then("reading that id with its content reads {string}")]
     public async Task ThenReadingWithContent(string text)
     {
-        var file = await Alice.GetJsonAsync($"/v1/memory/files/{_id}?content=true");
+        var file = await Alice.GetJsonAsync($"/v1/memories/{_id}?content=true");
         Assert.Equal(_id, file["content"]!["id"]!.GetValue<Guid>());
         Assert.Equal(text, Encoding.UTF8.GetString(Convert.FromBase64String(file["content"]!["content"]!.GetValue<string>())));
     }
@@ -89,7 +91,7 @@ public sealed class MemoryFileIdSteps
     [When("alice erases that id with every version")]
     public async Task WhenErases()
     {
-        var response = await Alice.Http.DeleteAsync($"/v1/memory/files/{_id}?allVersions=true");
+        var response = await Alice.Http.DeleteAsync($"/v1/memories/{_id}?allVersions=true");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         _answer = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
     }
@@ -101,25 +103,32 @@ public sealed class MemoryFileIdSteps
     [Then("reading that id answers it erased, with no content")]
     public async Task ThenReadingAnswersErased()
     {
-        var file = await Alice.GetJsonAsync($"/v1/memory/files/{_id}?content=true");
+        var file = await Alice.GetJsonAsync($"/v1/memories/{_id}?content=true");
         Assert.Equal((_id, true), (file["id"]!.GetValue<Guid>(), file["erased"]!.GetValue<bool>()));
         Assert.Empty(file["versions"]!.AsArray());
         Assert.Null(file["content"]);
     }
 
     [Then("bob reading that id is refused as an unknown memory file")]
-    public Task ThenBobReadingIsRefused() => AssertUnknownAsync(_scenario.User("bob").Http.GetAsync($"/v1/memory/files/{_id}"));
+    public Task ThenBobReadingIsRefused() => AssertUnknownAsync(_scenario.User("bob").Http.GetAsync($"/v1/memories/{_id}"));
 
     [Then("bob deleting that id is refused as an unknown memory file")]
-    public Task ThenBobDeletingIsRefused() => AssertUnknownAsync(_scenario.User("bob").Http.DeleteAsync($"/v1/memory/files/{_id}"));
+    public Task ThenBobDeletingIsRefused() => AssertUnknownAsync(_scenario.User("bob").Http.DeleteAsync($"/v1/memories/{_id}"));
 
     [Then("alice reading a new id is refused as an unknown memory file")]
-    public Task ThenANewIdIsRefused() => AssertUnknownAsync(Alice.Http.GetAsync($"/v1/memory/files/{Guid.NewGuid()}"));
+    public Task ThenANewIdIsRefused() => AssertUnknownAsync(Alice.Http.GetAsync($"/v1/memories/{Guid.NewGuid()}"));
+
+    [Then("alice listing memories with no project is refused as a bad request")]
+    public async Task ThenListingWithNoProjectIsRefused()
+    {
+        using var response = await Alice.Http.GetAsync("/v1/memories");
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+    }
 
     private async Task PutAsync(string text, int? baseVersion)
     {
         var response = await Alice.Http.PutAsJsonAsync(
-            $"/v1/memory/files/{_id}", new { machineId = await Alice.EnsureMachineAsync(), content = Encoding.UTF8.GetBytes(text), baseVersion });
+            $"/v1/memories/{_id}", new { machineId = await Alice.EnsureMachineAsync(), content = Encoding.UTF8.GetBytes(text), baseVersion });
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         _answer = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
     }

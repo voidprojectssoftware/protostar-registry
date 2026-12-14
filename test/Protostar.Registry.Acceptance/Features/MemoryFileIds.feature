@@ -3,8 +3,9 @@ Feature: Every memory file has its own id
   I want each memory file to have an id that never changes
   So that a tool or an agent can name one file without knowing which project it is filed under today
 
-  ADR 0009. The id is the file's database key, so it survives a move and an erase. The project and path routes keep
-  working; the id routes read, write and delete the same file. Owner scoping and the id lookup are whole-stack claims.
+  ADR 0009. The id is the file's database key, so it survives a move and an erase. The id routes are plural
+  (`/v1/memories/{id}`, and `/v1/memories?projectId=` for a project's files); the older `/v1/memory/...` routes keep
+  working unchanged and read, write and delete the same file. Owner scoping and the id lookup are whole-stack claims.
 
   Background:
     Given a running registry
@@ -34,3 +35,4 @@ Feature: Every memory file has its own id
     Then bob reading that id is refused as an unknown memory file
     And bob deleting that id is refused as an unknown memory file
     And alice reading a new id is refused as an unknown memory file
+    And alice listing memories with no project is refused as a bad request

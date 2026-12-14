@@ -161,7 +161,7 @@ public sealed class StandInMemorySteps
     public async Task ThenKeptItsId(string path)
     {
         var id = _ids[(_standIn!.Value, path)];
-        var file = await Alice.GetJsonAsync($"/v1/memory/files/{id}");
+        var file = await Alice.GetJsonAsync($"/v1/memories/{id}");
         Assert.Equal((id, _repo!.Value, path), (file["id"]!.GetValue<Guid>(), file["projectId"]!.GetValue<Guid>(), file["path"]!.GetValue<string>()));
         var listed = (await Alice.GetJsonAsync($"/v1/memory/{_repo}"))["files"]!.AsArray().Single(f => f!["path"]!.GetValue<string>() == path)!;
         Assert.Equal(id, listed["id"]!.GetValue<Guid>());
@@ -172,7 +172,7 @@ public sealed class StandInMemorySteps
     {
         var (absorbed, survivor) = (_ids[(_standIn!.Value, path)], _ids[(_repo!.Value, repoPath)]);
         Assert.NotEqual(absorbed, survivor);
-        var file = await Alice.GetJsonAsync($"/v1/memory/files/{absorbed}?content=true");
+        var file = await Alice.GetJsonAsync($"/v1/memories/{absorbed}?content=true");
         Assert.Equal((survivor, _repo.Value, repoPath), (file["id"]!.GetValue<Guid>(), file["projectId"]!.GetValue<Guid>(), file["path"]!.GetValue<string>()));
         Assert.Equal(3, file["versions"]!.AsArray().Count);
         Assert.Equal(survivor, file["content"]!["id"]!.GetValue<Guid>());
@@ -182,7 +182,7 @@ public sealed class StandInMemorySteps
     public async Task ThenWritingToAbsorbedId(string path, int version, string repoPath)
     {
         var response = await Alice.Http.PutAsJsonAsync(
-            $"/v1/memory/files/{_ids[(_standIn!.Value, path)]}",
+            $"/v1/memories/{_ids[(_standIn!.Value, path)]}",
             new { machineId = await MachineAsync("laptop"), content = Encoding.UTF8.GetBytes("written by the old id"), baseVersion = version });
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         var written = (await response.Content.ReadFromJsonAsync<JsonObject>())!;

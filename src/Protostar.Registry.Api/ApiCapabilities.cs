@@ -247,8 +247,8 @@ internal static class ApiCapabilities
 
     /// <summary>
     /// Every memory file has an <c>id</c> that never changes while it exists (ADR 0009), in every memory answer: the file listing,
-    /// the content download, push, write, delete and pulled outcomes. <c>GET</c>, <c>PUT</c> and <c>DELETE /v1/memory/files/{id}</c>
-    /// read, write and delete one file by it, as the project and path routes do. An id absorbed when a stand-in was replaced still
+    /// the content download, push, write, delete and pulled outcomes. <c>GET</c>, <c>PUT</c> and <c>DELETE /v1/memories/{id}</c>
+    /// read, write and delete one file by it, as the project and path routes do, and <c>GET /v1/memories?projectId=</c> lists a project's files. An id absorbed when a stand-in was replaced still
     /// finds the file it was taken into, which answers with its own <c>id</c>.
     /// </summary>
     public const string MemoryFileIds = "memory-file-ids";

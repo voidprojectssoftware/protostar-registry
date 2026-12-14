@@ -603,10 +603,12 @@ public sealed class MemoryService
     }
 
     /// <summary>The redacted memory of the project <paramref name="project"/> names, or of its one file at <paramref name="path"/>, as an agent reads it.</summary>
+    /// <param name="caller">The signed-in user whose memory is read.</param>
     /// <param name="project">The project's id, or text in its name, matched against the caller's projects that have memory.</param>
     /// <param name="path">One file's path in the project's memory folder; <c>null</c> or blank for every file.</param>
     /// <param name="version">That file's version to read, which needs <paramref name="path"/> or <paramref name="id"/>; <c>null</c> for the current one.</param>
     /// <param name="id">One file by its id instead of <paramref name="project"/> and <paramref name="path"/> (ADR 0009); an id it absorbed finds it too.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
     /// <remarks>
     /// An id matches exactly; anything else is text in the name, ignoring case. When text matches several projects, one whose
     /// whole name it is wins, so a project whose name another contains stays reachable; otherwise the matches come back to
@@ -748,6 +750,9 @@ public sealed record MemoryFileWriteRequest(Guid MachineId, byte[]? Content, int
 
 /// <summary>Where a memory file is filed now.</summary>
 /// <param name="Id">The file's own id, which differs from the id asked for when that one was absorbed.</param>
+/// <param name="ProjectId">The project it is filed under now.</param>
+/// <param name="ProjectName">That project's name.</param>
+/// <param name="Path">Its path in the project's memory folder.</param>
 public sealed record MemoryFileLocation(Guid Id, Guid ProjectId, string ProjectName, string Path);
 
 /// <summary>One memory file found by id: its project, its versions and copies, and the content asked for.</summary>

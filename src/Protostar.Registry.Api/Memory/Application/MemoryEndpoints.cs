@@ -129,7 +129,11 @@ public static class MemoryEndpoints
 
     public static void MapMemoryEndpoints(this WebApplication app)
     {
-        var memory = app.MapGroup("/v1/memory").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery().WithTags(ApiTags.Memory);
+        // The singular routes predate the plural naming rule (ADR 0009). They stay, unchanged, for clients that use them,
+        // and are marked deprecated; new routes go under /v1/memories.
+        var memory = app.MapGroup("/v1/memory").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery().WithTags(ApiTags.Memory)
+            .Deprecated("Use `/v1/memories` (ADR 0009): `GET /v1/memories?projectId=` and `/v1/memories/{id}`.");
+        var memories = app.MapGroup("/v1/memories").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery().WithTags(ApiTags.Memory);
 
         memory.MapPost("", PushAsync)
             .WithName("PushMemory")
@@ -163,7 +167,15 @@ public static class MemoryEndpoints
             .Produces<MemoryPulledResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound);
-        memory.MapGet("/files/{id:guid}", GetFileAsync)
+        memories.MapGet("", ListFilesByQueryAsync)
+            .AllowReadOnlyTokens()
+            .WithName("ListMemories")
+            .WithSummary("List a project's memory files")
+            .WithDescription($"As `GET /v1/memory/{{projectId}}`: every memory file of the project, each with its `id`, versions and copies. `projectId` is required. A `404` with problem `type` `{MemoryProblemTypes.UnknownProject}` means the project is not yours or does not exist.")
+            .Produces<MemoryProjectFilesResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+        memories.MapGet("/{id:guid}", GetFileAsync)
             .AllowReadOnlyTokens()
             .WithName("GetMemoryFile")
             .WithSummary("Read one memory file by its id")
@@ -171,7 +183,7 @@ public static class MemoryEndpoints
             .Produces<MemoryFileResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound);
-        memory.MapPut("/files/{id:guid}", WriteByIdAsync)
+        memories.MapPut("/{id:guid}", WriteByIdAsync)
             .WithName("WriteMemoryFileById")
             .WithSummary("Create again or edit one memory file by its id")
             .WithDescription("As `PUT /v1/memory/{projectId}/files`, for the file the id names, at its project and path; the body has no `path`. " +
@@ -182,7 +194,7 @@ public static class MemoryEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
-        memory.MapDelete("/files/{id:guid}", DeleteByIdAsync)
+        memories.MapDelete("/{id:guid}", DeleteByIdAsync)
             .WithName("DeleteMemoryFileById")
             .WithSummary("Delete one memory file by its id, keeping or erasing its versions")
             .WithDescription("As `DELETE /v1/memory/{projectId}/files`, for the file the id names. An erased file keeps its id. " +
@@ -338,6 +350,13 @@ public static class MemoryEndpoints
         var projects = await service.ListProjectsAsync(caller, cancellationToken);
         return Results.Ok(projects.Select(MemoryProjectResponse.From).ToArray());
     }
+
+    private static Task<IResult> ListFilesByQueryAsync(
+        [Description("The project, as `GET /v1/memory` or `protostar project` shows it. Required.")] Guid? projectId,
+        ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken) =>
+        projectId is { } project
+            ? ListFilesAsync(project, user, service, cancellationToken)
+            : Task.FromResult(Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "projectId is required: the project whose memory files to list."));
 
     private static async Task<IResult> ListFilesAsync(
         [Description("The project, as `GET /v1/memory` or `protostar project` shows it.")] Guid projectId,

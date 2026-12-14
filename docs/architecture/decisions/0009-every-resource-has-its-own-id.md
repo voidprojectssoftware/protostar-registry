@@ -37,15 +37,24 @@ keep working: they are how a client finds a thing, not what it is.**
 5. **Each resource gets a route by id** next to its natural-key routes, behaving as they do, and a capability names it.
 6. **A child is addressed through its parent.** Versions and copies have ids in the database, but they are not exposed unless a
    route needs them: a version is a file id and a number.
+7. **Every resource is named in the plural, in API routes and CLI commands alike** (the owner, 2026-12-14): `/v1/memories/{id}`,
+   `/v1/memories?projectId=`, `protostar memories`. A collection is `/v1/<resources>`, filtered by query parameters; one resource
+   is `/v1/<resources>/{id}`. A route that predates this rule keeps working unchanged for the clients that use it, and is marked
+   deprecated in OpenAPI, which names its replacement. It is removed only with a new API major. The CLI's commands are renamed
+   in voidprojectssoftware/protostar-cli#247.
 
 ### Memory files (this issue)
 
 - `id` in every memory answer: the file listing, the content download, each push and pulled outcome (absent for a path the
   registry has no file for), and the answers of a write and a delete.
-- `GET /v1/memory/files/{id}` answers one file (project, path, versions, copies; with `content=true` or `version`, the content).
+- `GET /v1/memories?projectId=` lists a project's files, as `GET /v1/memory/{projectId}` does.
+- `GET /v1/memories/{id}` answers one file (project, path, versions, copies; with `content=true` or `version`, the content).
   `PUT` and `DELETE` on the same path write and delete it as the project and path routes do. The MCP tools `list_memory` and
   `get_memory` return the id; `get_memory` and `edit_memory` take `id` instead of `project` and `path`. Capability
   `memory-file-ids`.
+- Every `/v1/memory/...` route keeps working unchanged and is marked deprecated in OpenAPI. Their plural replacements for
+  pushing, downloading, recording a pull and writing by path are not added here; they come with the issues that next change
+  those routes.
 - **Absorbed ids are an array column on the survivor, `MemoryFile.AbsorbedIds` (`uuid[]`).** `Absorb` appends the other file's id
   and the ids it had absorbed, before anything else it does, so even an erased survivor keeps them. A lookup tries the key first
   and only then the owner's files' `AbsorbedIds`, so the common case is a primary key read.
@@ -76,7 +85,7 @@ keep working: they are how a client finds a thing, not what it is.**
 - Two follow-ups build on this one and are not part of it: voidprojectssoftware/protostar-registry#160 (linking a project
   carries its memory, merging files at the same path) and voidprojectssoftware/protostar-registry#161 (moving one memory file to
   another project by id). Both reuse what this record adds: a move keeps the file's id (`MoveTo`), and a merge goes through
-  `Absorb`, which records the absorbed id on the survivor, so `GET /v1/memory/files/{id}` keeps answering for either.
+  `Absorb`, which records the absorbed id on the survivor, so `GET /v1/memories/{id}` keeps answering for either.
 - The other resources (skills, agents, sessions, clusters, projects, configurations) are the sibling issue. Most already have a
   `Guid` key; the work there is showing it, routing by it, and deciding what "merge" means for each. A project replaced by another
   (ADR 0008) is the next case for rule 3.
