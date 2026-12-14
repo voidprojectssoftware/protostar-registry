@@ -153,6 +153,7 @@ builder.Services.AddScoped<AgentChangeService>();
 builder.Services.AddScoped<AgentWriteService>();
 builder.Services.AddScoped<ClusterService>();
 builder.Services.AddScoped<SnapshotService>();
+builder.Services.AddScoped<ConfigurationService>();
 builder.Services.AddScoped<ConfigurationDiffService>();
 
 // Sessions: transcript bookkeeping in Postgres, transcript bytes in any S3-compatible object store
@@ -344,6 +345,7 @@ app.MapProjectEndpoints();
 app.MapMemoryEndpoints();
 app.MapSearchEndpoints();
 app.MapSnapshotEndpoints();
+app.MapConfigurationEndpoints();
 app.MapRegistryMcp();
 
 // API-contract version surface. The CLI checks `apiMajors` on connect to decide compatibility, and `capabilities` before
