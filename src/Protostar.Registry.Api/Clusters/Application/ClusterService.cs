@@ -382,7 +382,7 @@ public sealed record ClusterDeletePreview(string Name, string Confirm, IReadOnly
         cluster.Members.Count switch
         {
             0 => "It is empty, so no member is affected.",
-            1 => "Its one member stays in the registry, as do its versions.",
-            var n => $"Its {n} members stay in the registry, as do their versions.",
+            1 => "Its one member stays in the registry, untouched.",
+            var n => $"Its {n} members stay in the registry, untouched.",
         });
 }

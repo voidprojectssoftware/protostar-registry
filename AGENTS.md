@@ -153,8 +153,11 @@ Skills/
   A rule in a tool is a defect, as in an endpoint, and `EndpointArchitectureTests` checks tool classes the same way.
 - **A tool is classified.** A tool that changes nothing says so with the SDK's own mark,
   `[McpServerTool(ReadOnly = true)]`, which clients also see as `readOnlyHint`; a tool without it is a write, and a
-  read-only token is refused it (`ReadOnlyTokens`). Decide by what it does, and add it to the table in
-  `McpEndpoint.feature`, which fails until every served tool is classified.
+  read-only token is refused it (`ReadOnlyTokens`). A delete is also marked `Destructive = true` (`destructiveHint`) and
+  every other tool `Destructive = false`; it deletes one item, only when its `confirm` argument names it in full
+  (`DeleteConfirmation`), and has a read-only `preview_delete_*` whose facts come from the same service as the HTTP
+  `delete-preview` (ADR 0007). Decide by what it does, and add it to the table in `McpEndpoint.feature`, which fails
+  until every served tool is classified.
 - **Ubiquitous language.** Use the domain's words in code (push, skill, version, creator). "Creator" is
   provenance, not an ownership or permissions grant.
 
