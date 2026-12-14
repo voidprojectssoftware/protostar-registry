@@ -71,9 +71,23 @@ public static class ProjectEndpoints
     {
         null => Results.Ok(ProjectLinkResponse.From(result)),
         ProjectLinkFailure.Invalid => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Error),
-        ProjectLinkFailure.SkillNameClash or ProjectLinkFailure.AgentNameClash => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Error),
+        ProjectLinkFailure.SkillNameClash or ProjectLinkFailure.AgentNameClash =>
+            Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Error, type: ProjectProblemTypes.NameClash),
         _ => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Error),
     };
+}
+
+/// <summary>Problem <c>type</c> URIs of linking and unlinking; clients branch on these, never on the title.</summary>
+public static class ProjectProblemTypes
+{
+    /// <summary>The destination already has a skill or agent of a name the folder would bring with it, so nothing changed (409).</summary>
+    public const string NameClash = "https://protostar.dev/problems/project-name-clash";
+
+    /// <summary>No session was backed up from the folder an agent named on that machine (404); carries the machine's known <c>folders</c>.</summary>
+    public const string UnknownFolder = "https://protostar.dev/problems/unknown-folder";
+
+    /// <summary>The machine an agent named by name is more than one machine with that folder (409); carries the <c>folders</c> by machine id.</summary>
+    public const string AmbiguousFolder = "https://protostar.dev/problems/ambiguous-folder";
 }
 
 /// <summary>A folder on a machine, described by the client's facts.</summary>

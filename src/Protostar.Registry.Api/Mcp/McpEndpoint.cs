@@ -5,8 +5,10 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using OpenIddict.Abstractions;
 using Protostar.Registry.Api.Agents;
+using Protostar.Registry.Api.Clusters;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Memory;
+using Protostar.Registry.Api.Projects;
 using Protostar.Registry.Api.Search;
 using Protostar.Registry.Api.Sessions;
 using Protostar.Registry.Api.Skills;
@@ -41,7 +43,9 @@ public static class McpEndpoint
         "list_sessions to browse, and get_memory to read a project's memory. list_skills, get_skill, list_agents and list_memory list and read " +
         "the rest. Secrets are redacted as [redacted:<type>]. With a token that may write, create_*, edit_* and rename_* change skills, agents " +
         "and memory as the protostar CLI does: an edit names the version it read and replaces text found in it, and a redacted secret is kept " +
-        "as stored, never overwritten by its marker.";
+        "as stored, never overwritten by its marker. list_clusters and get_cluster read the developer's clusters (named groups of skills, " +
+        "agents and projects); create_cluster, rename_cluster, add_to_cluster and remove_from_cluster change them. list_projects and " +
+        "list_machines show the projects and machines, and link_project and unlink_project move a folder's sessions between projects.";
 
     /// <summary>Registers the MCP server, its tools, the read-only classification, the <c>Origin</c> check and <see cref="Policy"/>.</summary>
     public static IServiceCollection AddRegistryMcp(this IServiceCollection services, IConfiguration configuration)
@@ -57,6 +61,9 @@ public static class McpEndpoint
             .WithTools<MemoryTools>()
             .WithTools<AgentTools>()
             .WithTools<SkillTools>()
+            .WithTools<ClusterTools>()
+            .WithTools<ProjectTools>()
+            .WithTools<MachineTools>()
             .WithRequestFilters(filters => filters.AddCallToolFilter(ReadOnlyTokens.Filter));
 
         services.AddOptions<McpOriginOptions>().Bind(configuration.GetSection(McpOriginOptions.Section));

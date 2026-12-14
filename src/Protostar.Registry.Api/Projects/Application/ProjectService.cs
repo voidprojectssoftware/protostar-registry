@@ -177,6 +177,98 @@ public sealed class ProjectService
             : new ProjectFind(ProjectFindOutcome.Found, matches[0], null, []);
     }
 
+    /// <summary>The caller's projects by name, each with the folders on each machine its sessions came from.</summary>
+    /// <remarks>A folder is marked linked when the user linked it to the project, rather than the registry recognising it.</remarks>
+    public async Task<IReadOnlyList<ProjectListing>> ListAsync(RegistryCaller caller, CancellationToken cancellationToken)
+    {
+        var ownerId = caller.UserId;
+        var projects = await _db.Projects.AsNoTracking().Include(p => p.Keys).Where(p => p.OwnerId == ownerId).ToListAsync(cancellationToken);
+        var folders = (await _filings.FoldersAsync(ownerId, cancellationToken)).ToLookup(f => f.ProjectId);
+        return projects
+            .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id)
+            .Select(p => new ProjectListing(
+                p.Id, p.Name, p.CreatedAt,
+                folders[p.Id]
+                    .OrderBy(f => f.MachineName, StringComparer.OrdinalIgnoreCase).ThenBy(f => f.Folder, StringComparer.Ordinal)
+                    .Select(f => new ProjectFolderListing(
+                        f.MachineId, f.MachineName, f.Folder, f.LastBackedUpAt,
+                        p.Keys.Any(k => k.Kind == ProjectKeyKind.Link && k.Key == ProjectIdentity.FolderKeyFor(f.MachineId, f.Folder))))
+                    .ToList()))
+            .ToList();
+    }
+
+    /// <summary>Links a folder the registry knows from its sessions to the project <paramref name="project"/> names, as an agent names them.</summary>
+    /// <param name="caller">The caller.</param>
+    /// <param name="machine">The folder's machine: its id, or its name ignoring case.</param>
+    /// <param name="folder">The folder, exactly as <see cref="ListAsync"/> shows it.</param>
+    /// <param name="project">The project: its id, or text in its name (<see cref="FindAsync"/>).</param>
+    /// <param name="cancellationToken">Cancels the lookups and the save.</param>
+    /// <remarks>
+    /// The folder is described by the facts its latest backed-up session sent, so the link is the one <c>protostar project link</c>
+    /// makes from that folder. A folder no session came from is refused: only its machine can describe it.
+    /// </remarks>
+    public async Task<ProjectLinkResult> LinkFolderAsync(RegistryCaller caller, string? machine, string? folder, string? project, CancellationToken cancellationToken)
+    {
+        var (identity, refused) = await KnownFolderAsync(caller.UserId, machine, folder, cancellationToken);
+        if (refused is not null)
+            return refused;
+
+        var find = await FindAsync(caller, project, cancellationToken);
+        return find.Outcome switch
+        {
+            ProjectFindOutcome.Found => await LinkAsync(caller.UserId, identity!, find.Project!.ProjectId.ToString(), cancellationToken),
+            ProjectFindOutcome.Ambiguous => ProjectLinkResult.Fail(ProjectLinkFailure.AmbiguousProject, find.Message!) with { Choices = find.Choices },
+            ProjectFindOutcome.Unknown => ProjectLinkResult.Fail(ProjectLinkFailure.UnknownProject, find.Message!) with { Choices = find.Choices },
+            _ => ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, find.Message!),
+        };
+    }
+
+    /// <summary>Unlinks a folder the registry knows from its sessions, as <see cref="LinkFolderAsync"/> names it.</summary>
+    /// <remarks>As <c>protostar project unlink</c> from that folder: see <see cref="UnlinkAsync(Guid, ProjectIdentity, CancellationToken)"/>.</remarks>
+    public async Task<ProjectLinkResult> UnlinkFolderAsync(RegistryCaller caller, string? machine, string? folder, CancellationToken cancellationToken)
+    {
+        var (identity, refused) = await KnownFolderAsync(caller.UserId, machine, folder, cancellationToken);
+        return refused ?? await UnlinkAsync(caller.UserId, identity!, cancellationToken);
+    }
+
+    // The identity of the folder an agent named by machine and path, from its latest session; or why it cannot be had.
+    private async Task<(ProjectIdentity? Identity, ProjectLinkResult? Refused)> KnownFolderAsync(
+        Guid ownerId, string? machine, string? folder, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(machine))
+            return (null, ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, "machine is required: the id or name of the machine the folder is on."));
+        if (string.IsNullOrWhiteSpace(folder))
+            return (null, ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, "folder is required: the folder's path as list_projects shows it."));
+        machine = machine.Trim();
+        folder = folder.Trim();
+
+        var known = await _filings.FoldersAsync(ownerId, cancellationToken);
+        var onMachine = known
+            .Where(f => Guid.TryParse(machine, out var id) ? f.MachineId == id : string.Equals(f.MachineName, machine, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var matches = onMachine.Where(f => f.Folder == folder).DistinctBy(f => f.MachineId).ToList();
+        if (matches.Count > 1)
+        {
+            return (null, ProjectLinkResult.Fail(
+                ProjectLinkFailure.AmbiguousFolder,
+                $"More than one of your machines is named '{machine}' and has '{folder}'. Name the machine by its id.") with { Folders = matches });
+        }
+
+        if (matches.Count == 0)
+        {
+            return (null, ProjectLinkResult.Fail(
+                ProjectLinkFailure.UnknownFolder,
+                $"No session was backed up from '{folder}' on a machine '{machine}', so the registry cannot tell what that folder is. " +
+                "Use a folder as list_projects shows it, or link it on that machine with `protostar project link`.")
+                with { Folders = onMachine.DistinctBy(f => f.Folder).OrderBy(f => f.Folder, StringComparer.Ordinal).ToList() });
+        }
+
+        var identity = await _filings.IdentityOfFolderAsync(ownerId, matches[0].MachineId, folder, cancellationToken);
+        return identity is null
+            ? (null, ProjectLinkResult.Fail(ProjectLinkFailure.UnknownFolder, $"No session was backed up from '{folder}' on '{machine}'."))
+            : (identity, null);
+    }
+
     /// <summary>Replaces the stand-in for a harness memory folder with <paramref name="replacementId"/>, now that the folder is placed (ADR 0008).</summary>
     /// <param name="ownerId">The caller.</param>
     /// <param name="standIn">The stand-in's identity (<see cref="ProjectIdentity.ForHarnessFolder"/>).</param>
@@ -429,6 +521,21 @@ public sealed record ProjectResolution(Guid ProjectId, string Name, ProjectRecog
 public sealed record ProjectView(
     Guid? ProjectId, string Name, ProjectRecognition RecognisedBy, string Folder, string? Subpath, IReadOnlyList<ProjectSuggestion> Suggestions);
 
+/// <summary>One of the caller's projects, with the folders its sessions came from.</summary>
+/// <param name="Id">The project's id.</param>
+/// <param name="Name">Its display name: a repo's remote, or a folder's last segment.</param>
+/// <param name="CreatedAt">When the registry first saw it.</param>
+/// <param name="Folders">Each folder on each machine whose sessions are filed under it.</param>
+public sealed record ProjectListing(Guid Id, string Name, DateTimeOffset CreatedAt, IReadOnlyList<ProjectFolderListing> Folders);
+
+/// <summary>A folder on one machine whose sessions are filed under a project.</summary>
+/// <param name="MachineId">The machine's id.</param>
+/// <param name="Machine">The machine's name.</param>
+/// <param name="Folder">The folder: the main worktree for git.</param>
+/// <param name="LastBackedUpAt">When a session from it last changed.</param>
+/// <param name="Linked">Whether the user linked it to this project, rather than the registry recognising it.</param>
+public sealed record ProjectFolderListing(Guid MachineId, string Machine, string Folder, DateTimeOffset LastBackedUpAt, bool Linked);
+
 /// <summary>What linking or unlinking did.</summary>
 public enum ProjectLinkOutcome
 {
@@ -459,6 +566,15 @@ public enum ProjectLinkFailure
 
     /// <summary>The destination already has an agent of a name the folder's agents would bring (<see cref="FolderMove"/>).</summary>
     AgentNameClash,
+
+    /// <summary>An agent's <c>project</c> text fits several projects and is none's whole name.</summary>
+    AmbiguousProject,
+
+    /// <summary>No session was backed up from that folder on that machine, so the registry cannot tell what the folder is.</summary>
+    UnknownFolder,
+
+    /// <summary>The machine's name fits more than one machine that has the folder; name it by id.</summary>
+    AmbiguousFolder,
 }
 
 /// <summary>The result of a link or unlink: the outcome, where the folder belongs now and which skills and agents moved with it, or why it failed.</summary>
@@ -469,6 +585,12 @@ public sealed record ProjectLinkResult(
         new(outcome, view, movedSkills, movedAgents, null, null);
 
     public static ProjectLinkResult Fail(ProjectLinkFailure failure, string error) => new(default, null, [], [], failure, error);
+
+    /// <summary>For <see cref="ProjectLinkFailure.UnknownProject"/> and <see cref="ProjectLinkFailure.AmbiguousProject"/> from an agent's <c>project</c> argument, the projects to choose from.</summary>
+    public IReadOnlyList<ProjectChoice> Choices { get; init; } = [];
+
+    /// <summary>For <see cref="ProjectLinkFailure.UnknownFolder"/> and <see cref="ProjectLinkFailure.AmbiguousFolder"/>, the known folders it may have meant.</summary>
+    public IReadOnlyList<KnownFolder> Folders { get; init; } = [];
 }
 
 /// <summary>The project skills and agents that go with a folder when it is linked or unlinked (<see cref="FolderMove.Following"/>).</summary>
@@ -489,7 +611,21 @@ public interface IFolderFilings
 {
     /// <summary>The projects transcripts from the identity's machine and folder are filed under.</summary>
     Task<IReadOnlyCollection<Guid>> ProjectsOfFolderAsync(Guid ownerId, ProjectIdentity identity, CancellationToken cancellationToken);
+
+    /// <summary>Every folder the owner's sessions were backed up from, on each machine, with the project its sessions are filed under.</summary>
+    Task<IReadOnlyList<KnownFolder>> FoldersAsync(Guid ownerId, CancellationToken cancellationToken);
+
+    /// <summary>The identity of <paramref name="folder"/> on <paramref name="machineId"/>, from the facts its latest backed-up session sent; <c>null</c> when no session came from it.</summary>
+    Task<ProjectIdentity?> IdentityOfFolderAsync(Guid ownerId, Guid machineId, string folder, CancellationToken cancellationToken);
 }
+
+/// <summary>A folder on one of the owner's machines that sessions were backed up from.</summary>
+/// <param name="MachineId">The machine.</param>
+/// <param name="MachineName">Its display name.</param>
+/// <param name="Folder">The folder its sessions are filed by: the main worktree for git.</param>
+/// <param name="ProjectId">The project its sessions are filed under.</param>
+/// <param name="LastBackedUpAt">When a session from it last changed.</param>
+public sealed record KnownFolder(Guid MachineId, string MachineName, string Folder, Guid ProjectId, DateTimeOffset LastBackedUpAt);
 
 /// <summary>What <see cref="ProjectService.FindAsync"/> found.</summary>
 public enum ProjectFindOutcome
