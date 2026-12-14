@@ -120,14 +120,19 @@ public sealed class IndexAppendedChunk : IDomainEventHandler<TranscriptChunkAppe
 
     public async Task HandleAsync(TranscriptChunkAppended domainEvent, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartHandler<IndexAppendedChunk>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Session, domainEvent.TranscriptId).Owner(domainEvent.OwnerId).Machine(domainEvent.MachineId);
         try
         {
             await _indexer.IndexChunkAsync(
                 domainEvent.OwnerId, domainEvent.TranscriptId, domainEvent.ChunkId, domainEvent.MachineId,
                 domainEvent.StartsRevision, domainEvent.Text, cancellationToken);
+            activity.Outcome(ProtostarOutcome.Ok);
         }
         catch (Exception ex) when (ex is DbUpdateException or Npgsql.NpgsqlException)
         {
+            // The append succeeded and the indexing did not: this handler's span is the failure's.
+            ProtostarTelemetry.RecordFailure(activity, ex);
             _logger.LogWarning(ex, "Could not index chunk {ChunkId} of transcript {TranscriptId}; reprocessing will retry it",
                 domainEvent.ChunkId, domainEvent.TranscriptId);
         }
@@ -149,12 +154,16 @@ public sealed class IndexChangedMemoryFile : IDomainEventHandler<MemoryFileChang
 
     public async Task HandleAsync(MemoryFileChanged domainEvent, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartHandler<IndexChangedMemoryFile>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Memory, domainEvent.MemoryFileId).Owner(domainEvent.OwnerId);
         try
         {
             await _indexer.IndexMemoryFileAsync(domainEvent.MemoryFileId, cancellationToken);
+            activity.Outcome(ProtostarOutcome.Ok);
         }
         catch (Exception ex) when (ex is DbUpdateException or Npgsql.NpgsqlException)
         {
+            ProtostarTelemetry.RecordFailure(activity, ex);
             _logger.LogWarning(ex, "Could not index memory file {MemoryFileId}; the search backfill will retry it", domainEvent.MemoryFileId);
         }
     }
@@ -175,12 +184,16 @@ public sealed class IndexPushedAgent : IDomainEventHandler<AgentVersionPushed>
 
     public async Task HandleAsync(AgentVersionPushed domainEvent, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartHandler<IndexPushedAgent>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, domainEvent.AgentId, version: domainEvent.VersionNumber).Owner(domainEvent.PushedById);
         try
         {
             await _indexer.IndexAgentAsync(domainEvent.AgentId, cancellationToken);
+            activity.Outcome(ProtostarOutcome.Ok);
         }
         catch (Exception ex) when (ex is DbUpdateException or Npgsql.NpgsqlException)
         {
+            ProtostarTelemetry.RecordFailure(activity, ex);
             _logger.LogWarning(ex, "Could not index agent {AgentId}; the search backfill will retry it", domainEvent.AgentId);
         }
     }

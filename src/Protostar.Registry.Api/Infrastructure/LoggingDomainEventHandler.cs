@@ -15,7 +15,9 @@ public sealed class LoggingDomainEventHandler<TEvent> : IDomainEventHandler<TEve
 
     public Task HandleAsync(TEvent domainEvent, CancellationToken cancellationToken)
     {
+        using var activity = ProtostarTelemetry.StartHandler<LoggingDomainEventHandler<TEvent>>();
         _logger.LogInformation("Domain event raised: {DomainEvent}", domainEvent);
+        activity.Outcome(ProtostarOutcome.Ok);
         return Task.CompletedTask;
     }
 }
