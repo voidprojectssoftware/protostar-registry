@@ -1,10 +1,13 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Emit;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Skills;
+using Protostar.Registry.ServiceDefaults;
 
 namespace Protostar.Registry.Tests.Architecture;
 
@@ -130,6 +133,118 @@ public sealed class TelemetryArchitectureTests
         Assert.True(tagCalls > 0, "Expected tag calls in ProtostarTelemetry; the check read none.");
         Assert.True(problems.Count == 0, "Undeclared span attribute keys: " + string.Join("; ", problems) + ".");
     }
+
+    [Fact]
+    public void No_log_call_bypasses_the_source_generator()
+    {
+        var calls = new List<string>();
+        var generated = 0;
+        foreach (var assembly in new[] { Api, typeof(ForeignExceptionMessages).Assembly })
+        {
+            foreach (var type in assembly.GetTypes())
+            {
+                foreach (var method in type.GetMethods(All).Cast<MethodBase>().Concat(type.GetConstructors(All)).Where(m => m.GetMethodBody() is not null))
+                {
+                    if (method.GetCustomAttribute<LoggerMessageAttribute>() is not null)
+                        generated++;
+                    foreach (var callee in Il.MembersUsedBy(method).OfType<MethodInfo>())
+                    {
+                        if (callee.DeclaringType == typeof(LoggerExtensions) && callee.Name.StartsWith("Log", StringComparison.Ordinal))
+                            calls.Add($"{Describe(method)} calls LoggerExtensions.{callee.Name}");
+                    }
+                }
+            }
+        }
+
+        Assert.True(generated > 0, "Expected the generated [LoggerMessage] methods; the check read none.");
+        Assert.True(calls.Count == 0,
+            "Log calls that bypass the source generator: " + string.Join("; ", calls.Distinct()) +
+            ". Declare a [LoggerMessage] method in the feature's *Log class instead (ADR 0011).");
+    }
+
+    [Fact]
+    public void Only_the_S3_store_calls_the_AWS_SDK()
+    {
+        var reached = new List<string>();
+        var sdkCalls = 0;
+        foreach (var type in Api.GetTypes().Where(t => !IsCompilerGenerated(t)))
+        {
+            foreach (var member in Il.MembersUsedBy(type))
+            {
+                if (member is not MethodBase callee || callee.DeclaringType?.Namespace?.StartsWith("Amazon", StringComparison.Ordinal) != true)
+                    continue;
+                if (type == typeof(S3BlobStore))
+                    sdkCalls++;
+                else
+                    reached.Add($"{type.Name} calls {callee.DeclaringType.Name}.{callee.Name}");
+            }
+        }
+
+        Assert.True(sdkCalls > 0, "Expected S3BlobStore's calls into the AWS SDK; the check read none.");
+        Assert.True(reached.Count == 0,
+            "Object store calls outside S3BlobStore, which only TracedBlobStore calls: " + string.Join("; ", reached.Distinct()) +
+            ". Go through IBlobStore, so the call is a span (ADR 0011).");
+    }
+
+    [Fact]
+    public void Only_TracedBlobStore_reaches_the_S3_store()
+    {
+        Type[] allowed = [typeof(S3BlobStore), typeof(TracedBlobStore), typeof(ObjectStoreRegistration)];
+        var reached = Api.GetTypes()
+            .Where(t => !IsCompilerGenerated(t) && !allowed.Contains(t))
+            .Where(t => Il.MembersUsedBy(t).Any(RefersToS3BlobStore))
+            .Select(t => t.Name)
+            .ToList();
+
+        Assert.True(reached.Count == 0,
+            $"Code that reaches S3BlobStore without TracedBlobStore: {string.Join(", ", reached)}. Take an IBlobStore instead (ADR 0011).");
+
+        var stores = Api.GetTypes().Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IBlobStore).IsAssignableFrom(t)).ToList();
+        Assert.Equal([typeof(S3BlobStore), typeof(TracedBlobStore)], stores.OrderBy(t => t.Name));
+    }
+
+    [Fact]
+    public void Every_object_store_call_is_a_span()
+    {
+        var map = typeof(TracedBlobStore).GetInterfaceMap(typeof(IBlobStore));
+        Assert.NotEmpty(map.TargetMethods);
+        var spanless = map.TargetMethods
+            .Where(m => !Il.MembersUsedBy(Il.Body(m)).OfType<MethodInfo>().Any(c => c.DeclaringType == typeof(TracedBlobStore) && c.Name == "Start"))
+            .Select(Describe)
+            .ToList();
+
+        Assert.True(spanless.Count == 0, $"TracedBlobStore methods without a span: {string.Join(", ", spanless)}.");
+    }
+
+    [Fact]
+    public void The_host_resolves_the_object_store_as_TracedBlobStore()
+    {
+        var services = new ServiceCollection();
+        services.AddOptions<ObjectStoreOptions>().Configure(o =>
+        {
+            o.ServiceUrl = "http://127.0.0.1:9";
+            o.AccessKey = "key";
+            o.SecretKey = "secret";
+        });
+        services.AddObjectStore();
+        using var provider = services.BuildServiceProvider();
+
+        Assert.IsType<TracedBlobStore>(provider.GetService<IBlobStore>());
+        Assert.DoesNotContain(services, d => d.ServiceType == typeof(IBlobStore) && d.ImplementationType == typeof(S3BlobStore));
+    }
+
+    private static bool RefersToS3BlobStore(MemberInfo member) => member switch
+    {
+        MethodBase method => method.DeclaringType == typeof(S3BlobStore) ||
+            (method.IsGenericMethod && method.GetGenericArguments().Contains(typeof(S3BlobStore))) ||
+            (method.DeclaringType is { IsGenericType: true } owner && owner.GetGenericArguments().Contains(typeof(S3BlobStore))),
+        FieldInfo field => field.DeclaringType == typeof(S3BlobStore) || field.FieldType == typeof(S3BlobStore),
+        _ => false,
+    };
+
+    // A lambda, state machine or display class belongs to the type that declares it; Il.MembersUsedBy reads it there.
+    private static bool IsCompilerGenerated(Type type) =>
+        type.IsNested && (type.Name.Contains('<') || type.GetCustomAttribute<System.Runtime.CompilerServices.CompilerGeneratedAttribute>() is not null);
 
     private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
 
