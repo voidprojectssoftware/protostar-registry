@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.9.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.8.0...v0.9.0) (2026-12-14)
+
+
+### Features
+
+* **api:** agents reach the registry's own MCP endpoint at /mcp ([#127](https://github.com/voidprojectssoftware/protostar-registry/issues/127)) ([#144](https://github.com/voidprojectssoftware/protostar-registry/issues/144)) ([7b0178e](https://github.com/voidprojectssoftware/protostar-registry/commit/7b0178e60886cc8d0ca9178a82a802dcb5dfd6cd))
+* **api:** choose whether the registry migrates on start, and run or print the migration on its own ([#141](https://github.com/voidprojectssoftware/protostar-registry/issues/141)) ([#145](https://github.com/voidprojectssoftware/protostar-registry/issues/145)) ([4c8fb4d](https://github.com/voidprojectssoftware/protostar-registry/commit/4c8fb4d03800b225b423490c11aca9ef4b48da5f))
+* **api:** skills, agents and memory tools over MCP, writes included ([#129](https://github.com/voidprojectssoftware/protostar-registry/issues/129)) ([#147](https://github.com/voidprojectssoftware/protostar-registry/issues/147)) ([4a502e9](https://github.com/voidprojectssoftware/protostar-registry/commit/4a502e92160e30fd58b5ca8919df3da81caa49fd))
+* **config:** one registry diff for configuration documents (protostar-cli[#27](https://github.com/voidprojectssoftware/protostar-registry/issues/27)) ([#146](https://github.com/voidprojectssoftware/protostar-registry/issues/146)) ([71e498e](https://github.com/voidprojectssoftware/protostar-registry/commit/71e498e02e70b2d6cab4ba637d4931238aa8ed1f))
+* **configurations:** machine snapshots of a harness setup (protostar-cli[#26](https://github.com/voidprojectssoftware/protostar-registry/issues/26)) ([#136](https://github.com/voidprojectssoftware/protostar-registry/issues/136)) ([ef60746](https://github.com/voidprojectssoftware/protostar-registry/commit/ef60746c12b9d264239a821924ca5085edc1ba7a))
+* **deploy:** update a self-hosted registry with one command, backed up first, with migrations CI proves ([#140](https://github.com/voidprojectssoftware/protostar-registry/issues/140)) ([#143](https://github.com/voidprojectssoftware/protostar-registry/issues/143)) ([a5513bf](https://github.com/voidprojectssoftware/protostar-registry/commit/a5513bf176bc2e2633e9c4db2ad1e31e37f42a8d))
+* **memory:** memory nobody can place is backed up under a stand-in project (protostar-cli[#219](https://github.com/voidprojectssoftware/protostar-registry/issues/219)) ([#138](https://github.com/voidprojectssoftware/protostar-registry/issues/138)) ([36575c0](https://github.com/voidprojectssoftware/protostar-registry/commit/36575c0d585fb64468149e59f0051369bd11572c))
+
 ## [0.8.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.7.0...v0.8.0) (2026-12-14)
 
 
