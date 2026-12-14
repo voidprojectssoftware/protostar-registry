@@ -76,9 +76,10 @@ public sealed class MemoryFileDeleteTests
 
         var recorded = file.Record(Spare, "/elsewhere", Text("a"), At(6));
 
-        Assert.Equal(MemoryFileChange.Unchanged, recorded.Change);
-        Assert.True(file.Current().DeletedEverywhere);
+        Assert.Equal(new MemoryFileRecorded(MemoryFileChange.Unchanged, 1), recorded);
+        Assert.Equal(new MemoryFileCurrent(2, true), file.Current());
         Assert.Equal(2, file.Versions.Count);
+        Assert.DoesNotContain(file.Copies, c => c.MachineId == Spare);
     }
 
     [Fact]

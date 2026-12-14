@@ -62,6 +62,21 @@ public sealed class RegistryScenario
         return (long)(await command.ExecuteScalarAsync())!;
     }
 
+    /// <summary>How many rows of this scenario's database hold <paramref name="text"/>: memory file content and search index text.</summary>
+    /// <remarks>Read straight from Postgres, so a scenario can show erased content is gone from the tables and not only from the API.</remarks>
+    public async Task<long> CountRowsHoldingAsync(string text)
+    {
+        await using var connection = new NpgsqlConnection(RegistryInfrastructure.ConnectionString(Database));
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT (SELECT count(*) FROM "MemoryFileVersions" WHERE position(convert_to(@text, 'UTF8') IN "Content") > 0)
+                 + (SELECT count(*) FROM "SearchEntries" WHERE strpos("Text", @text) > 0)
+            """, connection);
+        command.Parameters.AddWithValue("text", text);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
     /// <summary>Starts the registry over this scenario's database, creating the database first if needed.</summary>
     /// <remarks>Returns once Program has migrated the database and the hosted services (the client seeder) have started.</remarks>
     public async Task StartAsync()

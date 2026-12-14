@@ -99,7 +99,8 @@ public sealed class MemoryFile : AggregateRoot
     /// anything changed.
     /// <para>
     /// A file deleted from the registry (<see cref="DeletedAt"/>) stays deleted when the content is one of its versions:
-    /// the copy is recorded, but only new content brings the file back. An erased file, and any content ever erased
+    /// the answer names that version and nothing is recorded, so the version it was deleted at stays the one an edit
+    /// starts from. Only new content brings the file back. An erased file, and any content ever erased
     /// from it, is refused (<see cref="MemoryFileChange.Erased"/>) and nothing is recorded.
     /// </para>
     /// </remarks>
@@ -122,6 +123,12 @@ public sealed class MemoryFile : AggregateRoot
 
             // New content is an edit made after the delete: the file is back.
             DeletedAt = null;
+        }
+        else if (DeletedAt is not null)
+        {
+            // Old content says nothing new. Recording the copy would move the deleted file's current version to whatever
+            // that machine holds, and an edit would then start from it.
+            return new MemoryFileRecorded(MemoryFileChange.Unchanged, version.Number);
         }
 
         var copy = CopyOn(machineId, folder);
