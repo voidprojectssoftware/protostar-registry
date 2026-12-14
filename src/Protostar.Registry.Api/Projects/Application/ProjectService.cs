@@ -306,7 +306,7 @@ public sealed class ProjectService
         return found.Count switch
         {
             1 => (found[0], null),
-            0 => (null, ProjectLinkResult.Fail(ProjectLinkFailure.UnknownProject, $"No project '{text}'. Use its name or id, as `protostar projects` shows them.")),
+            0 => (null, ProjectLinkResult.Fail(ProjectLinkFailure.UnknownProject, $"No project '{text}'. Use its name or id, as `protostar projects list` shows them.")),
             _ => (null, ProjectLinkResult.Fail(ProjectLinkFailure.UnknownProject,
                 $"More than one project has the origin '{text}'. Use its name: {string.Join(", ", found.Select(p => p.Name).Order(StringComparer.Ordinal))}.")),
         };
