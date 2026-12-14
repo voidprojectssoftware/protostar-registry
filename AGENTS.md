@@ -196,8 +196,13 @@ Every action is one trace, from the CLI through the registry (ADR 0011, epic pro
   or tool calls without a span (a method that delegates to another starts its own), a domain event handler or
   background pass without one, an attribute key that is not a `ProtostarAttributes` constant, a
   `LoggerExtensions.Log*` call (11.3), or object store code outside `TracedBlobStore` (an AWS SDK call outside
-  `S3BlobStore`, any other code reaching `S3BlobStore`, a `TracedBlobStore` method without a span) (11.2); the canary scenario in
-  `Telemetry.feature` fails when any exported attribute or log holds content or a token.
+  `S3BlobStore`, any other code reaching `S3BlobStore`, a `TracedBlobStore` method without a span) (11.2).
+  `Telemetry.feature` (11.4) runs the API on Kestrel exporting to a real OpenTelemetry Collector container (pinned by
+  digest, `Support/TelemetryCollector`) and reads its OTLP JSON back (`Support/CollectedTelemetry`): it fails when a
+  request's span tree loses a level, a failure is not Error with an `exception` event and an Error log in the same
+  trace, a library's message is exported, or any exported value holds a canary or a token. A new scenario selects by
+  its own trace id (several hosts share the collector and the process's listeners), and waits with
+  `CollectedTelemetry.WaitForAsync`, never a sleep.
 
 ## API capabilities
 

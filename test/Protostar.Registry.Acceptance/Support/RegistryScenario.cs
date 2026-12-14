@@ -32,12 +32,15 @@ namespace Protostar.Registry.Acceptance.Support;
 /// </remarks>
 public sealed class RegistryScenario
 {
-    private static readonly Uri BaseAddress = new("https://localhost");
+    private static readonly Uri TestServerAddress = new("https://localhost");
 
     private readonly Dictionary<string, RegistryUser> _users = new(StringComparer.Ordinal);
     private readonly string _bucket = "acceptance-" + Guid.NewGuid().ToString("N")[..20];
     private RegistryFactory? _factory;
     private bool _databaseCreated;
+
+    /// <summary>This scenario's bucket on the shared object store.</summary>
+    public string Bucket => _bucket;
 
     /// <summary>This scenario's database on the shared server.</summary>
     public string Database { get; } = "acceptance_" + Guid.NewGuid().ToString("N");
@@ -88,14 +91,34 @@ public sealed class RegistryScenario
     /// </remarks>
     /// <param name="services">Test-only services to add to the host; <c>null</c> for the registry as it ships.</param>
     /// <param name="settings">Settings to add or override, such as <c>Database:Migrate</c>; <c>null</c> for none.</param>
+    /// <param name="kestrel">Serve on Kestrel over HTTPS on a loopback port, as a deployment does, instead of TestServer (see <see cref="RegistryFactory"/>).</param>
     public async Task StartAsync(
         Action<Microsoft.Extensions.DependencyInjection.IServiceCollection>? services = null,
-        IReadOnlyDictionary<string, string>? settings = null)
+        IReadOnlyDictionary<string, string>? settings = null,
+        bool kestrel = false)
     {
         if (!_databaseCreated)
             await CreateDatabaseAsync();
-        _factory = new RegistryFactory(Database, _bucket, services, settings);
-        _ = _factory.Server;
+        _factory = new RegistryFactory(Database, _bucket, services, settings, kestrel);
+        _factory.StartServer();
+    }
+
+    /// <summary>The registry's origin as its clients address it: <c>https://localhost</c> on TestServer, Kestrel's loopback address otherwise.</summary>
+    public Uri BaseAddress => Factory.Certificate is null ? TestServerAddress : Factory.KestrelAddress;
+
+    /// <summary>A client of the registry with the given options, over TestServer's handler or, on Kestrel, a socket that trusts only the host's certificate.</summary>
+    private HttpClient CreateClient(WebApplicationFactoryClientOptions options)
+    {
+        if (Factory.Certificate is not { } certificate)
+            return Factory.CreateClient(options);
+
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = options.AllowAutoRedirect,
+            UseCookies = options.HandleCookies,
+            SslOptions = { RemoteCertificateValidationCallback = (_, presented, _, _) => presented is not null && presented.GetCertHashString() == certificate.GetCertHashString() },
+        };
+        return new HttpClient(handler) { BaseAddress = BaseAddress };
     }
 
     /// <summary>Stops the registry and keeps its database, so the scenario can change the database and start it again.</summary>
@@ -201,7 +224,7 @@ public sealed class RegistryScenario
     }
 
     /// <summary>An HTTP client with no credentials.</summary>
-    public HttpClient CreateAnonymousClient() => Factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = BaseAddress });
+    public HttpClient CreateAnonymousClient() => CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = BaseAddress });
 
     /// <summary>Signs <paramref name="login"/> in through the OAuth flow the CLI uses and returns them with their access token.</summary>
     public async Task<RegistryUser> SignInAsync(string login)
@@ -218,7 +241,7 @@ public sealed class RegistryScenario
     /// <remarks>The sign-in is the test-only GitHub stand-in; the browser then goes through <c>/connect/authorize</c> as a real one does.</remarks>
     public async Task<HttpClient> CreateBrowserAsync(string login)
     {
-        var browser = Factory.CreateClient(new WebApplicationFactoryClientOptions
+        var browser = CreateClient(new WebApplicationFactoryClientOptions
         {
             BaseAddress = BaseAddress,
             AllowAutoRedirect = false,

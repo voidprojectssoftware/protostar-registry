@@ -5,6 +5,7 @@ using Protostar.Registry.Api.Infrastructure;
 namespace Protostar.Registry.Tests.Infrastructure;
 
 /// <summary>Every object store call is a Client span with the S3 conventions, and a failed call is an Error span (ADR 0011, registry#171).</summary>
+[Collection(nameof(ProcessWideTelemetry))]
 public sealed class TracedBlobStoreTests : IDisposable
 {
     private const string Key = "transcripts/0b6f/r1/0000000000000000-1.jsonl.gz";

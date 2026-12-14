@@ -5,7 +5,7 @@ using Testcontainers.PostgreSql;
 
 namespace Protostar.Registry.Acceptance.Support;
 
-/// <summary>The Docker containers and token certificates one test run shares: Postgres 18 and RustFS 1.0.5.</summary>
+/// <summary>The Docker containers and token certificates one test run shares: Postgres 18, RustFS 1.0.5 and an OpenTelemetry Collector.</summary>
 /// <remarks>
 /// <para>
 /// Started once per run (see <see cref="TestRunHooks"/>) because a container start costs seconds and a database or a
@@ -30,6 +30,7 @@ public static class RegistryInfrastructure
 
     private static PostgreSqlContainer? _postgres;
     private static IContainer? _objectStore;
+    private static IContainer? _collector;
 
     /// <summary>The token signing and encryption certificates, as the production host loads them.</summary>
     public static TokenCertificateFiles Certificates { get; private set; } = null!;
@@ -50,7 +51,9 @@ public static class RegistryInfrastructure
             .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(S3Port).ForPath("/health")))
             .Build();
 
-        await Task.WhenAll(_postgres.StartAsync(), _objectStore.StartAsync());
+        _collector = TelemetryCollector.Build(Label);
+
+        await Task.WhenAll(_postgres.StartAsync(), _objectStore.StartAsync(), _collector.StartAsync());
     }
 
     public static async Task StopAsync()
@@ -59,6 +62,8 @@ public static class RegistryInfrastructure
             await _postgres.DisposeAsync();
         if (_objectStore is not null)
             await _objectStore.DisposeAsync();
+        if (_collector is not null)
+            await _collector.DisposeAsync();
         Certificates?.Dispose();
     }
 
@@ -75,6 +80,15 @@ public static class RegistryInfrastructure
     public static string AccessKey => ObjectStoreAccessKey;
 
     public static string SecretKey => ObjectStoreSecretKey;
+
+    /// <summary>The collector's OTLP/HTTP base URL, for <c>OTEL_EXPORTER_OTLP_ENDPOINT</c>.</summary>
+    public static string CollectorUrl => TelemetryCollector.Url(Collector);
+
+    /// <summary>Everything the collector has written so far: OTLP JSON, one export request per line.</summary>
+    public static Task<string> ReadCollectedAsync() => TelemetryCollector.ReadAsync(Collector);
+
+    private static IContainer Collector =>
+        _collector ?? throw new InvalidOperationException("The test run's containers have not been started.");
 
     private static PostgreSqlContainer Postgres =>
         _postgres ?? throw new InvalidOperationException("The test run's containers have not been started.");

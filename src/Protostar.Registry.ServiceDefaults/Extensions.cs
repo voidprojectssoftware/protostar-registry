@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
@@ -87,7 +88,7 @@ public static class Extensions
     /// <summary>The <c>service.name</c> the registry reports, unless <c>OTEL_SERVICE_NAME</c> names another (the AppHost names its resource).</summary>
     public const string ServiceName = "protostar-registry";
 
-    /// <summary>Adds OpenTelemetry logging, metrics and tracing, exported over OTLP when <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> is set.</summary>
+    /// <summary>Adds OpenTelemetry logging, metrics and tracing, exported over OTLP when <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> is set, each signal unless <c>OTEL_{SIGNAL}_EXPORTER=none</c>.</summary>
     /// <remarks>
     /// <c>OTEL_SDK_DISABLED=true</c> adds none of it: no provider, no listener, so the registry's own spans are never even
     /// created. Traced sources: the API's own (<c>Protostar.Registry.Api</c>, the application name), ASP.NET Core, HttpClient,
@@ -109,7 +110,7 @@ public static class Extensions
             logging.IncludeScopes = true;
         });
 
-        // Before UseOtlpExporter adds the exporter, so a library exception's message is gone before a record is exported.
+        // Before AddOpenTelemetryExporters adds the exporter, so a library exception's message is gone before a record is exported.
         builder.Services.ConfigureOpenTelemetryLoggerProvider(logging => logging.AddProcessor(new ForeignExceptionLogProcessor()));
 
         var serviceName = builder.Configuration["OTEL_SERVICE_NAME"] is { Length: > 0 } configured ? configured : ServiceName;
@@ -169,24 +170,40 @@ public static class Extensions
         return "?" + string.Join('&', pairs.Select(pair => pair.Split('=', 2)[0] + "=Redacted"));
     }
 
+    /// <summary>Adds the OTLP exporter to each signal that exports: one with <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> set and <c>OTEL_{SIGNAL}_EXPORTER</c> not <c>none</c>.</summary>
+    /// <remarks>
+    /// <para>
+    /// Per signal rather than <c>UseOtlpExporter</c>, which always exports all three: an operator whose logs already reach
+    /// their backend from the console (Alloy or Promtail shipping <c>docker logs</c> to Loki) sets <c>OTEL_LOGS_EXPORTER=none</c>
+    /// so each line arrives once, and one whose collector takes only traces (Tempo's own OTLP receiver) sets
+    /// <c>OTEL_METRICS_EXPORTER=none</c> too. <c>OTEL_TRACES_EXPORTER</c>, <c>OTEL_METRICS_EXPORTER</c> and
+    /// <c>OTEL_LOGS_EXPORTER</c> are the specification's variables; the .NET SDK does not read them, so this does, for the
+    /// values <c>otlp</c> (the default) and <c>none</c>.
+    /// </para>
+    /// <para>
+    /// Each exporter reads the standard variables itself: <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> (a base URL; with
+    /// <c>http/protobuf</c> it appends <c>/v1/traces</c>, <c>/v1/metrics</c>, <c>/v1/logs</c>), <c>OTEL_EXPORTER_OTLP_PROTOCOL</c>
+    /// (the .NET default is <c>grpc</c>), <c>OTEL_EXPORTER_OTLP_HEADERS</c> and <c>OTEL_EXPORTER_OTLP_TIMEOUT</c>.
+    /// </para>
+    /// </remarks>
     private static TBuilder AddOpenTelemetryExporters<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {
-        var useOtlpExporter = !string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);
-
-        if (useOtlpExporter)
-        {
-            builder.Services.AddOpenTelemetry().UseOtlpExporter();
-        }
-
-        // Uncomment the following lines to enable the Azure Monitor exporter (requires the Azure.Monitor.OpenTelemetry.AspNetCore package)
-        //if (!string.IsNullOrEmpty(builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
-        //{
-        //    builder.Services.AddOpenTelemetry()
-        //       .UseAzureMonitor();
-        //}
+        if (Exports(builder.Configuration, "TRACES"))
+            builder.Services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddOtlpExporter());
+        if (Exports(builder.Configuration, "METRICS"))
+            builder.Services.ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddOtlpExporter());
+        // Registered after ForeignExceptionLogProcessor, so the exporter is the last processor and sees records without library messages.
+        if (Exports(builder.Configuration, "LOGS"))
+            builder.Services.ConfigureOpenTelemetryLoggerProvider(logging => logging.AddOtlpExporter());
 
         return builder;
     }
+
+    /// <summary>Whether <paramref name="signal"/> (<c>TRACES</c>, <c>METRICS</c>, <c>LOGS</c>) is exported over OTLP.</summary>
+    /// <remarks>An endpoint is required; then any value of <c>OTEL_{signal}_EXPORTER</c> but <c>none</c> exports, as unset does.</remarks>
+    public static bool Exports(IConfiguration configuration, string signal) =>
+        !string.IsNullOrWhiteSpace(configuration["OTEL_EXPORTER_OTLP_ENDPOINT"])
+        && !string.Equals(configuration[$"OTEL_{signal}_EXPORTER"]?.Trim(), "none", StringComparison.OrdinalIgnoreCase);
 
     public static TBuilder AddDefaultHealthChecks<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {

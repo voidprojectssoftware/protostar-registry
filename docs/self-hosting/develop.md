@@ -31,6 +31,41 @@ protostar auth login --provider dev             # the CLI's default registry is 
 On Linux, if the CLI reports a certificate error, `export SSL_CERT_DIR=$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs`
 first.
 
+## See a CLI command and the registry in one trace
+
+The dashboard receives the registry's traces and logs already. A CLI that sends its own (protostar-cli after
+v0.12.0, which sends whenever an OTLP endpoint is set) joins them: the command's span, its requests, and the
+registry's spans under each request, in one trace. When the API is ready the AppHost prints where the CLI's
+settings are:
+
+```text
+  CLI telemetry into this dashboard: OTLP https://127.0.0.1:42783 (gRPC, the dashboard's API key in x-otlp-api-key).
+    The variables, key included, are in /tmp/protostar-registry-7750-cli-telemetry.env (only you can read it):
+    set -a; . /tmp/protostar-registry-7750-cli-telemetry.env; set +a        then run protostar in that shell.
+```
+
+So, in the terminal you run the CLI from:
+
+```bash
+set -a; . /tmp/protostar-registry-7443-cli-telemetry.env; set +a    # the file the AppHost named
+export SSL_CERT_DIR=$HOME/.aspnet/dev-certs/trust:/etc/ssl/certs     # Linux: trust the development certificate
+protostar skills push my-skill
+```
+
+Then open the dashboard's **Traces** page: `protostar skills push` is a trace with the CLI's `GET` and `POST`
+spans and the API's `POST /v1/skills/`, `SkillPushService.Push` and database spans under them.
+
+- The file holds `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` (the dashboard's endpoint is gRPC;
+  the CLI's own default is `http/protobuf`) and `OTEL_EXPORTER_OTLP_HEADERS` with the dashboard's API key. The key
+  is never printed, so it stays out of terminal scrollback; the file is readable by you alone.
+- The endpoint and key are new each time the AppHost starts (on a port other than 7443 the endpoint's port is
+  random too), so source the file again after a restart. To keep the key across restarts, set your own once:
+  `dotnet user-secrets set AppHost:OtlpApiKey <a long random value> --project src/Protostar.Registry.AppHost`.
+- The endpoint serves the ASP.NET Core development certificate, which the CLI trusts only with
+  `dotnet dev-certs https --trust` and, on Linux, the `SSL_CERT_DIR` above.
+- Leave the variables out of shells where you do not want the CLI to send: the CLI sends whenever
+  `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+
 ## Tests
 
 ```bash

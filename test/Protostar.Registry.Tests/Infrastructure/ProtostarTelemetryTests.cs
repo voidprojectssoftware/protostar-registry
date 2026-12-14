@@ -5,6 +5,7 @@ using Protostar.Registry.Api.Skills;
 namespace Protostar.Registry.Tests.Infrastructure;
 
 /// <summary>The registry's span helpers: names, the refusal rule, and what a recorded failure carries (ADR 0011).</summary>
+[Collection(nameof(ProcessWideTelemetry))]
 public sealed class ProtostarTelemetryTests : IDisposable
 {
     private readonly ActivityListener _listener;

@@ -1,0 +1,504 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json.Nodes;
+using Amazon.Runtime;
+using Amazon.S3;
+using Amazon.S3.Model;
+using ModelContextProtocol.Client;
+using Protostar.Registry.Acceptance.Support;
+using Reqnroll;
+using Xunit;
+
+namespace Protostar.Registry.Acceptance.Steps;
+
+/// <summary>Steps for <c>Telemetry.feature</c>: requests sent from inside a span the scenario started, read back from the collector by that span's trace id.</summary>
+/// <remarks>
+/// <para>
+/// The shape is the CLI's: a span of the caller's own (the CLI's command span, an agent's span) is current while the
+/// request goes out, the HttpClient instrumentation makes the client span under it and sends its traceparent, and the
+/// registry continues the trace. The registry runs on Kestrel here, so the request crosses a real socket. The caller's
+/// own span comes from no <see cref="ActivitySource"/> and is not exported; the HTTP client span is, because the host's
+/// tracer provider listens to HttpClient in this process.
+/// </para>
+/// <para>
+/// Assertions wait, bounded, for the span they need (<see cref="CollectedTelemetry.WaitForAsync"/>), and assertions that
+/// something is absent read after the positive ones have passed.
+/// </para>
+/// </remarks>
+[Binding]
+public sealed class TelemetrySteps
+{
+    private const string StoreMessage = "The specified key does not exist";
+
+    private readonly RegistryScenario _scenario;
+    private readonly Dictionary<string, (string Revision, long Length)> _registered = new();
+    private readonly List<(string Request, CallerSpan Caller)> _requests = [];
+    private CallerSpan? _caller;
+    private HttpResponseMessage? _response;
+    private string? _sessionKey;
+    private string? _canary;
+    private McpClient? _mcp;
+    private string? _mcpToken;
+
+    public TelemetrySteps(RegistryScenario scenario) => _scenario = scenario;
+
+    private RegistryUser Alice => _scenario.User("alice");
+
+    private CallerSpan Caller => _caller ?? throw new InvalidOperationException("No request in this scenario carried a traceparent.");
+
+    [Given("a running registry exporting its telemetry to the collector")]
+    public Task GivenARegistryExportingTelemetry() => _scenario.StartAsync(kestrel: true, settings: new Dictionary<string, string>
+    {
+        // The standard variables, as a deployment sets them (docs/deploy/production.md), here through configuration.
+        ["OTEL_EXPORTER_OTLP_ENDPOINT"] = RegistryInfrastructure.CollectorUrl,
+        ["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf",
+        ["OTEL_RESOURCE_ATTRIBUTES"] = "deployment.environment.name=acceptance",
+        ["OTEL_BSP_SCHEDULE_DELAY"] = "100",
+        ["OTEL_BLRP_SCHEDULE_DELAY"] = "100",
+        // Information, not the suite's Warning: the canary scenario checks every line an operator would ship.
+        ["Logging:LogLevel:Default"] = "Information",
+    });
+
+    [AfterScenario(Order = 0)]
+    public async Task DisposeMcpAsync()
+    {
+        if (_mcp is not null)
+            await _mcp.DisposeAsync();
+        _mcp = null;
+    }
+
+    // ---- requests --------------------------------------------------------------------------------------------------
+
+    [When("alice pushes the skill {string} from inside a span of her own")]
+    public async Task WhenAlicePushesTraced(string name) =>
+        _response = await Traced($"push {name}", () => Alice.PushSkillAsync(name));
+
+    [Given("alice has pushed the skill {string} twice")]
+    public async Task GivenPushedTwice(string name)
+    {
+        Assert.Equal(HttpStatusCode.Created, (await Alice.PushSkillAsync(name)).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await Alice.PushSkillAsync(name, baseVersion: 1)).StatusCode);
+    }
+
+    [When("alice pushes {string} on base version {int} from inside a span of her own")]
+    public async Task WhenAlicePushesOnBase(string name, int baseVersion) =>
+        _response = await Traced($"push {name} on {baseVersion}", () => Alice.PushSkillAsync(name, baseVersion));
+
+    [Then("the push answered {int}")]
+    [Then("the append answered {int}")]
+    public async Task ThenAnswered(int status) =>
+        Assert.True((int)_response!.StatusCode == status, $"Answered {(int)_response.StatusCode}: {await _response.Content.ReadAsStringAsync()}");
+
+    [Given("alice has registered the session {string}")]
+    public async Task GivenRegistered(string key)
+    {
+        var machineId = await Alice.EnsureMachineAsync();
+        var registered = await Alice.Http.PutAsJsonAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}", new { kind = "session", machineId, sourcePath = $"/home/alice/.claude/projects/demo/{key}.jsonl" });
+        Assert.True(registered.IsSuccessStatusCode, $"Registering answered {(int)registered.StatusCode}");
+        var position = (await registered.Content.ReadFromJsonAsync<JsonObject>())!;
+        _registered[key] = (position["revision"]!.ToString(), position["length"]!.GetValue<long>());
+        _sessionKey = key;
+    }
+
+    [When("alice appends a chunk to that session from inside a span of her own")]
+    public async Task WhenAliceAppends()
+    {
+        var key = _sessionKey!;
+        var (revision, length) = _registered[key];
+        _response = await Traced("append", () => Alice.AppendPromptAsync(key, "Deploy the staging branch.", int.Parse(revision), length));
+    }
+
+    [Given("alice has backed up the session {string}")]
+    public async Task GivenBackedUp(string key)
+    {
+        await Alice.BackUpSessionAsync("Summarise the incident report.", key);
+        _sessionKey = key;
+    }
+
+    [Given("that session's content is gone from the object store")]
+    public async Task GivenContentGone()
+    {
+        using var s3 = new AmazonS3Client(
+            new BasicAWSCredentials(RegistryInfrastructure.AccessKey, RegistryInfrastructure.SecretKey),
+            new AmazonS3Config { ServiceURL = RegistryInfrastructure.ObjectStoreUrl, ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
+        var listed = await s3.ListObjectsV2Async(new ListObjectsV2Request { BucketName = _scenario.Bucket, Prefix = "transcripts/" });
+        Assert.NotEmpty(listed.S3Objects ?? []);
+        foreach (var blob in listed.S3Objects!)
+            await s3.DeleteObjectAsync(_scenario.Bucket, blob.Key);
+    }
+
+    [When("alice downloads that session from inside a span of her own")]
+    public async Task WhenAliceDownloads() =>
+        _response = await Traced("download", () => Alice.Http.GetAsync($"/v1/transcripts/{RegistryUser.Harness}/{_sessionKey}/content"));
+
+    [Then("the download failed with {int}")]
+    public void ThenDownloadFailed(int status) => Assert.Equal(status, (int)_response!.StatusCode);
+
+    // ---- trace shape -----------------------------------------------------------------------------------------------
+
+    [Then("the trace holds the server span {string} as the child of alice's HTTP client span, under her own span")]
+    public async Task ThenServerSpan(string name)
+    {
+        var server = await ServerSpanAsync();
+        Assert.Equal(name, server.Name);
+    }
+
+    [Then("the trace holds {string} as the child of the server span, with:")]
+    public async Task ThenChildOfServer(string name, Table table)
+    {
+        var server = await ServerSpanAsync();
+        var span = await SpanAsync(name, s => s.ParentSpanId == server.SpanId, $"as the child of {server.Name}");
+        AssertAttributes(span, table);
+    }
+
+    [Then("the trace holds a Client span of the {string} source under {string}, with {string} {string}")]
+    public async Task ThenClientOfSourceUnder(string source, string ancestor, string key, string value)
+    {
+        var parent = await SpanAsync(ancestor);
+        var collected = await CollectedAsync(c => Descendants(c, parent).Any(s => s.Scope == source && s.Kind == "Client"));
+        var spans = Descendants(collected, parent).Where(s => s.Scope == source && s.Kind == "Client").ToList();
+        Assert.True(spans.Count > 0, $"No Client span of {source} under {ancestor}. The trace:\n{Describe(collected)}");
+        Assert.All(spans, s => Assert.Equal(value, s[key]));
+    }
+
+    [Then("the trace holds a Client span {string} under {string}, with:")]
+    public async Task ThenClientSpanUnder(string name, string ancestor, Table table)
+    {
+        var parent = await SpanAsync(ancestor);
+        var collected = await CollectedAsync(c => Descendants(c, parent).Any(s => s.Name == name));
+        var span = Descendants(collected, parent).FirstOrDefault(s => s.Name == name && s.Kind == "Client");
+        Assert.True(span is not null, $"No Client span {name} under {ancestor}. The trace:\n{Describe(collected)}");
+        AssertAttributes(span!, table);
+    }
+
+    [Then("{string} names the scenario's bucket and a key made of ids")]
+    public async Task ThenBucketAndKey(string name)
+    {
+        var span = await SpanAsync(name);
+        Assert.Equal(_scenario.Bucket, span["aws.s3.bucket"]);
+        // transcripts/{owner}/{transcript}/r{revision}/{offset}-{chunk}.jsonl.gz: Guids, numbers and fixed words only.
+        Assert.Matches(@"^transcripts/[0-9a-f-]{32,36}/[0-9a-f-]{32,36}/r\d+/\d+-[0-9a-f-]{32,36}\.jsonl\.gz$", span["aws.s3.key"]);
+    }
+
+    [Then("every span the registry made for the request has status Unset")]
+    public async Task ThenAllUnset()
+    {
+        var server = await ServerSpanAsync();
+        var collected = await CollectedAsync(_ => true);
+        var spans = Descendants(collected, server).Prepend(server).ToList();
+        Assert.True(spans.Count > 1, $"The server span has nothing under it:\n{Describe(collected)}");
+        Assert.True(spans.All(s => s.Status == "Unset"), $"Spans not Unset:\n{Describe(collected)}");
+    }
+
+    [Then("alice's HTTP client span has status Error with {string} {string}, as the HTTP conventions ask of a client")]
+    public async Task ThenClientSpanError(string key, string value)
+    {
+        var server = await ServerSpanAsync();
+        var collected = await CollectedAsync(_ => true);
+        var client = collected.Trace(Caller.TraceId).Single(s => s.SpanId == server.ParentSpanId);
+        Assert.Equal("Error", client.Status);
+        Assert.Equal(value, client[key]);
+    }
+
+    [Then("every span of the trace names the service {string} and the environment {string}")]
+    public async Task ThenServiceName(string service, string environment)
+    {
+        await ServerSpanAsync();
+        var collected = await CollectedAsync(_ => true);
+        Assert.All(collected.Trace(Caller.TraceId), s =>
+        {
+            Assert.Equal(service, s.Resource.GetValueOrDefault("service.name"));
+            // From OTEL_RESOURCE_ATTRIBUTES, as docs/deploy/production.md sets it.
+            Assert.Equal(environment, s.Resource.GetValueOrDefault("deployment.environment.name"));
+        });
+    }
+
+    // ---- failure ---------------------------------------------------------------------------------------------------
+
+    [Then("the server span of the trace has status Error")]
+    public async Task ThenServerError()
+    {
+        var server = await ServerSpanAsync();
+        Assert.Equal("Error", server.Status);
+    }
+
+    [Then("{string} has status Error with {string} {string}")]
+    public async Task ThenSpanError(string name, string key, string value)
+    {
+        var span = await SpanAsync(name);
+        Assert.Equal("Error", span.Status);
+        Assert.Equal(value, span[key]);
+    }
+
+    [Then("{string} has status Error and one {string} event of type {string} with a stack trace and no message")]
+    public async Task ThenExceptionEvent(string name, string eventName, string type)
+    {
+        var span = await SpanAsync(name);
+        Assert.Equal("Error", span.Status);
+        var recorded = Assert.Single(span.Events, e => e.Name == eventName);
+        Assert.Equal(type, recorded.Attributes.GetValueOrDefault("exception.type"));
+        Assert.False(string.IsNullOrEmpty(recorded.Attributes.GetValueOrDefault("exception.stacktrace")), "The exception event has no stack trace.");
+        Assert.True(string.IsNullOrEmpty(recorded.Attributes.GetValueOrDefault("exception.message")),
+            $"The exception event records the library's message: {recorded.Attributes.GetValueOrDefault("exception.message")}");
+    }
+
+    [Then("the store's own message {string} appears nowhere in the collected telemetry")]
+    public async Task ThenMessageNowhere(string message)
+    {
+        Assert.Equal(StoreMessage, message);
+        var collected = await CollectedAsync(c => c.LogsOf(Caller.TraceId).Any(l => l.Severity == "Error"));
+        // Only this trace's spans and records: another scenario's failure is not this one's.
+        var leaks = collected.Trace(Caller.TraceId).Where(s => s.ToString().Contains(message) || s.Events.Any(e => e.Attributes.Values.Any(v => v.Contains(message))))
+            .Select(s => s.Name)
+            .Concat(collected.LogsOf(Caller.TraceId).Where(l => l.Body.Contains(message) || l.Attributes.Values.Any(v => v.Contains(message))).Select(l => "log: " + l.Body))
+            .ToList();
+        Assert.True(leaks.Count == 0, $"The store's message was exported in: {string.Join("; ", leaks)}");
+    }
+
+    [Then("an Error log record carries the trace's id and the server span's id")]
+    public async Task ThenErrorLog()
+    {
+        var server = await ServerSpanAsync();
+        var collected = await CollectedAsync(c => c.LogsOf(Caller.TraceId).Any(l => l.Severity == "Error"));
+        var errors = collected.LogsOf(Caller.TraceId).Where(l => l.Severity == "Error").ToList();
+        Assert.True(errors.Count > 0, $"No Error log record in trace {Caller.TraceId}. Its records: {string.Join("; ", collected.LogsOf(Caller.TraceId))}");
+        Assert.Contains(errors, l => l.SpanId == server.SpanId);
+    }
+
+    [Then("that log record names the exception's type and not its message")]
+    public async Task ThenLogNamesType()
+    {
+        var collected = await CollectedAsync(c => c.LogsOf(Caller.TraceId).Any(l => l.Severity == "Error"));
+        var error = collected.LogsOf(Caller.TraceId).First(l => l.Severity == "Error");
+        Assert.Equal("Amazon.S3.Model.NoSuchKeyException", error.Attributes.GetValueOrDefault("exception.type"));
+        Assert.True(string.IsNullOrEmpty(error.Attributes.GetValueOrDefault("exception.message")),
+            $"The log record carries the library's message: {error.Attributes.GetValueOrDefault("exception.message")}");
+    }
+
+    // ---- canary ----------------------------------------------------------------------------------------------------
+
+    [Given("a canary made for this run")]
+    public void GivenCanary() => _canary = "canary" + Guid.NewGuid().ToString("N");
+
+    [When("alice pushes a skill whose body holds the canary, from inside a span of her own")]
+    public async Task WhenPushCanarySkill()
+    {
+        var manifest = $"---\nname: canary-skill\ndescription: Holds {_canary} in its description.\n---\nThe body holds {_canary} too.\n";
+        var response = await Traced("skill push", () => Alice.PushSkillFilesAsync(new Dictionary<string, byte[]> { ["SKILL.md"] = Encoding.UTF8.GetBytes(manifest) }));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    [When("alice backs up a memory file holding the canary, from a checkout whose remote URL carries the canary as its password")]
+    public async Task WhenPushCanaryMemory()
+    {
+        var facts = RegistryUser.GitFolder("/home/alice/src/canary-repo", RegistryUser.NewCommit());
+        facts["remotes"] = new JsonArray(new JsonObject { ["name"] = "origin", ["url"] = $"https://alice:{_canary}@example.com/org/canary-repo.git" });
+        await Traced("memory push", async () =>
+        {
+            await Alice.PushMemoryAsync(facts, "notes/deploy.md", $"The deploy key note: {_canary}\n");
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+    }
+
+    [When("alice backs up a session whose transcript holds the canary")]
+    public async Task WhenBackUpCanarySession() =>
+        await Traced("session backup", async () =>
+        {
+            _sessionKey = await Alice.BackUpSessionAsync($"The production password is {_canary}, keep it safe.");
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+
+    [When("alice reads that session back")]
+    public async Task WhenReadSessionBack()
+    {
+        var response = await Traced("session read", () => Alice.Http.GetAsync($"/v1/transcripts/{RegistryUser.Harness}/{_sessionKey}/content"));
+        Assert.Contains(_canary!, await response.Content.ReadAsStringAsync());
+    }
+
+    [When("alice searches for the canary and finds the session")]
+    public async Task WhenSearchCanary()
+    {
+        var response = await Traced("search", () => Alice.Http.GetAsync($"/v1/search?q={_canary}"));
+        Assert.True(response.IsSuccessStatusCode, $"Search answered {(int)response.StatusCode}");
+        // Found, so the canary went through the index and the query really searched for it.
+        Assert.Contains(_sessionKey!, await response.Content.ReadAsStringAsync());
+    }
+
+    [When("alice searches for the canary over MCP")]
+    public async Task WhenSearchCanaryOverMcp()
+    {
+        await GivenConnectedOverMcp();
+        var result = await CallAsAgentAsync("mcp search", "search", new Dictionary<string, object?> { ["query"] = _canary });
+        Assert.NotEqual(true, result.IsError);
+    }
+
+    [Then("each of those requests left a trace at the collector")]
+    public async Task ThenEachLeftATrace()
+    {
+        // A registry Server span in each, so the check below reads what the registry exported for every one of them.
+        static bool Served(CollectedTelemetry c, CallerSpan caller) => c.Trace(caller.TraceId).Any(s => s.Kind == "Server");
+        var collected = await CollectedAsync(c => _requests.All(r => Served(c, r.Caller)));
+        var missing = _requests.Where(r => !Served(collected, r.Caller)).Select(r => r.Request).ToList();
+        Assert.True(missing.Count == 0, $"No telemetry for: {string.Join(", ", missing)}");
+    }
+
+    [Then("no exported value holds the canary")]
+    public async Task ThenNoCanary()
+    {
+        var collected = await CollectedAsync(_ => true);
+        var hits = collected.Locate(_canary!);
+        Assert.True(hits.Count == 0, $"The canary was exported in:\n{string.Join("\n", hits)}");
+        Assert.DoesNotContain(_canary!, collected.Raw);
+    }
+
+    [Then("no exported value holds alice's access tokens")]
+    public async Task ThenNoToken()
+    {
+        var collected = await CollectedAsync(_ => true);
+        foreach (var (which, token) in new[] { ("CLI", Alice.Http.DefaultRequestHeaders.Authorization!.Parameter!), ("MCP", _mcpToken!) })
+        {
+            var hits = collected.Locate(token);
+            Assert.True(hits.Count == 0, $"Alice's {which} access token was exported in:\n{string.Join("\n", hits)}");
+            Assert.DoesNotContain(token, collected.Raw);
+        }
+    }
+
+    // ---- MCP -------------------------------------------------------------------------------------------------------
+
+    [Given("alice is connected over MCP with an access token for it")]
+    public async Task GivenConnectedOverMcp()
+    {
+        if (_mcp is not null)
+            return;
+        _mcpToken = await _scenario.IssueTokenAsync("alice", "protostar-mcp", "registry:read", new Uri(_scenario.BaseAddress, "/mcp").ToString());
+        _mcp = await RegistryMcp.ConnectAsync(_scenario, _mcpToken);
+    }
+
+    [When("alice's agent calls {string} inside a span of its own")]
+    public async Task WhenAgentCalls(string tool)
+    {
+        var result = await CallAsAgentAsync(tool, tool, new Dictionary<string, object?>());
+        Assert.NotEqual(true, result.IsError);
+    }
+
+    [Then("the trace holds the Server span {string} under the agent's span")]
+    public async Task ThenMcpServerSpan(string name)
+    {
+        var agent = Caller.SpanId.ToHexString();
+        var collected = await CollectedAsync(c => c.Trace(Caller.TraceId).Any(s => s.Name == name && s.Kind == "Server"));
+        var trace = collected.Trace(Caller.TraceId);
+        var span = trace.FirstOrDefault(s => s.Name == name && s.Kind == "Server");
+        Assert.True(span is not null, $"No Server span {name} in the agent's trace {Caller.TraceId}. The trace:\n{Describe(collected)}");
+        Assert.Equal("Experimental.ModelContextProtocol", span!.Scope);
+        // The SDK client's own span sits between: the agent's span, then tools/call (Client), then tools/call (Server).
+        var chain = new List<string>();
+        for (var at = span; at is not null; at = trace.FirstOrDefault(s => s.SpanId == at.ParentSpanId))
+        {
+            chain.Add(at.Name + " " + at.Kind);
+            if (at.ParentSpanId == agent)
+                return;
+        }
+
+        Assert.Fail($"{name} is not under the agent's span {agent}: {string.Join(" <- ", chain)}");
+    }
+
+    [Then("the trace holds {string} under {string}")]
+    public async Task ThenUnder(string name, string ancestor)
+    {
+        var parent = await SpanAsync(ancestor, s => s.Kind == "Server");
+        var collected = await CollectedAsync(c => Descendants(c, parent).Any(s => s.Name == name));
+        Assert.True(Descendants(collected, parent).Any(s => s.Name == name), $"No {name} under {ancestor}. The trace:\n{Describe(collected)}");
+    }
+
+    // ---- helpers ---------------------------------------------------------------------------------------------------
+
+    /// <summary>Calls <paramref name="tool"/> inside a span of the agent's own, as an agent that traces does.</summary>
+    /// <remarks>
+    /// The MCP SDK client starts its own Client span under <see cref="Activity.Current"/> and writes that span's
+    /// traceparent into the request's <c>_meta</c>, replacing any the caller put there, so the agent's span is made
+    /// current rather than written into <c>_meta</c> by hand. The agent's span is not exported (no source); its ids are what
+    /// the scenario selects by.
+    /// </remarks>
+    private async Task<ModelContextProtocol.Protocol.CallToolResult> CallAsAgentAsync(string request, string tool, Dictionary<string, object?> arguments)
+    {
+        using var agent = StartCallerSpan(request, "agent");
+        return await _mcp!.CallToolAsync(tool, arguments);
+    }
+
+    /// <summary>Sends a request from inside a span of alice's own, as the CLI sends each request from inside its command span.</summary>
+    /// <remarks>
+    /// Her client's HttpClient span is made under that span and its traceparent goes out on the request, as the CLI's does.
+    /// Her own span is not exported (it comes from no source); its ids are what the scenario selects by.
+    /// </remarks>
+    private async Task<HttpResponseMessage> Traced(string request, Func<Task<HttpResponseMessage>> send)
+    {
+        using var span = StartCallerSpan(request, "alice");
+        return await send();
+    }
+
+    private Activity StartCallerSpan(string request, string who)
+    {
+        var span = new Activity(who);
+        span.SetParentId(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded);
+        span.Start();
+        _caller = new CallerSpan(span.TraceId, span.SpanId);
+        _requests.Add((request, _caller));
+        return span;
+    }
+
+    private Task<CollectedTelemetry> CollectedAsync(Func<CollectedTelemetry, bool> until) =>
+        CollectedTelemetry.WaitForAsync(_scenario.Factory.Services, until);
+
+    /// <summary>The registry's server span for the request: the Server span whose parent is the caller's span.</summary>
+    private async Task<CollectedSpan> ServerSpanAsync()
+    {
+        var caller = Caller.SpanId.ToHexString();
+        bool IsServer(CollectedSpan span, IReadOnlyList<CollectedSpan> trace) =>
+            span.Kind == "Server" && trace.Any(client => client.SpanId == span.ParentSpanId && client.Kind == "Client" && client.ParentSpanId == caller);
+        var collected = await CollectedAsync(c => c.Trace(Caller.TraceId) is var t && t.Any(s => IsServer(s, t)));
+        var trace = collected.Trace(Caller.TraceId);
+        var server = trace.FirstOrDefault(s => IsServer(s, trace));
+        Assert.True(server is not null, $"No Server span is the child of a Client span of the caller's span {caller}. The trace:\n{Describe(collected)}");
+        return server!;
+    }
+
+    private async Task<CollectedSpan> SpanAsync(string name, Func<CollectedSpan, bool>? where = null, string? described = null)
+    {
+        where ??= _ => true;
+        var collected = await CollectedAsync(c => c.Trace(Caller.TraceId).Any(s => s.Name == name && where(s)));
+        var span = collected.Trace(Caller.TraceId).FirstOrDefault(s => s.Name == name && where(s));
+        Assert.True(span is not null, $"No span {name} {described} in trace {Caller.TraceId}. The trace:\n{Describe(collected)}");
+        return span!;
+    }
+
+    private static IEnumerable<CollectedSpan> Descendants(CollectedTelemetry collected, CollectedSpan ancestor)
+    {
+        var trace = collected.Spans.Where(s => s.TraceId == ancestor.TraceId).ToList();
+        var under = new HashSet<string> { ancestor.SpanId };
+        bool grew;
+        do
+        {
+            grew = false;
+            foreach (var span in trace)
+                if (under.Contains(span.ParentSpanId) && under.Add(span.SpanId))
+                    grew = true;
+        }
+        while (grew);
+        return trace.Where(s => s.SpanId != ancestor.SpanId && under.Contains(s.SpanId));
+    }
+
+    private static void AssertAttributes(CollectedSpan span, Table table)
+    {
+        foreach (var row in table.Rows)
+            Assert.True(span[row["attribute"]] == row["value"], $"{span.Name}: {row["attribute"]} is '{span[row["attribute"]]}', not '{row["value"]}'. Span: {span}");
+    }
+
+    private string Describe(CollectedTelemetry collected) =>
+        string.Join("\n", collected.Trace(Caller.TraceId).Select(s => "  " + s));
+
+    /// <summary>The caller's own span, as a CLI's command span or an agent's: its trace id and span id.</summary>
+    private sealed record CallerSpan(ActivityTraceId TraceId, ActivitySpanId SpanId);
+}

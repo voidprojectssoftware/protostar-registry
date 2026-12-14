@@ -9,6 +9,7 @@ How to look after a registry you started from [Try it on your machine](./try-it-
 [A server on your home network](./home-server.md). Both use the same container and volume names, so the
 commands here work for either. If you run the [Compose file](../deploy/docker-compose.example.yml) instead, the
 ideas are the same; Compose prefixes the volume names with the project name (`docker volume ls` shows them).
+[Send telemetry to a collector](#send-telemetry-to-a-collector) points it at your observability stack.
 
 ## What to keep
 
@@ -178,3 +179,106 @@ On a home server, the token keys come back with the folder, so everyone stays si
 [Try it on your machine](./try-it-locally.md) keeps its keys in the `protostar-home` volume instead, which this
 does not remove or back up: restored on the same computer you stay signed in, restored on another one you run
 `protostar auth login` again.
+
+## Send telemetry to a collector
+
+The registry can send its traces, logs and metrics to any OpenTelemetry (OTLP) collector: the OpenTelemetry
+Collector, Grafana Alloy, Grafana Tempo, or a vendor's endpoint. Nothing is sent until you give it an address,
+and what is sent never includes the content people store: see
+[what is sent, and what never is](../deploy/production.md#what-is-sent-and-what-never-is).
+
+You need the collector's OTLP address **as the registry's container sees it**: a container on the `protostar`
+network by its name, another machine by its host name or IP. These steps use port 4318 (OTLP over HTTP).
+
+### 1. If you have no collector yet, start one that prints what it receives
+
+This collector writes every span and log record it receives to its own log, which is enough to see the
+registry's telemetry arrive. Skip this step if you already run a collector.
+
+```bash
+cd ~/protostar-registry    # on a trial, any folder
+cat > otel-collector.yaml <<'EOF'
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+exporters:
+  debug:
+    verbosity: detailed
+service:
+  pipelines:
+    traces: {receivers: [otlp], exporters: [debug]}
+    logs: {receivers: [otlp], exporters: [debug]}
+    metrics: {receivers: [otlp], exporters: [debug]}
+EOF
+docker run -d --name protostar-otel-collector --network protostar --restart unless-stopped \
+  -v "$PWD/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro" \
+  otel/opentelemetry-collector-contrib:0.141.0
+```
+
+Its address is then `http://protostar-otel-collector:4318`.
+
+### 2. Give the registry the address
+
+On a **home server**, add the variables to `registry.env`, then start the registry again with the
+[step 6](./home-server.md#6-start-the-registry) command. Postgres and the object store keep running, so everyone
+stays signed in:
+
+```bash
+cd ~/protostar-registry && . ./settings.sh
+cat >> registry.env <<'EOF'
+OTEL_EXPORTER_OTLP_ENDPOINT=http://protostar-otel-collector:4318
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=home
+EOF
+docker rm -f protostar-registry
+# then the step 6 "docker run ... protostar-registry" command
+```
+
+On a **trial** from [Try it on your machine](./try-it-locally.md), remove the registry container and run step 2's
+`docker run -d --name protostar-registry ...` command again with three more options before the image name:
+
+```bash
+docker rm -f protostar-registry
+docker run -d --name protostar-registry --network protostar --restart on-failure \
+  -p 127.0.0.1:$PORT:8080 \
+  -e ASPNETCORE_ENVIRONMENT=Development \
+  -e "ConnectionStrings__registrydb=Host=protostar-postgres;Database=registry;Username=registry;Password=try-it;GSS Encryption Mode=Disable" \
+  -e ObjectStore__ServiceUrl=http://protostar-objectstore:9000 \
+  -e ObjectStore__AccessKey=try-it-access \
+  -e ObjectStore__SecretKey=try-it-secret \
+  -e OTEL_EXPORTER_OTLP_ENDPOINT=http://protostar-otel-collector:4318 \
+  -e OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+  -e OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=trial \
+  -v protostar-home:/home/app \
+  ghcr.io/voidprojectssoftware/protostar-registry:$TAG
+```
+
+Use your collector's address in place of `http://protostar-otel-collector:4318`. For a collector on port 4317
+(gRPC), set `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`. If something already ships the container's logs to your
+backend (Alloy or Promtail reading `docker logs`), add `OTEL_LOGS_EXPORTER=none` so each line arrives once; for a
+collector that takes traces only (Tempo's own OTLP receiver), add `OTEL_METRICS_EXPORTER=none` and
+`OTEL_LOGS_EXPORTER=none`. Every variable is in
+[the reference](../deploy/production.md#the-variables).
+
+### 3. Check that it arrives
+
+Make a request, then look for its trace. With the collector from step 1 (on a home server, use
+`curl -sk https://localhost:$PORT/v1/meta`):
+
+```bash
+until curl -s http://127.0.0.1:$PORT/health | grep -q Healthy; do sleep 2; done
+curl -s http://127.0.0.1:$PORT/v1/meta > /dev/null
+sleep 10    # the registry sends in batches every few seconds
+docker logs protostar-otel-collector 2>&1 | grep -E 'Name +: GET /v1/meta|-> service.name|-> deployment.environment.name' | sort | uniq -c
+```
+
+You should see `GET /v1/meta`, `service.name: Str(protostar-registry)` and your `deployment.environment.name`.
+In your own backend, search for the service `protostar-registry`. If nothing arrives, check the address from
+inside the network: `docker run --rm --network protostar curlimages/curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' -d '{}' http://protostar-otel-collector:4318/v1/traces`
+should print `200`. A collector that is down never breaks the registry: requests still succeed, and the
+telemetry of that time is dropped.
+
+To stop sending, remove the `OTEL_*` lines (or options) and start the registry again the same way. To remove the
+collector from step 1: `docker rm -f protostar-otel-collector`.
