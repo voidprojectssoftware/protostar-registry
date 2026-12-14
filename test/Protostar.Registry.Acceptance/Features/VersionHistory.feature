@@ -6,9 +6,10 @@ Feature: The versions of a skill or an agent can be listed
   GET /v1/skills/{name}/versions and /v1/agents/{name}/versions list the history newest first (registry#167), one entry per
   version (registry#215). A rename keeps every version, so it is an event on the version current then, read from the old
   names' tombstones; a rename that set the item's own name line stored a version to do it, and that version is the rename.
-  A delete removes the versions, so a deleted name's history is what its tombstone kept: numbers and content hashes, no
-  time, machine or content, with the delete as an event on the last. A history carries the id of the skill or agent it is
-  about (ADR 0009), which a rename keeps and a tombstone remembers.
+  A delete removes the versions, so a deleted name's history is what its tombstones kept: numbers and content hashes, no
+  time, machine or content, the renames from the tombstones of its old names, and the delete as an event on the last. A
+  rename's tombstone records the version it stored, so after a delete that version still reads as the rename (registry#224).
+  A history carries the id of the skill or agent it is about (ADR 0009), which a rename keeps and a tombstone remembers.
 
   Background:
     Given a running registry
@@ -99,10 +100,22 @@ Feature: The versions of a skill or an agent can be listed
     When alice deletes the agent "sofia-sql-reviewer"
     And alice lists the versions of the agent "sofia-sql-reviewer"
     Then the history is deleted and reads
-      | change  | version | from | to | machine | content | events  |
-      | edited  | 2       |      |    |         | no      | deleted |
-      | created | 1       |      |    |         | no      |         |
+      | change  | version | from           | to                 | machine | content | events  |
+      | renamed | 2       | sofia-reviewer | sofia-sql-reviewer |         | no      | deleted |
+      | created | 1       |                |                    |         | no      |         |
     And the history says when it was deleted
+
+  Scenario: A deleted skill's history keeps its renames, each where it happened
+    Given alice has pushed the skill "alpha" twice, reaching version 2
+    And alice has renamed the skill "alpha" to "beta", setting its name line
+    And alice has renamed the skill "beta" to "gamma"
+    And alice has deleted the skill "gamma"
+    When alice lists the versions of the skill "gamma"
+    Then the history is deleted and reads
+      | change  | version | from  | to   | machine | content | events                       |
+      | renamed | 3       | alpha | beta |         | no      | renamed beta->gamma; deleted |
+      | edited  | 2       |       |      |         | no      |                              |
+      | created | 1       |       |      |         | no      |                              |
 
   Scenario: A skill renamed with its name line set reads the same way
     Given alice has pushed the skill "alpha" twice, reaching version 2

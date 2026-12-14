@@ -22,7 +22,8 @@ public static class SearchEndpoints
         (not tool inputs or results); memory by each file's current version. Known secret patterns (keys, tokens,
         passwords, private keys) are redacted before anything is indexed, so searching for a secret's value finds
         nothing, and a snippet shows a marker such as `[redacted:github-token]` instead. Memory deleted on every machine
-        that had it is not searched.
+        that had it is not searched. A memory hit's `date` is when the version matched was written, not when a machine
+        last pulled it.
 
         Each snippet marks matches between `{SearchService.MatchStart}` and `{SearchService.MatchEnd}`. No match is an
         empty array, not an error. Content backed up before search existed is indexed in the background after an
