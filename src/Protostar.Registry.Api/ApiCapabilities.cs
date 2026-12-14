@@ -462,6 +462,15 @@ internal static class ApiCapabilities
     /// </summary>
     public const string SessionEndedEndpoint = "session-ended-endpoint";
 
+    /// <summary>
+    /// A skill's or agent's version list (<see cref="SkillVersions"/>, <see cref="AgentVersions"/>) has one entry per version
+    /// (registry#215): a rename or delete is in the <c>events</c> of the version current then, each with <c>change</c>
+    /// (<c>renamed</c> or <c>deleted</c>), <c>at</c>, and a rename's <c>from</c> and <c>to</c>. The version a rename stored to set the
+    /// item's <c>name:</c> line has <c>change</c> <c>renamed</c> with <c>from</c> and <c>to</c>. A deleted item's list carries
+    /// <c>deletedAt</c>. Before this a rename and a delete were entries of their own, with no <c>contentHash</c>.
+    /// </summary>
+    public const string VersionEvents = "version-events";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -503,5 +512,6 @@ internal static class ApiCapabilities
         RenameRewritesName, NameLookup, CreateTemplates,
         MemoryBaseRelations, ProjectLookup, MetaLimits, MemoryTemplate, ClusterCoverage,
         ZstdChunkUpload, TranscriptStoredBytes, SessionEndedSignal, SessionEndedEndpoint,
+        VersionEvents,
     ];
 }

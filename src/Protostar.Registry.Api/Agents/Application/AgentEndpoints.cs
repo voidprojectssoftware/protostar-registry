@@ -172,14 +172,16 @@ public static class AgentEndpoints
             .WithName("ListAgentVersions")
             .WithSummary("List an agent's versions")
             .WithDescription(
-                "Lists the versions of the caller's agent, newest first, with what each entry did in `change`: `created` (the first " +
-                "version), `edited`, `renamed` (from `from` to `to`; the agent keeps its versions, so `version` is the one current then) or " +
-                "`deleted`. A version has `version`, `at` (its push time), `contentHash` (as the list reports it) and `machine` (`id`, and " +
-                "`name` when it is one of the caller's registered machines; null when the pushing client did not say). Omit `projectId` " +
-                "for the personal agent of that name. Every version with `contentAvailable` can be downloaded by its number. For a name deleted " +
-                "and not taken since, `deleted` is true and the history is what the registry kept: the delete, then each version's number " +
-                "and content hash with no time, machine or content. Renames are read from the names remembered in `removed`, so a name " +
-                "another agent has taken since is no longer listed. 404 when the caller has no agent of that name and never deleted one.")
+                "Lists the versions of the caller's agent, newest first, one entry per version, with what each version did in `change`: " +
+                "`created` (the first), `edited`, or `renamed` (the version a rename stored to set the agent's own `name:` line, from " +
+                "`from` to `to`). A rename that stored no version, and a delete, are in `events` of the version that was current then, " +
+                "each with `change` (`renamed` or `deleted`), `at`, and a rename's `from` and `to`. A version has `version`, `at` (its push " +
+                "time), `contentHash` (as the list reports it) and `machine` (`id`, and `name` when it is one of the caller's registered " +
+                "machines; null when the pushing client did not say). Omit `projectId` for the personal agent of that name. Every version " +
+                "with `contentAvailable` can be downloaded by its number. For a name deleted and not taken since, `deleted` is true, " +
+                "`deletedAt` says when, and the versions are what the registry kept: each version's number and content hash with no " +
+                "time, machine or content. Renames are read from the names remembered in `removed`, so a name another agent has taken " +
+                "since is no longer listed. 404 when the caller has no agent of that name and never deleted one.")
             .Produces<VersionHistoryResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
@@ -379,10 +381,12 @@ public static class AgentEndpoints
     }
 
     private static async Task<IResult> RenameByIdAsync(
-        [Description("The agent's id.")] string id, [FromQuery] Guid? projectId, AgentRenameRequest request, ClaimsPrincipal user, AgentChangeService changes,
+        [Description("The agent's id.")] string id, [FromQuery] Guid? projectId, AgentRenameRequest request,
+        [FromHeader(Name = ReportedProvenance.Header), Description(ReportedProvenance.HeaderDescription)] string? provenance,
+        ClaimsPrincipal user, AgentChangeService changes,
         CancellationToken cancellationToken)
     {
-        if (RegistryCaller.From(user) is not { } caller)
+        if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
         var result = await changes.RenameByIdAsync(caller, id, projectId, request.NewName ?? "", cancellationToken, request.RewriteName == true);
@@ -404,9 +408,11 @@ public static class AgentEndpoints
         new(result.OldName!, result.Name!, result.ProjectId, result.Id!.Value) { Version = result.Version, NameRewritten = result.NameRewritten };
 
     private static async Task<IResult> RenameAsync(
-        string name, [FromQuery] Guid? projectId, AgentRenameRequest request, ClaimsPrincipal user, AgentChangeService changes, CancellationToken cancellationToken)
+        string name, [FromQuery] Guid? projectId, AgentRenameRequest request,
+        [FromHeader(Name = ReportedProvenance.Header), Description(ReportedProvenance.HeaderDescription)] string? provenance,
+        ClaimsPrincipal user, AgentChangeService changes, CancellationToken cancellationToken)
     {
-        if (RegistryCaller.From(user) is not { } caller)
+        if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
         var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken, request.RewriteName == true);

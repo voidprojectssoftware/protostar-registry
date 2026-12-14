@@ -78,6 +78,7 @@ Feature: The registry says which features it serves
       | transcript-stored-bytes  |
       | session-ended-signal     |
       | session-ended-endpoint   |
+      | version-events           |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -152,3 +153,4 @@ Feature: The registry says which features it serves
       | transcript-stored-bytes  |
       | session-ended-signal     |
       | session-ended-endpoint   |
+      | version-events           |

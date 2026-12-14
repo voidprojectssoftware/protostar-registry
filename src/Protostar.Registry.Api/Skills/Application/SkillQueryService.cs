@@ -233,7 +233,7 @@ public sealed class SkillQueryService
 
         var kept = VersionHistory.OfDeleted(
             new RemovedName(deleted.Name, deleted.LastVersion, deleted.RemovedAt), deleted.Versions.Select(v => (v.Number, v.ContentHash)));
-        return new ItemHistory(deleted.SkillId, name, projectId, Deleted: true, kept, new Dictionary<Guid, string>());
+        return new ItemHistory(deleted.SkillId, name, projectId, Deleted: true, kept, new Dictionary<Guid, string>(), deleted.RemovedAt);
     }
 
     /// <summary>The caller's skill with id <paramref name="id"/>, described by its current version, and one version's files when asked for.</summary>
