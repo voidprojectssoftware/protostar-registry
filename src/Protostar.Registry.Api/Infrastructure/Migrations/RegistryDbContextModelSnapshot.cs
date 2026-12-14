@@ -1288,6 +1288,9 @@ namespace Protostar.Registry.Api.Migrations
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
 
+                    b.Property<int>("BlobOffset")
+                        .HasColumnType("integer");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1322,8 +1325,7 @@ namespace Protostar.Registry.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BlobKey")
-                        .IsUnique();
+                    b.HasIndex("BlobKey");
 
                     b.HasIndex("TranscriptId", "Revision", "Offset")
                         .IsUnique();

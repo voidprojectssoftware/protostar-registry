@@ -24,15 +24,18 @@ public sealed class TranscriptService
     private readonly IBlobStore _blobs;
     private readonly TranscriptProjects _projects;
     private readonly IDomainEventDispatcher _events;
+    private readonly CompactionQueue _compaction;
     private readonly ILogger<TranscriptService> _logger;
 
     public TranscriptService(
-        RegistryDbContext db, IBlobStore blobs, TranscriptProjects projects, IDomainEventDispatcher events, ILogger<TranscriptService> logger)
+        RegistryDbContext db, IBlobStore blobs, TranscriptProjects projects, IDomainEventDispatcher events, CompactionQueue compaction,
+        ILogger<TranscriptService> logger)
     {
         _db = db;
         _blobs = blobs;
         _projects = projects;
         _events = events;
+        _compaction = compaction;
         _logger = logger;
     }
 
@@ -193,20 +196,23 @@ public sealed class TranscriptService
     /// <remarks>
     /// <c>body</c> is the chunk, compressed as <c>contentEncoding</c> says: <c>gzip</c>, <c>zstd</c>, or none (or <c>identity</c>)
     /// for raw bytes; any other encoding is refused. Whatever it arrived as, the chunk is stored as zstd
-    /// (<see cref="ChunkCodec"/>), keeping a zstd body's own bytes. When <c>expectedSha256</c> is given,
+    /// (<see cref="ChunkCodec"/>), keeping a zstd body's own bytes. <c>sessionEnded</c> is the <c>Protostar-Session-Ended</c>
+    /// header: <c>true</c> says the session ended with this chunk, <c>false</c> or none that it may go on; anything else is
+    /// refused. Once the chunk is saved, a session that ended, or one whose revision now has enough loose chunks
+    /// (<see cref="ChunkCompactionPolicy.IsDue"/>), is queued for compaction, which runs off the request. When <c>expectedSha256</c> is given,
     /// the uncompressed chunk must hash to it. Only another append moving the position fails it as a mismatch; an
     /// update that leaves the position alone (a rebuilt summary from <see cref="TranscriptReprocessor"/>, a refiling)
     /// is retried against the updated row, so the chunk is never lost to it.
     /// </remarks>
     public async Task<TranscriptResult<Transcript>> AppendAsync(
         RegistryCaller caller, string harnessRaw, string keyRaw, int revision, long offset, Guid machineId,
-        Stream body, string? contentEncoding, string? expectedSha256, CancellationToken cancellationToken)
+        Stream body, string? contentEncoding, string? expectedSha256, string? sessionEnded, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<TranscriptService>();
         activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller).Machine(machineId);
         try
         {
-            return Record(activity, await AppendCoreAsync(caller, harnessRaw, keyRaw, revision, offset, machineId, body, contentEncoding, expectedSha256, cancellationToken));
+            return Record(activity, await AppendCoreAsync(caller, harnessRaw, keyRaw, revision, offset, machineId, body, contentEncoding, expectedSha256, sessionEnded, cancellationToken));
         }
         catch (Exception exception)
         {
@@ -217,13 +223,15 @@ public sealed class TranscriptService
 
     private async Task<TranscriptResult<Transcript>> AppendCoreAsync(
         RegistryCaller caller, string harnessRaw, string keyRaw, int revision, long offset, Guid machineId,
-        Stream body, string? contentEncoding, string? expectedSha256, CancellationToken cancellationToken)
+        Stream body, string? contentEncoding, string? expectedSha256, string? sessionEnded, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
         if (!TryIdentify(harnessRaw, keyRaw, out var harness, out var key, out var invalid))
             return invalid!;
         if (!TryReadBodyEncoding(contentEncoding, out var bodyEncoding))
             return TranscriptResult<Transcript>.Invalid("Content-Encoding must be gzip or zstd, or absent for raw bytes.");
+        if (!bool.TryParse(sessionEnded ?? "false", out var ended))
+            return TranscriptResult<Transcript>.Invalid("Protostar-Session-Ended must be true or false.");
 
         var transcript = await FindAsync(ownerId, harness, key, cancellationToken);
         if (transcript is null)
@@ -258,7 +266,7 @@ public sealed class TranscriptService
             return TranscriptResult<Transcript>.Invalid("The chunk does not match its X-Content-SHA256 header; it was corrupted in transit.");
         }
 
-        var blobKey = $"{TranscriptChunk.BlobKeyPrefix}{ownerId:N}/{transcript.Id:N}/r{revision}/{offset:D16}-{Guid.NewGuid():N}{BlobExtension(ChunkCodec.WriteEncoding)}";
+        var blobKey = TranscriptChunk.NewBlobKey(ownerId, transcript.Id, revision, offset, ChunkCodec.WriteEncoding);
         var now = DateTimeOffset.UtcNow;
         var parser = TranscriptParsers.For(harness);
         var outcome = transcript.Append(revision, offset, raw, blobKey, ChunkCodec.WriteEncoding, stored.Length, machineId, parser, now);
@@ -301,7 +309,35 @@ public sealed class TranscriptService
         }
 
         await FileByWorkingDirectoryAsync(transcript, cancellationToken);
+        await QueueCompactionAsync(transcript, ended, cancellationToken);
         return TranscriptResult<Transcript>.Ok(transcript);
+    }
+
+    // After an append commits: a session that ended is compacted now; one still going, once its revision has enough loose
+    // chunks, those alone in their blobs. A duplicate signal, or a session with nothing to merge, costs a dequeue. The
+    // append has committed, so a failure here is logged and never answered: recovery at start finds what it missed.
+    private async Task QueueCompactionAsync(Transcript transcript, bool ended, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (ended || await IsDueAsync(transcript, cancellationToken))
+                _compaction.Enqueue(transcript.Id);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.CompactionNotQueued(ex, transcript.Id);
+        }
+    }
+
+    private async Task<bool> IsDueAsync(Transcript transcript, CancellationToken cancellationToken)
+    {
+        var loose = await _db.TranscriptChunks.AsNoTracking()
+            .Where(c => c.TranscriptId == transcript.Id && c.Revision == transcript.Revision && c.Encoding == ChunkEncoding.Zstd
+                && !_db.TranscriptChunks.Any(o => o.BlobKey == c.BlobKey && o.Id != c.Id))
+            .GroupBy(c => 1)
+            .Select(g => new { Chunks = g.Count(), Bytes = g.Sum(c => (long)c.Length) })
+            .FirstOrDefaultAsync(cancellationToken);
+        return loose is not null && ChunkCompactionPolicy.IsDue(loose.Chunks, loose.Bytes);
     }
 
     // How many times an append is saved when only a non-append update gets in its way. One retry is what a
@@ -940,19 +976,23 @@ public sealed class TranscriptService
 
     private async Task CopyChunksAsync(IReadOnlyList<TranscriptChunk> chunks, bool redacted, Stream destination, CancellationToken cancellationToken)
     {
+        var reader = new StoredChunkReader(_blobs, _db);
         foreach (var chunk in chunks)
-        {
-            using var raw = await ReadStoredChunkAsync(_blobs, chunk, cancellationToken);
-            if (!redacted)
-            {
-                await destination.WriteAsync(raw.GetBuffer().AsMemory(0, (int)raw.Length), cancellationToken);
-                continue;
-            }
+            await CopyChunkAsync(reader, chunk, redacted, destination, cancellationToken);
+    }
 
-            var output = new ArrayBufferWriter<byte>((int)raw.Length);
-            JsonLineRedactor.Redact(raw.GetBuffer().AsSpan(0, (int)raw.Length), output);
-            await destination.WriteAsync(output.WrittenMemory, cancellationToken);
+    private static async Task CopyChunkAsync(StoredChunkReader reader, TranscriptChunk chunk, bool redacted, Stream destination, CancellationToken cancellationToken)
+    {
+        var raw = await reader.ReadAsync(chunk, cancellationToken);
+        if (!redacted)
+        {
+            await destination.WriteAsync(raw, cancellationToken);
+            return;
         }
+
+        var output = new ArrayBufferWriter<byte>(raw.Length);
+        JsonLineRedactor.Redact(raw.Span, output);
+        await destination.WriteAsync(output.WrittenMemory, cancellationToken);
     }
 
     /// <summary>The lines of <paramref name="chunks"/>, in order, with known secrets redacted.</summary>
@@ -963,10 +1003,11 @@ public sealed class TranscriptService
     public async IAsyncEnumerable<string> ReadRedactedLinesAsync(
         IReadOnlyList<TranscriptChunk> chunks, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var stored = new StoredChunkReader(_blobs, _db);
         foreach (var chunk in chunks)
         {
             using var content = new MemoryStream();
-            await CopyChunksAsync([chunk], redacted: true, content, cancellationToken);
+            await CopyChunkAsync(stored, chunk, redacted: true, content, cancellationToken);
             content.Position = 0;
             using var reader = new StreamReader(content);
             while (await reader.ReadLineAsync(cancellationToken) is { } line)
@@ -1045,21 +1086,6 @@ public sealed class TranscriptService
             subagentCounts.FirstOrDefault(c => c.Harness == t.Harness && c.ParentKey == t.Key)?.Count ?? 0,
             storedBytes.GetValueOrDefault(t.Id))).ToList();
     }
-
-    /// <summary>The uncompressed bytes of <paramref name="chunk"/>, read from the object store and decoded by its encoding.</summary>
-    /// <remarks>What every reader of stored chunks goes through: downloads, session history, reprocessing and search indexing.</remarks>
-    internal static async Task<MemoryStream> ReadStoredChunkAsync(IBlobStore blobs, TranscriptChunk chunk, CancellationToken cancellationToken)
-    {
-        using var stored = new MemoryStream(chunk.StoredBytes);
-        await blobs.CopyToAsync(chunk.BlobKey, stored, cancellationToken);
-        stored.Position = 0;
-        var raw = new MemoryStream(chunk.Length);
-        await ChunkCodec.DecompressAsync(stored, chunk.Encoding, raw, Transcript.MaxChunkBytes, cancellationToken);
-        return raw;
-    }
-
-    // The blob key's extension names the encoding for a person browsing the bucket; readers go by the chunk's column.
-    private static string BlobExtension(ChunkEncoding encoding) => encoding == ChunkEncoding.Zstd ? ".jsonl.zst" : ".jsonl.gz";
 
     // A body's Content-Encoding: null for raw bytes (no header, or identity), else the codec it was compressed with.
     private static bool TryReadBodyEncoding(string? contentEncoding, out ChunkEncoding? encoding)

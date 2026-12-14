@@ -84,6 +84,21 @@ exit, without serving: `dotnet Protostar.Registry.Api.dll reparse-sessions` (`re
 | `Reprocessing__BatchSize` | no (default `20`) | Transcripts per batch. Memory does not depend on it: one chunk (at most 16 MiB) is read at a time. | `20` |
 | `Reprocessing__BatchPause` | no (default `00:00:02`) | Pause after each full batch, so a large backlog does not hold the database and store continuously. | `00:00:02` |
 
+### Compaction
+
+Sessions are stored as zstd (ADR 0014). A hook push stores each turn as a small chunk of its own; compaction stores a
+session's small chunks together as blobs of up to 16 MiB, where zstd finds far more to remove, and deletes the blobs it
+replaced. Events start it, on one background worker, never a timer: a push that says the session ended (the CLI sends
+`Protostar-Session-Ended: true`), an append that leaves 32 loose chunks or 8 MiB of them, and the registry's start,
+which picks up whatever a restart lost. Chunks keep their offsets and hashes; only where their bytes live changes. It
+never touches the gzip chunks a registry before registry#201 stored. To recompress those and compact every session
+now, and exit: `dotnet Protostar.Registry.Api.dll compact-sessions`.
+
+| Variable | Required | Meaning | Example |
+|---|---|---|---|
+| `Compaction__Enabled` | no (default `true`) | Whether this instance compacts sessions as events arrive. Off, sessions stay a blob per chunk until `compact-sessions`. | `true` |
+| `Compaction__BatchSize` | no (default `100`) | Transcripts read per query when looking for work (at start, and in `compact-sessions`). Memory does not depend on it: one blob (at most 16 MiB raw) is rewritten at a time. | `100` |
+
 ### GitHub sign-in
 
 | Variable | Required | Meaning | Example |

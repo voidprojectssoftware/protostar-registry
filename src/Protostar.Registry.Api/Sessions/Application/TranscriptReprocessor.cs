@@ -119,12 +119,13 @@ public sealed class TranscriptReprocessor
 
         var summary = TranscriptSummary.Empty;
         var indexed = 0;
+        var reader = new StoredChunkReader(_blobs, _db);
         foreach (var item in chunks)
         {
             if (!rebuild && item.Indexed)
                 continue;
 
-            var facts = parser.Parse(await ReadChunkAsync(item.Chunk, cancellationToken));
+            var facts = parser.Parse((await reader.ReadAsync(item.Chunk, cancellationToken)).Span);
             if (rebuild)
                 summary = summary.Add(facts);
             if (!item.Indexed)
@@ -160,9 +161,10 @@ public sealed class TranscriptReprocessor
                     .Where(c => c.TranscriptId == transcriptId && c.Revision == revision && c.Offset >= length && c.Offset < transcript.Length)
                     .OrderBy(c => c.Offset)
                     .ToListAsync(cancellationToken);
+                var reader = new StoredChunkReader(_blobs, _db);
                 foreach (var chunk in arrived)
                 {
-                    summary = summary.Add(parser.Parse(await ReadChunkAsync(chunk, cancellationToken)));
+                    summary = summary.Add(parser.Parse((await reader.ReadAsync(chunk, cancellationToken)).Span));
                     length = chunk.Offset + chunk.Length;
                 }
             }
@@ -182,11 +184,6 @@ public sealed class TranscriptReprocessor
         }
     }
 
-    private async Task<byte[]> ReadChunkAsync(TranscriptChunk chunk, CancellationToken cancellationToken)
-    {
-        using var raw = await TranscriptService.ReadStoredChunkAsync(_blobs, chunk, cancellationToken);
-        return raw.ToArray();
-    }
 }
 
 /// <summary>What one reprocessing pass over transcripts did.</summary>

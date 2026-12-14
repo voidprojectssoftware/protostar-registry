@@ -236,6 +236,11 @@ public sealed record TranscriptAppendOutcome
 }
 
 /// <summary>One stored piece of a transcript: a byte range of one revision, whose bytes are in blob storage.</summary>
+/// <remarks>
+/// An append stores each chunk in a blob of its own. Compaction (ADR 0014) later stores runs of a transcript's chunks
+/// together, one blob holding their bytes back to back: the chunk keeps its id, offset, length and hash, and only where its
+/// bytes live changes (<see cref="StoreIn"/>).
+/// </remarks>
 public sealed class TranscriptChunk
 {
     /// <summary>Every chunk blob's key starts with this; nothing else in the store does.</summary>
@@ -260,19 +265,43 @@ public sealed class TranscriptChunk
     /// <summary>Lowercase hex SHA-256 of the uncompressed bytes.</summary>
     public string Sha256 { get; private set; } = default!;
 
-    /// <summary>The blob holding the bytes, compressed as <see cref="Encoding"/> says.</summary>
+    /// <summary>The blob holding the bytes, compressed as <see cref="Encoding"/> says; after compaction, shared with the chunks around it.</summary>
     public string BlobKey { get; private set; } = default!;
+
+    /// <summary>Where this chunk's bytes start in its blob, uncompressed: 0 for a blob of its own.</summary>
+    public int BlobOffset { get; private set; }
 
     /// <summary>How the blob is compressed: <see cref="ChunkEncoding.Gzip"/> for every chunk stored before registry#201.</summary>
     public ChunkEncoding Encoding { get; private set; }
 
-    /// <summary>Compressed length, as stored.</summary>
+    /// <summary>Compressed length, as stored: for a blob shared by several chunks, this chunk's share of it.</summary>
+    /// <remarks>The shares of every chunk in one blob add up to the blob's length, so summing chunks sums what the store holds.</remarks>
     public int StoredBytes { get; private set; }
 
     /// <summary>The machine that sent the chunk.</summary>
     public Guid MachineId { get; private set; }
 
     public DateTimeOffset CreatedAt { get; private set; }
+
+    /// <summary>A fresh key for a blob holding chunks of <paramref name="transcriptId"/>'s <paramref name="revision"/> from <paramref name="offset"/>.</summary>
+    /// <remarks>Every key carries a new GUID, so a key is never reused and an orphan can be told from a referenced blob by its key alone.</remarks>
+    public static string NewBlobKey(Guid ownerId, Guid transcriptId, int revision, long offset, ChunkEncoding encoding) =>
+        $"{BlobKeyPrefix}{ownerId:N}/{transcriptId:N}/r{revision}/{offset:D16}-{Guid.NewGuid():N}{(encoding == ChunkEncoding.Zstd ? ".jsonl.zst" : ".jsonl.gz")}";
+
+    /// <summary>Records that the chunk's bytes now live at <paramref name="blobOffset"/> in <paramref name="blobKey"/>, taking <paramref name="storedBytes"/> of it.</summary>
+    /// <remarks>
+    /// Changes how the chunk is stored, never what it holds: its offset, length and hash stay. The blob must already hold the
+    /// bytes when this is saved, so a reader never finds a row pointing at a blob that is not there.
+    /// </remarks>
+    public void StoreIn(string blobKey, ChunkEncoding encoding, int blobOffset, int storedBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(blobOffset);
+        ArgumentOutOfRangeException.ThrowIfNegative(storedBytes);
+        BlobKey = blobKey;
+        Encoding = encoding;
+        BlobOffset = blobOffset;
+        StoredBytes = storedBytes;
+    }
 
     internal static TranscriptChunk Create(
         Guid transcriptId, int revision, long offset, ReadOnlySpan<byte> content, string blobKey, ChunkEncoding encoding, int storedBytes,

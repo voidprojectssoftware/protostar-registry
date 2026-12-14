@@ -1,3 +1,4 @@
+@object-store
 Feature: Sessions are stored compressed with zstd and read back exactly as uploaded
   As a developer backing up my sessions
   I want the registry to store them in as little space as it can

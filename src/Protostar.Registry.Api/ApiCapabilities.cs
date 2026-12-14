@@ -448,6 +448,13 @@ internal static class ApiCapabilities
     /// </summary>
     public const string TranscriptStoredBytes = "transcript-stored-bytes";
 
+    /// <summary>
+    /// An append may send <c>Protostar-Session-Ended: true</c> on the last chunk of a session that ended, and the registry
+    /// compacts the transcript's storage straight after, off the request (registry#201). A repeated signal, or one on a
+    /// session with nothing to compact, is harmless; a value other than <c>true</c> or <c>false</c> is refused with <c>400</c>.
+    /// </summary>
+    public const string SessionEndedSignal = "session-ended-signal";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -488,6 +495,6 @@ internal static class ApiCapabilities
         VersionProvenance,
         RenameRewritesName, NameLookup, CreateTemplates,
         MemoryBaseRelations, ProjectLookup, MetaLimits, MemoryTemplate, ClusterCoverage,
-        ZstdChunkUpload, TranscriptStoredBytes,
+        ZstdChunkUpload, TranscriptStoredBytes, SessionEndedSignal,
     ];
 }

@@ -230,6 +230,22 @@ if (!builder.Environment.IsEnvironment("Testing") &&
     builder.Services.AddHostedService<ReprocessingService>();
 }
 
+// Compaction: a transcript's small zstd chunks are stored together as larger blobs (ADR 0014), by one worker draining a
+// queue that appends feed (a session that ended, or enough loose chunks) and that startup recovery fills, unless
+// Compaction:Enabled is false. Gzip chunks from before are left to the compact-sessions command. Not in the database-free
+// test host.
+builder.Services.AddOptions<CompactionOptions>()
+    .Bind(builder.Configuration.GetSection(CompactionOptions.Section))
+    .Validate(o => o.BatchSize > 0, "Compaction:BatchSize must be positive.")
+    .ValidateOnStart();
+builder.Services.AddSingleton<CompactionQueue>();
+builder.Services.AddScoped<TranscriptCompactor>();
+if (!builder.Environment.IsEnvironment("Testing") &&
+    builder.Configuration.GetValue(CompactionOptions.Section + ":" + nameof(CompactionOptions.Enabled), true))
+{
+    builder.Services.AddHostedService<CompactionWorker>();
+}
+
 // Enums travel as camelCase strings ("session", not 0) in bodies, and bind from either form in queries.
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase)));
@@ -313,6 +329,22 @@ if (args is [ObjectStoreFolderCheck.AdoptCommand, ..])
     if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
         return 1;
     return await ObjectStoreFolderCheck.AdoptAsync(app.Services, Console.Out);
+}
+
+// Operator entry point, like reparse-sessions: `dotnet Protostar.Registry.Api.dll compact-sessions` compacts every
+// transcript with anything to compact and recompresses the gzip chunks an earlier registry stored as zstd, which the
+// registry never does on its own (ADR 0014). It deletes each blob it replaced as it goes.
+if (args is ["compact-sessions", ..])
+{
+    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode) || !await ObjectStoreFolderCheck.CheckForStartAsync(app.Services))
+        return 1;
+    await using var scope = app.Services.CreateAsyncScope();
+    var result = await scope.ServiceProvider.GetRequiredService<TranscriptCompactor>()
+        .RunAsync(recompressGzip: true, CancellationToken.None);
+    Console.WriteLine(
+        $"Compacted {result.Chunks} chunks of {result.Transcripts} transcripts from {result.StoredBefore} to {result.StoredAfter} stored bytes " +
+        $"({result.Failed} transcripts failed).");
+    return result.Failed == 0 ? 0 : 1;
 }
 
 // First, so everything after it (OpenIddict's HTTPS check, issuer, redirects) sees the public scheme and host.
