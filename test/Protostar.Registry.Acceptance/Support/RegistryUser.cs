@@ -233,6 +233,13 @@ public sealed class RegistryUser
         return await Http.PutAsJsonAsync($"/v1/memory/{projectId}/files", new { machineId, path, content = Encoding.UTF8.GetBytes(content), baseVersion });
     }
 
+    /// <summary>Pushes <paramref name="document"/> as the snapshot of <paramref name="machineId"/>, or of this user's own machine, as <c>config push</c> does.</summary>
+    public async Task<HttpResponseMessage> PushSnapshotAsync(JsonObject document, Guid? machineId = null)
+    {
+        var machine = machineId ?? await EnsureMachineAsync();
+        return await Http.PostAsJsonAsync("/v1/snapshots", new JsonObject { ["machineId"] = machine, ["harness"] = Harness, ["document"] = document.DeepClone() });
+    }
+
     /// <summary>GETs <paramref name="path"/> and parses the JSON body, asserting success.</summary>
     public async Task<JsonNode> GetJsonAsync(string path)
     {

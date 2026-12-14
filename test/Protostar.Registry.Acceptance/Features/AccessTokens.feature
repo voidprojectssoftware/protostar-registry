@@ -68,6 +68,10 @@ Feature: A container signs in with an access token
       | DELETE | /v1/skills/{name}                            | write     |
       | GET    | /v1/skills/{name}/files                      | read      |
       | POST   | /v1/skills/{name}/rename                     | write     |
+      | GET    | /v1/snapshots                                | read      |
+      | POST   | /v1/snapshots                                | write     |
+      | DELETE | /v1/snapshots/{machineId:guid}               | write     |
+      | GET    | /v1/snapshots/{machineId:guid}/content       | read      |
       | GET    | /v1/transcripts                              | read      |
       | POST   | /v1/transcripts/lookup                       | read      |
       | DELETE | /v1/transcripts/{harness}/{key}              | write     |

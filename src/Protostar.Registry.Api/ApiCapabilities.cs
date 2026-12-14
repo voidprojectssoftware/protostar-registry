@@ -194,6 +194,14 @@ internal static class ApiCapabilities
     /// </summary>
     public const string MemoryDelete = "memory-delete";
 
+    /// <summary>
+    /// Machine snapshots (ADR 0004): <c>POST /v1/snapshots</c> records a registered machine's harness setup as a configuration document
+    /// (format 1), a new version only when it changed; <c>GET /v1/snapshots</c> lists them; <c>GET /v1/snapshots/{machineId}/content</c>
+    /// reads one with <c>version</c> and <c>redacted</c>; <c>DELETE /v1/snapshots/{machineId}</c> drops one. A value that is never stored
+    /// is refused with 400 and problem type <c>configuration-secret</c>, naming each entry and pattern type.
+    /// </summary>
+    public const string ConfigSnapshots = "config-snapshots";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -212,5 +220,6 @@ internal static class ApiCapabilities
         PushingMachine,
         SessionDelete,
         MemoryDelete,
+        ConfigSnapshots,
     ];
 }

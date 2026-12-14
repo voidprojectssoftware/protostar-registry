@@ -426,6 +426,100 @@ namespace Protostar.Registry.Api.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.ConfigurationFile", b =>
+                {
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Key")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.HasKey("VersionId", "Key");
+
+                    b.ToTable("ConfigurationFiles", (string)null);
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.MachineSnapshot", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CurrentDocumentHash")
+                        .HasColumnType("text");
+
+                    b.Property<int>("CurrentVersionNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Harness")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("MachineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerId", "MachineId", "Harness")
+                        .IsUnique();
+
+                    b.ToTable("MachineSnapshots");
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.MachineSnapshotVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Document")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("DocumentHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("EntryCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Harness")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("PushedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Size")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("SnapshotId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SnapshotId", "VersionNumber")
+                        .IsUnique();
+
+                    b.ToTable("MachineSnapshotVersions");
+                });
+
             modelBuilder.Entity("Protostar.Registry.Api.Identity.AccessToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1296,6 +1390,39 @@ namespace Protostar.Registry.Api.Migrations
                         .OnDelete(DeleteBehavior.Cascade);
                 });
 
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.ConfigurationFile", b =>
+                {
+                    b.HasOne("Protostar.Registry.Api.Configurations.MachineSnapshotVersion", null)
+                        .WithMany("Files")
+                        .HasForeignKey("VersionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.MachineSnapshot", b =>
+                {
+                    b.HasOne("Protostar.Registry.Api.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Protostar.Registry.Api.Sessions.Machine", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId", "MachineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.MachineSnapshotVersion", b =>
+                {
+                    b.HasOne("Protostar.Registry.Api.Configurations.MachineSnapshot", null)
+                        .WithMany("Versions")
+                        .HasForeignKey("SnapshotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Protostar.Registry.Api.Identity.AccessToken", b =>
                 {
                     b.HasOne("Protostar.Registry.Api.Identity.User", null)
@@ -1509,6 +1636,16 @@ namespace Protostar.Registry.Api.Migrations
             modelBuilder.Entity("Protostar.Registry.Api.Clusters.Cluster", b =>
                 {
                     b.Navigation("Members");
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.MachineSnapshot", b =>
+                {
+                    b.Navigation("Versions");
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Configurations.MachineSnapshotVersion", b =>
+                {
+                    b.Navigation("Files");
                 });
 
             modelBuilder.Entity("Protostar.Registry.Api.Memory.MemoryFile", b =>

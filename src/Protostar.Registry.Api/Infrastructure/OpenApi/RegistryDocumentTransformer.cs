@@ -61,6 +61,7 @@ internal sealed class RegistryDocumentTransformer : IOpenApiDocumentTransformer
             new() { Name = ApiTags.Agents, Description = "Back up custom agents (one Markdown file each), versioned like skills." },
             new() { Name = ApiTags.Clusters, Description = "Named groups of skills, agents and projects, to deliver together (ADR 0005)." },
             new() { Name = ApiTags.Machines, Description = "The computers and VMs you back up from. Each registers once under an id it generates and keeps." },
+            new() { Name = ApiTags.Configurations, Description = "Each machine's harness setup (settings, hooks, MCP servers, instruction files) as a versioned snapshot, secret values held back (ADR 0004)." },
             new()
             {
                 Name = ApiTags.Transcripts,
@@ -119,6 +120,7 @@ internal static class ApiTags
     public const string Projects = "Projects";
     public const string Memory = "Memory";
     public const string Search = "Search";
+    public const string Configurations = "Configurations";
     public const string OAuth = "OAuth and OpenID Connect";
     public const string SignIn = "Sign-in pages";
     public const string AccessTokens = "Access tokens";
