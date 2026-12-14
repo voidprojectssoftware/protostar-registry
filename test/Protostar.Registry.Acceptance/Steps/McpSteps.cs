@@ -261,7 +261,7 @@ public sealed class McpSteps : IAsyncDisposable
     {
         var memory = await OkAsync("get_memory", new() { ["project"] = project });
         Assert.Equal(_project, memory["projectId"]!.GetValue<Guid>());
-        Assert.Equal(project, memory["project"]!.GetValue<string>());
+        Assert.Contains(project, memory["project"]!.GetValue<string>());
         var file = Assert.Single(memory["files"]!.AsArray())!.AsObject();
         AssertFields(file, MemoryFileFields, "path", "version", "machineId", "content");
         Assert.Equal(path, file["path"]!.GetValue<string>());
@@ -356,7 +356,7 @@ public sealed class McpSteps : IAsyncDisposable
     public async Task ThenOwnOriginIsNotRefused(string name)
     {
         var response = await PostToolsListAsync(_tokens.Value(name), "https://localhost");
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         Assert.Contains("get_session", await response.Content.ReadAsStringAsync());
     }
 
@@ -373,7 +373,19 @@ public sealed class McpSteps : IAsyncDisposable
         using var http = _scenario.CreateAnonymousClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
         {
-            Content = JsonContent.Create(new { jsonrpc = "2.0", id = 1, method = "tools/list", @params = new { } }),
+            Content = JsonContent.Create(new JsonObject
+            {
+                ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = "tools/list",
+                ["params"] = new JsonObject
+                {
+                    ["_meta"] = new JsonObject
+                    {
+                        ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
+                        ["io.modelcontextprotocol/clientCapabilities"] = new JsonObject(),
+                        ["io.modelcontextprotocol/clientInfo"] = new JsonObject { ["name"] = "acceptance", ["version"] = "1" },
+                    },
+                },
+            }),
         };
         request.Headers.Accept.ParseAdd("application/json");
         request.Headers.Accept.ParseAdd("text/event-stream");

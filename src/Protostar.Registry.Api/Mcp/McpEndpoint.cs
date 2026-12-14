@@ -47,10 +47,10 @@ public static class McpEndpoint
                 options.ServerInstructions = Instructions;
             })
             .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
-            .WithTools<SearchTools>(ToolResult.Json)
-            .WithTools<SessionTools>(ToolResult.Json)
-            .WithTools<MemoryTools>(ToolResult.Json)
-            .WithTools<AgentTools>(ToolResult.Json)
+            .WithTools<SearchTools>()
+            .WithTools<SessionTools>()
+            .WithTools<MemoryTools>()
+            .WithTools<AgentTools>()
             .WithRequestFilters(filters => filters.AddCallToolFilter(ReadOnlyTokens.Filter));
 
         services.AddOptions<McpOriginOptions>().Bind(configuration.GetSection(McpOriginOptions.Section));
