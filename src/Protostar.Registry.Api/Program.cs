@@ -20,7 +20,7 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.AddServiceDefaults();
+builder.AddServiceDefaults(ApiInfo.Version);
 
 // Database:Migrate: apply (default), validate or off. Read once here; a value it does not take is logged and stops the
 // host right after it is built, before the operator commands or the schema step.

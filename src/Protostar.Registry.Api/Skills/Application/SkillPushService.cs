@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -51,14 +52,25 @@ public sealed class SkillPushService
     public async Task<SkillPushResult> PushAsync(
         RegistryCaller caller, PushFields fields, string? name, IReadOnlyList<SkillFileUpload> uploads, CancellationToken cancellationToken)
     {
-        var fallbackName = string.IsNullOrWhiteSpace(name) ? null : name;
-        var (read, problem) = fields.Read();
-        if (read is null)
-            return SkillPushResult.Failed(fallbackName, SkillPushError.InvalidFields, problem!);
-        if (uploads.Count == 0)
-            return SkillPushResult.Failed(fallbackName, SkillPushError.InvalidFields, NoFiles);
+        using var activity = ProtostarTelemetry.StartService<SkillPushService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill).Caller(caller).Items(uploads.Count);
+        try
+        {
+            var fallbackName = string.IsNullOrWhiteSpace(name) ? null : name;
+            var (read, problem) = fields.Read();
+            if (read is null)
+                return Record(activity, SkillPushResult.Failed(fallbackName, SkillPushError.InvalidFields, problem!));
+            if (uploads.Count == 0)
+                return Record(activity, SkillPushResult.Failed(fallbackName, SkillPushError.InvalidFields, NoFiles));
 
-        return await PushAsync(caller.UserId, read.Project, fallbackName, uploads, read.BaseVersion, read.PushedFrom, cancellationToken);
+            activity.Machine(read.PushedFrom);
+            return Record(activity, await PushAsync(caller.UserId, read.Project, fallbackName, uploads, read.BaseVersion, read.PushedFrom, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
     }
 
     /// <summary>Pushes one skill for <paramref name="caller"/> into one of their projects by id, or as a global skill, from no machine's folder.</summary>
@@ -72,30 +84,77 @@ public sealed class SkillPushService
     /// How the registry's own writes (MCP's create, edit and rename, ADR 0007) push: through the same rules as a CLI push, with
     /// the project named rather than resolved from a folder's facts.
     /// </remarks>
-    public Task<SkillPushResult> PushToAsync(
-        RegistryCaller caller, Guid? projectId, string name, IReadOnlyList<SkillFileUpload> uploads, int baseVersion, CancellationToken cancellationToken) =>
-        PushAsync(caller.UserId, null, name, uploads, baseVersion, caller.MachineId, cancellationToken, projectId);
+    public async Task<SkillPushResult> PushToAsync(
+        RegistryCaller caller, Guid? projectId, string name, IReadOnlyList<SkillFileUpload> uploads, int baseVersion, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<SkillPushService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller).Project(projectId).Items(uploads.Count);
+        try
+        {
+            return Record(activity, await PushAsync(caller.UserId, null, name, uploads, baseVersion, caller.MachineId, cancellationToken, projectId));
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
     /// <summary>Pushes several global skills at once, grouped by each file's first path segment, which also names its skill.</summary>
     /// <remarks>
     /// Each file's path is <c>&lt;skill directory&gt;/&lt;path within the skill&gt;</c>. One bad skill does not fail the others;
     /// a malformed <paramref name="machineId"/> or an empty upload fails the whole request, reported in
-    /// <see cref="SkillBulkPushResult.Problem"/>.
+    /// <see cref="SkillBulkPushResult.Problem"/>. The span's outcome is the request's: <c>ok</c> when each skill was tried,
+    /// whatever each one's own outcome.
     /// </remarks>
     public async Task<SkillBulkPushResult> PushManyAsync(
         RegistryCaller caller, string? machineId, IReadOnlyList<SkillFileUpload> uploads, CancellationToken cancellationToken)
     {
-        var (read, problem) = new PushFields(null, null, machineId).Read();
-        if (read is null)
-            return new SkillBulkPushResult(problem, []);
-        if (uploads.Count == 0)
-            return new SkillBulkPushResult(NoFiles, []);
+        using var activity = ProtostarTelemetry.StartService<SkillPushService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Skill).Caller(caller);
+        try
+        {
+            var (read, problem) = new PushFields(null, null, machineId).Read();
+            if (read is null)
+            {
+                activity.Refused(SkillPushError.InvalidFields);
+                return new SkillBulkPushResult(problem, []);
+            }
 
-        var skills = GroupBySkillDirectory(uploads);
-        var results = new List<SkillPushResult>(skills.Count);
-        foreach (var (skillDirectory, skillFiles) in skills)
-            results.Add(await PushAsync(caller.UserId, null, skillDirectory, skillFiles, baseVersion: null, read.PushedFrom, cancellationToken));
-        return new SkillBulkPushResult(null, results);
+            if (uploads.Count == 0)
+            {
+                activity.Refused(SkillPushError.NoFiles);
+                return new SkillBulkPushResult(NoFiles, []);
+            }
+
+            activity.Machine(read.PushedFrom);
+            var skills = GroupBySkillDirectory(uploads);
+            var results = new List<SkillPushResult>(skills.Count);
+            foreach (var (skillDirectory, skillFiles) in skills)
+                results.Add(await PushAsync(caller.UserId, null, skillDirectory, skillFiles, baseVersion: null, read.PushedFrom, cancellationToken));
+            activity.Items(results.Count).Outcome(ProtostarOutcome.Ok);
+            return new SkillBulkPushResult(null, results);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // Tags the span with the skill a push acted on and how it ended.
+    private static SkillPushResult Record(Activity? activity, SkillPushResult result)
+    {
+        activity.ResourceName(result.Name).ResourceId(result.SkillId).ResourceVersion(result.Version);
+        if (result.Project is { } project)
+            activity.Project(project.ProjectId);
+        if (result.Status == SkillPushStatus.Created)
+            activity.Outcome(ProtostarOutcome.Created);
+        else if (result.Status == SkillPushStatus.Unchanged)
+            activity.Outcome(ProtostarOutcome.Unchanged);
+        else
+            activity.Refused(result.Error);
+        return result;
     }
 
     private const string NoFiles = "The upload contained no files.";
