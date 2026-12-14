@@ -69,6 +69,7 @@ Feature: A container signs in with an access token
       | POST   | /v1/skills/{name}/rename                     | write     |
       | GET    | /v1/transcripts                              | read      |
       | POST   | /v1/transcripts/lookup                       | read      |
+      | DELETE | /v1/transcripts/{harness}/{key}              | write     |
       | GET    | /v1/transcripts/{harness}/{key}              | read      |
       | PUT    | /v1/transcripts/{harness}/{key}              | write     |
       | GET    | /v1/transcripts/{harness}/{key}/agents       | read      |

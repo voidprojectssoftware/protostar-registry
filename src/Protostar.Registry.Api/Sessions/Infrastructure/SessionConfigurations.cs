@@ -101,6 +101,24 @@ public sealed class TranscriptConfiguration : IEntityTypeConfiguration<Transcrip
         .IsRequired();
 }
 
+/// <summary>EF mapping for <see cref="DeletedTranscript"/>.</summary>
+public sealed class DeletedTranscriptConfiguration : IEntityTypeConfiguration<DeletedTranscript>
+{
+    public void Configure(EntityTypeBuilder<DeletedTranscript> builder)
+    {
+        // One marker per session; the key is what every registration and lookup checks.
+        builder.HasKey(d => new { d.OwnerId, d.Harness, d.Key });
+        builder.Property(d => d.Harness)
+            .HasConversion(h => h.Value, v => HarnessId.FromTrusted(v))
+            .HasMaxLength(40);
+        builder.Property(d => d.Key)
+            .HasConversion(k => k.Value, v => TranscriptKey.FromTrusted(v))
+            .HasMaxLength(200);
+
+        builder.HasOne<User>().WithMany().HasForeignKey(d => d.OwnerId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
 /// <summary>EF mapping for <see cref="TranscriptChunk"/>.</summary>
 public sealed class TranscriptChunkConfiguration : IEntityTypeConfiguration<TranscriptChunk>
 {
