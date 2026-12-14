@@ -11,7 +11,7 @@ public sealed class ProjectTests
     [Fact]
     public void Attaching_a_key_twice_keeps_one()
     {
-        var project = Project.Create(Guid.NewGuid(), "w", Now);
+        var project = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("w"), "w", Now);
 
         Assert.True(project.Attach(ProjectKeyKind.RootCommit, new string('a', 40), Now));
         Assert.False(project.Attach(ProjectKeyKind.RootCommit, new string('a', 40), Now));
@@ -27,7 +27,7 @@ public sealed class ProjectTests
         int? order = null;
         for (var i = 0; i < 50; i++)
         {
-            var project = Project.Create(Guid.NewGuid(), "w", Now);
+            var project = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("w"), "w", Now);
             if (i % 2 == 0)
             {
                 project.Attach(ProjectKeyKind.RootCommit, root, Now);
@@ -49,7 +49,7 @@ public sealed class ProjectTests
     [Fact]
     public void A_key_attached_again_gets_a_new_id()
     {
-        var project = Project.Create(Guid.NewGuid(), "w", Now);
+        var project = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("w"), "w", Now);
         project.Link("m:/w", Now);
         var first = project.Keys.Single().Id;
         project.Unlink("m:/w", Now);
@@ -61,7 +61,7 @@ public sealed class ProjectTests
     [Fact]
     public void Attaching_a_remote_raises_an_event_so_shallow_clones_can_be_refiled()
     {
-        var project = Project.Create(Guid.NewGuid(), "w", Now);
+        var project = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("w"), "w", Now);
 
         project.Attach(ProjectKeyKind.Folder, "m:/w", Now);
         project.Attach(ProjectKeyKind.Remote, "github.com/acme/widget", Now);
@@ -73,7 +73,7 @@ public sealed class ProjectTests
     [Fact]
     public void A_stand_in_replaced_by_another_project_says_so_so_what_refers_to_it_can_follow()
     {
-        var standIn = Project.Create(Guid.NewGuid(), "w", Now);
+        var standIn = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("w"), "w", Now);
         standIn.Attach(ProjectKeyKind.Folder, "m:/w", Now);
         var repo = Guid.NewGuid();
 
@@ -85,9 +85,9 @@ public sealed class ProjectTests
     [Fact]
     public void Only_a_stand_in_can_be_replaced_and_never_by_itself()
     {
-        var repo = Project.Create(Guid.NewGuid(), "w", Now);
+        var repo = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("w"), "w", Now);
         repo.Attach(ProjectKeyKind.RootCommit, new string('a', 40), Now);
-        var standIn = Project.Create(Guid.NewGuid(), "w", Now);
+        var standIn = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("w"), "w", Now);
 
         Assert.Throws<InvalidOperationException>(() => repo.ReplaceWith(Guid.NewGuid()));
         Assert.Throws<InvalidOperationException>(() => standIn.ReplaceWith(standIn.Id));
@@ -96,9 +96,9 @@ public sealed class ProjectTests
     [Fact]
     public void Only_a_project_with_nothing_but_folder_keys_stands_only_for_folders()
     {
-        var folder = Project.Create(Guid.NewGuid(), "w", Now);
+        var folder = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("w"), "w", Now);
         folder.Attach(ProjectKeyKind.Folder, "m:/w", Now);
-        var repo = Project.Create(Guid.NewGuid(), "w", Now);
+        var repo = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("w"), "w", Now);
         repo.Attach(ProjectKeyKind.Folder, "m:/w", Now);
         repo.Attach(ProjectKeyKind.RootCommit, new string('a', 40), Now);
 
@@ -107,10 +107,31 @@ public sealed class ProjectTests
     }
 
     [Fact]
-    public void A_blank_name_becomes_unnamed_and_a_long_one_is_cut()
+    public void A_blank_origin_becomes_unnamed_and_a_long_one_is_cut()
     {
-        Assert.Equal("unnamed", Project.Create(Guid.NewGuid(), "  ", Now).Name);
-        Assert.Equal(Project.MaxNameLength, Project.Create(Guid.NewGuid(), new string('x', 900), Now).Name.Length);
+        Assert.Equal("unnamed", Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("  "), "  ", Now).Origin);
+        Assert.Equal(Project.MaxOriginLength, Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("x"), new string('x', 900), Now).Origin.Length);
+    }
+
+    [Fact]
+    public void Seeing_a_new_origin_keeps_the_name()
+    {
+        var project = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("github.com/acme/widget"), "github.com/acme/widget", Now);
+
+        project.SeeOrigin("github.com/acme-renamed/widget-core", Now);
+
+        Assert.Equal(("widget", "github.com/acme-renamed/widget-core"), (project.Name, project.Origin));
+    }
+
+    [Fact]
+    public void Renaming_changes_only_the_name_and_says_whether_it_changed()
+    {
+        var project = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("github.com/acme/widget"), "github.com/acme/widget", Now);
+        Assert.True(ProjectName.TryCreate("w", out var w));
+
+        Assert.True(project.Rename(w, Now));
+        Assert.False(project.Rename(w, Now));
+        Assert.Equal(("w", "github.com/acme/widget"), (project.Name, project.Origin));
     }
 
     [Fact]

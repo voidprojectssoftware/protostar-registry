@@ -23,7 +23,7 @@ public sealed class SearchTools
         RequestContext<CallToolRequestParams> context,
         [Description("The words to find. All are required; \"quoted words\" are a phrase, `or` gives an alternative, -word excludes.")] string query,
         [Description("Only `session` (sessions and their subagents) or `memory`; or `agent` for custom agents, which are searched only then. Sessions and memory when left out.")] string? kind = null,
-        [Description("Only this project: its id, or text in its name.")] string? project = null,
+        [Description("Only this project: its name or id, or text in its name or origin.")] string? project = null,
         [Description("How many hits, 1 to 100. Defaults to 20.")] int limit = 20,
         CancellationToken cancellationToken = default)
     {

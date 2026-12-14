@@ -42,11 +42,11 @@ public sealed class ClusterSteps
     [Given("alice also has an agent {string}")]
     public Task GivenAlsoAnAgent(string name) => CreatedAsync(Alice.PushAgentAsync(name));
 
-    [Given("alice also has another project {string}")]
-    public async Task GivenAnotherProject(string name)
+    [Given("alice also has another project from {string}")]
+    public async Task GivenAnotherProject(string origin)
     {
         await Alice.PushMemoryAsync(RegistryUser.GitFolder("/home/alice/src/other", RegistryUser.NewCommit()), "MEMORY.md", "# Other\n");
-        Assert.Equal([name, name], (await Alice.GetJsonAsync("/v1/memory")).AsArray().Select(p => p!["projectName"]!.GetValue<string>()));
+        Assert.Equal([origin, origin], (await Alice.GetJsonAsync("/v1/memory")).AsArray().Select(p => p!["projectOrigin"]!.GetValue<string>()));
     }
 
     [Given("alice's project has the skill {string}")]
@@ -202,8 +202,8 @@ public sealed class ClusterSteps
         Assert.Equal(candidates, string.Join(", ", _answer["candidates"]!.AsArray().Select(c => Written(c!))));
     }
 
-    [Then("the offered names are not unique")]
-    public void ThenNotUnique() => Assert.All(_answer["candidates"]!.AsArray(), c => Assert.False(c!["nameIsUnique"]!.GetValue<bool>()));
+    [Then("the offered names are unique")]
+    public void ThenUnique() => Assert.All(_answer["candidates"]!.AsArray(), c => Assert.True(c!["nameIsUnique"]!.GetValue<bool>()));
 
     [Then("alice creating the cluster {string} is refused with {int}")]
     public async Task ThenCreatingIsRefused(string name, int status) =>

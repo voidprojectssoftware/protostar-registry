@@ -56,7 +56,7 @@ public sealed class SessionTools
         "omitted says how many were left out: narrow it with project, machine or since.")]
     public async Task<CallToolResult> ListSessionsAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("Only sessions in this project: its id, or text in its name (for example the repo name).")] string? project = null,
+        [Description("Only sessions in this project: its name or id, or text in its name or origin (for example the repo name).")] string? project = null,
         [Description("Only sessions from this machine id (a UUID, as machineId shows it).")] string? machine = null,
         [Description("Only sessions active on or after this date or time, ISO 8601 (for example 2026-11-01).")] string? since = null,
         [Description("How many sessions, 1 to 100. Defaults to 25.")] int limit = 25,

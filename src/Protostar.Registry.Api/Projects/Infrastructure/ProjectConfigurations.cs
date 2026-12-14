@@ -7,12 +7,19 @@ namespace Protostar.Registry.Api.Projects;
 /// <summary>EF mapping for the <see cref="Project"/> aggregate root.</summary>
 public sealed class ProjectConfiguration : IEntityTypeConfiguration<Project>
 {
+    /// <summary>The unique index on owner and name, which a write recognises a taken name by.</summary>
+    public const string NameIndex = "IX_Projects_OwnerId_Name";
+
     public void Configure(EntityTypeBuilder<Project> builder)
     {
         builder.HasKey(p => p.Id);
         builder.Property(p => p.Id).ValueGeneratedNever();
-        builder.Property(p => p.Name).HasMaxLength(Project.MaxNameLength).IsRequired();
+        builder.Property(p => p.Name).HasMaxLength(ProjectName.MaxLength).IsRequired();
+        builder.Property(p => p.Origin).HasMaxLength(Project.MaxOriginLength).IsRequired();
         builder.HasIndex(p => p.OwnerId);
+
+        // A name is one project's among the owner's (ADR 0010). Names are stored lowercase, so this is unique ignoring case.
+        builder.HasIndex(p => new { p.OwnerId, p.Name }).IsUnique().HasDatabaseName(NameIndex);
         builder.HasOne<User>().WithMany().HasForeignKey(p => p.OwnerId).OnDelete(DeleteBehavior.Cascade);
 
         builder.HasMany(p => p.Keys).WithOne().HasForeignKey(k => k.ProjectId).OnDelete(DeleteBehavior.Cascade);

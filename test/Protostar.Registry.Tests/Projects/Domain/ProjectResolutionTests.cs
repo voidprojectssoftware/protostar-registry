@@ -55,7 +55,7 @@ public sealed class ProjectResolutionTests
     [Fact]
     public void A_shallow_clone_never_trusts_its_root_and_is_matched_by_remote()
     {
-        var full = Project.Create(Guid.NewGuid(), "github.com/acme/widget", Now);
+        var full = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("github.com/acme/widget"), "github.com/acme/widget", Now);
         full.Attach(ProjectKeyKind.RootCommit, Root, Now);
         full.Attach(ProjectKeyKind.Remote, "github.com/acme/widget", Now);
 
@@ -122,7 +122,7 @@ public sealed class ProjectResolutionTests
     public void A_plain_folder_seen_before_matches_its_folder_project()
     {
         var identity = ProjectIdentity.From(Linux, Plain("/home/me/notes"));
-        var project = Project.Create(Guid.NewGuid(), identity.Name, Now);
+        var project = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor(identity.Name), identity.Name, Now);
         project.Attach(ProjectKeyKind.Folder, identity.FolderKey, Now);
 
         Assert.Equal(new ProjectMatch(project.Id, ProjectRecognition.Folder), ProjectMatcher.Match(identity, Keys(project), []));
@@ -140,7 +140,7 @@ public sealed class ProjectResolutionTests
     public void A_git_checkout_never_falls_back_to_a_folder_project()
     {
         var identity = ProjectIdentity.From(Linux, Git("/src/w", "/src/w"));
-        var folderProject = Project.Create(Guid.NewGuid(), "w", Now);
+        var folderProject = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("w"), "w", Now);
         folderProject.Attach(ProjectKeyKind.Folder, identity.FolderKey, Now);
 
         Assert.Equal(ProjectRecognition.New, ProjectMatcher.Match(identity, Keys(folderProject), []).RecognisedBy);
@@ -150,7 +150,7 @@ public sealed class ProjectResolutionTests
     public void Only_the_first_parent_root_is_matched_not_any_recorded_root()
     {
         // A repo that pulled a library in with git subtree has the library's root among its roots.
-        var library = Project.Create(Guid.NewGuid(), "lib", Now);
+        var library = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("lib"), "lib", Now);
         library.Attach(ProjectKeyKind.RootCommit, OtherRoot, Now);
         var app = ProjectIdentity.From(Linux, Git("/src/app", "/src/app") with { Roots = [Root, OtherRoot] });
 
@@ -160,7 +160,7 @@ public sealed class ProjectResolutionTests
     [Fact]
     public void A_checkout_whose_first_parent_root_moved_stays_on_its_project()
     {
-        var project = Project.Create(Guid.NewGuid(), "w", Now);
+        var project = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("w"), "w", Now);
         project.Attach(ProjectKeyKind.RootCommit, OtherRoot, Now);
         var moved = ProjectIdentity.From(Linux, Git("/src/w", "/src/w") with { Roots = [Root, OtherRoot] });
 

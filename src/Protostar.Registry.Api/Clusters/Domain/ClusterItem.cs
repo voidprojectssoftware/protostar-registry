@@ -14,18 +14,36 @@ public enum ClusterItemKind
 }
 
 /// <summary>Something the user has that can be a member of a cluster, under its current name.</summary>
-public sealed record ClusterItem(ClusterItemKind Kind, Guid Id, string Name);
+/// <param name="Kind">What it is.</param>
+/// <param name="Id">The skill's, agent's or project's id.</param>
+/// <param name="Name">Its name now.</param>
+/// <param name="Origin">A project's origin (ADR 0010): where it was seen from. <c>null</c> for a skill or an agent.</param>
+public sealed record ClusterItem(ClusterItemKind Kind, Guid Id, string Name, string? Origin = null);
 
 /// <summary>How a request names an item: a name, and a kind when the name alone is not enough.</summary>
 public sealed record ClusterItemReference(ClusterItemKind? Kind, string Name)
 {
     /// <summary>Whether this could mean <paramref name="item"/>.</summary>
     /// <remarks>
-    /// Skills and agents by their exact name. A project by its id or its name ignoring case, as <c>project link</c> takes it.
+    /// Skills and agents by their exact name. A project by its id or its name ignoring case, as <c>projects link</c> takes it.
     /// </remarks>
     public bool Matches(ClusterItem item) =>
         (Kind is null || Kind == item.Kind) &&
         (item.Kind == ClusterItemKind.Project
             ? string.Equals(Name, item.Name, StringComparison.OrdinalIgnoreCase) || Guid.TryParse(Name, out var id) && id == item.Id
             : Name == item.Name);
+
+    /// <summary>The items among <paramref name="items"/> this means: those it <see cref="Matches"/>, else the projects whose whole origin it is.</summary>
+    /// <remarks>
+    /// The origin is how a project was typed before it had a name (ADR 0010), so it still works, but only when nothing answers
+    /// to the text by name: a name is never shadowed by another project's origin.
+    /// </remarks>
+    public IReadOnlyList<ClusterItem> Pick(IEnumerable<ClusterItem> items)
+    {
+        var all = items.ToList();
+        var matches = all.Where(Matches).ToList();
+        return matches.Count > 0 || Kind is not (null or ClusterItemKind.Project)
+            ? matches
+            : all.Where(i => i.Kind == ClusterItemKind.Project && string.Equals(Name, i.Origin, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
 }

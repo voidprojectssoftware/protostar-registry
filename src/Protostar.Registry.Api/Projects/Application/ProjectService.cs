@@ -36,7 +36,8 @@ public sealed class ProjectService
     /// The project and its keys are saved before this returns, without dispatching the events they raised; the
     /// caller's <c>SaveChangesAndDispatchAsync</c> dispatches them with its own changes. Two clients resolving
     /// the same new repo at once collide on the unique key index; the loser clears the change tracker, looks
-    /// again and finds the winner's project. So call this before tracking changes of your own.
+    /// again and finds the winner's project. Two new projects given the same default name collide on the name index the same
+    /// way, and the loser's next attempt picks the next free name. So call this before tracking changes of your own.
     /// </remarks>
     public async Task<ProjectResolution> ResolveAsync(
         Guid ownerId, ProjectIdentity identity, CancellationToken cancellationToken)
@@ -48,10 +49,10 @@ public sealed class ProjectService
             var now = DateTimeOffset.UtcNow;
             var project = match.ProjectId is { } id
                 ? await LoadAsync(id, cancellationToken)
-                : _db.Projects.Add(Project.Create(ownerId, identity.Name, now)).Entity;
+                : _db.Projects.Add(Project.Create(ownerId, await FreeNameAsync(ownerId, identity.DefaultName, cancellationToken), identity.Name, now)).Entity;
 
             if (ProjectMatcher.Renames(identity, match.RecognisedBy))
-                project.Rename(identity.Name, now);
+                project.SeeOrigin(identity.Name, now);
 
             await AttachKeysAsync(ownerId, project, identity, match.RecognisedBy, now, cancellationToken);
 
@@ -81,6 +82,12 @@ public sealed class ProjectService
     /// keyed by it, and deleting it would either fail on the foreign key or orphan their history. A project with a
     /// replacement raises <see cref="ProjectReplaced"/>, dispatched before the delete, so what refers to it moves across
     /// first: a crash between the two leaves an empty stand-in, never a lost reference.
+    /// <para>
+    /// A replacement created after the project it replaces, and still named by the registry's default for its origin, takes
+    /// that project's name once it is gone (ADR 0010): a shallow clone's project was the one the person knew, and the full
+    /// clone's, made later from the same remote, only got the name with <c>-2</c> because the shallow one still held it. A
+    /// replacement that is older, or that a person renamed, keeps its own name.
+    /// </para>
     /// </remarks>
     public async Task ForgetFolderProjectsAsync(Guid ownerId, IReadOnlyDictionary<Guid, Guid?> replacements, CancellationToken cancellationToken)
     {
@@ -110,6 +117,26 @@ public sealed class ProjectService
 
         _db.Projects.RemoveRange(projects);
         await _db.SaveChangesAsync(cancellationToken);
+
+        // After the delete, in a save of its own: the name is still the stand-in's until its row is gone.
+        var inheriting = projects.Where(p => replacements[p.Id] is { } r && r != p.Id).GroupBy(p => replacements[p.Id]!.Value)
+            .Select(g => (ReplacementId: g.Key, From: g.OrderBy(p => p.CreatedAt).ThenBy(p => p.Id).First())).ToList();
+        foreach (var (replacementId, from) in inheriting)
+        {
+            var replacement = await _db.Projects.SingleOrDefaultAsync(p => p.Id == replacementId && p.OwnerId == ownerId, cancellationToken);
+            if (replacement is null || replacement.CreatedAt <= from.CreatedAt || !ProjectName.DefaultFor(replacement.Origin).IsOrNumbers(replacement.Name) ||
+                !replacement.Rename(ProjectName.FromTrusted(from.Name), DateTimeOffset.UtcNow))
+                continue;
+            try
+            {
+                await _db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException ex) when (IsNameTaken(ex))
+            {
+                // A new project took the freed name first; the replacement keeps the one it had.
+                await _db.Entry(replacement).ReloadAsync(cancellationToken);
+            }
+        }
     }
 
     /// <summary>The project the folder <paramref name="request"/> describes belongs to, or why the description cannot be read.</summary>
@@ -144,37 +171,44 @@ public sealed class ProjectService
         : machineId == Guid.Empty ? "machineId is required: the id of the machine the folder is on."
         : facts.Problem("facts");
 
-    /// <summary>The caller's project <paramref name="project"/> names, by its id or by text in its name, as an agent names one.</summary>
+    /// <summary>The caller's project <paramref name="project"/> names, by its id, its name, or text in its name or origin, as an agent names one.</summary>
     /// <remarks>
-    /// The rule get_memory reads by (ADR 0007, story 10.2), over every project of the caller: an id matches exactly; anything
-    /// else is text in the name, ignoring case, and when it matches several projects one whose whole name it is wins. Otherwise
-    /// the matches come back to choose from. <c>.</c> is refused: it means the folder the CLI runs in, which the registry cannot see.
+    /// The rule get_memory reads by (ADR 0007, story 10.2; ADR 0010), over every project of the caller: an id matches exactly,
+    /// then a project's whole name ignoring case. Anything else is text in the name or the origin, ignoring case, and when it
+    /// matches several projects one whose whole origin it is wins. Otherwise the matches come back to choose from. <c>.</c> is
+    /// refused: it means the folder the CLI runs in, which the registry cannot see.
     /// </remarks>
     public async Task<ProjectFind> FindAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(project))
-            return new ProjectFind(ProjectFindOutcome.Invalid, null, "project is required: a project id or text in its name.", []);
+            return new ProjectFind(ProjectFindOutcome.Invalid, null, "project is required: a project's name or id, or text in its origin.", []);
         project = project.Trim();
         if (project == ".")
-            return new ProjectFind(ProjectFindOutcome.Invalid, null, "project '.' means the folder the CLI runs in, which the registry cannot see: give the project's id or text in its name.", []);
+            return new ProjectFind(ProjectFindOutcome.Invalid, null, "project '.' means the folder the CLI runs in, which the registry cannot see: give the project's name or id.", []);
 
         var ownerId = caller.UserId;
         var all = await _db.Projects.AsNoTracking().Where(p => p.OwnerId == ownerId)
-            .Select(p => new ProjectChoice(p.Id, p.Name)).ToListAsync(cancellationToken);
-        var matches = Guid.TryParse(project, out var id)
-            ? all.Where(p => p.ProjectId == id).ToList()
-            : all.Where(p => p.Name.Contains(project, StringComparison.OrdinalIgnoreCase)).ToList();
+            .Select(p => new { p.Id, p.Name, p.Origin }).ToListAsync(cancellationToken);
+        var named = ProjectName.TryCreate(project, out var name) ? name.Value : null;
+        var matches = Guid.TryParse(project, out var id) ? all.Where(p => p.Id == id).ToList()
+            : all.Where(p => p.Name == named) is var exactName && exactName.Any() ? exactName.ToList()
+            : all.Where(p => p.Name.Contains(project, StringComparison.OrdinalIgnoreCase) || p.Origin.Contains(project, StringComparison.OrdinalIgnoreCase)).ToList();
         if (matches.Count > 1)
         {
-            var exact = matches.Where(p => string.Equals(p.Name, project, StringComparison.OrdinalIgnoreCase)).ToList();
+            var exact = matches.Where(p => string.Equals(p.Origin, project, StringComparison.OrdinalIgnoreCase)).ToList();
             if (exact.Count != 1)
-                return new ProjectFind(ProjectFindOutcome.Ambiguous, null, $"'{project}' matches more than one of your projects. Give its id.", matches);
+            {
+                return new ProjectFind(ProjectFindOutcome.Ambiguous, null, $"'{project}' matches more than one of your projects. Give its name.",
+                    matches.Select(p => new ProjectChoice(p.Id, p.Name)).ToList());
+            }
+
             matches = exact;
         }
 
         return matches.Count == 0
-            ? new ProjectFind(ProjectFindOutcome.Unknown, null, $"None of your projects matches '{project}'.", all.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList())
-            : new ProjectFind(ProjectFindOutcome.Found, matches[0], null, []);
+            ? new ProjectFind(ProjectFindOutcome.Unknown, null, $"None of your projects matches '{project}'.",
+                all.OrderBy(p => p.Name, StringComparer.Ordinal).Select(p => new ProjectChoice(p.Id, p.Name)).ToList())
+            : new ProjectFind(ProjectFindOutcome.Found, new ProjectChoice(matches[0].Id, matches[0].Name), null, []);
     }
 
     /// <summary>The caller's projects by name, each with the folders on each machine its sessions came from.</summary>
@@ -184,24 +218,118 @@ public sealed class ProjectService
         var ownerId = caller.UserId;
         var projects = await _db.Projects.AsNoTracking().Include(p => p.Keys).Where(p => p.OwnerId == ownerId).ToListAsync(cancellationToken);
         var folders = (await _filings.FoldersAsync(ownerId, cancellationToken)).ToLookup(f => f.ProjectId);
-        return projects
-            .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id)
-            .Select(p => new ProjectListing(
-                p.Id, p.Name, p.CreatedAt,
-                folders[p.Id]
-                    .OrderBy(f => f.MachineName, StringComparer.OrdinalIgnoreCase).ThenBy(f => f.Folder, StringComparer.Ordinal)
-                    .Select(f => new ProjectFolderListing(
-                        f.MachineId, f.MachineName, f.Folder, f.LastBackedUpAt,
-                        p.Keys.Any(k => k.Kind == ProjectKeyKind.Link && k.Key == ProjectIdentity.FolderKeyFor(f.MachineId, f.Folder))))
-                    .ToList()))
-            .ToList();
+        return projects.OrderBy(p => p.Name, StringComparer.Ordinal).Select(p => Listing(p, folders[p.Id])).ToList();
     }
+
+    /// <summary>The caller's project a person named exactly (<see cref="NamedAsync"/>), with the folders its sessions came from.</summary>
+    public async Task<ProjectGet> GetAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
+    {
+        var (found, refused) = await NamedAsync(caller.UserId, project, cancellationToken);
+        if (found is null)
+            return new ProjectGet(null, refused!);
+        var folders = (await _filings.FoldersAsync(caller.UserId, cancellationToken)).Where(f => f.ProjectId == found.Id);
+        return new ProjectGet(Listing(found, folders), null);
+    }
+
+    /// <summary>Renames the caller's project a person named exactly to <paramref name="newName"/> (ADR 0010).</summary>
+    /// <remarks>
+    /// A name another of the caller's projects has is refused, naming that project. The old name is free at once: nothing
+    /// redirects from it, since the id is what stays. Renaming to the name it has is <see cref="ProjectRenameOutcome.Unchanged"/>.
+    /// </remarks>
+    public async Task<ProjectRenameResult> RenameAsync(RegistryCaller caller, string? project, string? newName, CancellationToken cancellationToken)
+    {
+        if (!ProjectName.TryCreate(newName, out var name))
+            return ProjectRenameResult.Fail(ProjectRenameFailure.Invalid, $"A project's name is {ProjectName.Rule}.");
+        var (found, refused) = await NamedAsync(caller.UserId, project, cancellationToken);
+        if (found is null)
+            return ProjectRenameResult.Fail(refused!.Failure == ProjectLinkFailure.Invalid ? ProjectRenameFailure.Invalid : ProjectRenameFailure.UnknownProject, refused.Error!);
+
+        if (await HolderAsync(caller.UserId, found.Id, name, cancellationToken) is { } holder)
+            return Taken(name, holder);
+        if (!found.Rename(name, DateTimeOffset.UtcNow))
+            return ProjectRenameResult.Ok(ProjectRenameOutcome.Unchanged, await ListingAsync(caller.UserId, found, cancellationToken));
+
+        try
+        {
+            await _db.SaveChangesRacingAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (IsNameTaken(ex))
+        {
+            // Another request gave the name to another project after the check.
+            _db.ChangeTracker.Clear();
+            return await HolderAsync(caller.UserId, found.Id, name, cancellationToken) is { } racing
+                ? Taken(name, racing)
+                : ProjectRenameResult.Fail(ProjectRenameFailure.Busy, $"'{name}' was being given to another project at the same time. Run it again.");
+        }
+
+        return ProjectRenameResult.Ok(ProjectRenameOutcome.Renamed, await ListingAsync(caller.UserId, found, cancellationToken));
+    }
+
+    private static ProjectRenameResult Taken(ProjectName name, ProjectChoice holder) =>
+        ProjectRenameResult.Fail(ProjectRenameFailure.NameTaken, $"Another of your projects is named '{name}' ({holder.ProjectId}). Rename that one first, or pick another name.")
+            with { TakenBy = holder };
+
+    private async Task<ProjectChoice?> HolderAsync(Guid ownerId, Guid except, ProjectName name, CancellationToken cancellationToken) =>
+        await _db.Projects.AsNoTracking().Where(p => p.OwnerId == ownerId && p.Id != except && p.Name == name.Value)
+            .Select(p => new ProjectChoice(p.Id, p.Name)).SingleOrDefaultAsync(cancellationToken);
+
+    private async Task<ProjectListing> ListingAsync(Guid ownerId, Project project, CancellationToken cancellationToken) =>
+        Listing(project, (await _filings.FoldersAsync(ownerId, cancellationToken)).Where(f => f.ProjectId == project.Id));
+
+    private static ProjectListing Listing(Project p, IEnumerable<KnownFolder> folders) => new(
+        p.Id, p.Name, p.Origin, p.CreatedAt,
+        folders
+            .OrderBy(f => f.MachineName, StringComparer.OrdinalIgnoreCase).ThenBy(f => f.Folder, StringComparer.Ordinal)
+            .Select(f => new ProjectFolderListing(
+                f.MachineId, f.MachineName, f.Folder, f.LastBackedUpAt,
+                p.Keys.Any(k => k.Kind == ProjectKeyKind.Link && k.Key == ProjectIdentity.FolderKeyFor(f.MachineId, f.Folder))))
+            .ToList());
+
+    /// <summary>The caller's project <paramref name="text"/> names exactly, as a person types one; or why there is none.</summary>
+    /// <remarks>
+    /// ADR 0010's order: an id is that project; else a project's name, ignoring case; else a project's whole origin, ignoring
+    /// case, as clients older than names typed it. A name is never another project's origin, so the first that matches wins;
+    /// only an origin two projects share is refused. The project is tracked, with its keys, for the caller to change.
+    /// </remarks>
+    private async Task<(Project? Project, ProjectLinkResult? Refused)> NamedAsync(Guid ownerId, string? text, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return (null, ProjectLinkResult.Fail(ProjectLinkFailure.Invalid, "Name the project, by its name or id."));
+        text = text.Trim();
+        var owned = _db.Projects.Include(p => p.Keys).Where(p => p.OwnerId == ownerId);
+        List<Project> found = Guid.TryParse(text, out var id) ? await owned.Where(p => p.Id == id).ToListAsync(cancellationToken) : [];
+        if (found.Count == 0 && ProjectName.TryCreate(text, out var name))
+            found = await owned.Where(p => p.Name == name.Value).ToListAsync(cancellationToken);
+        if (found.Count == 0)
+            found = await owned.Where(p => p.Origin.ToLower() == text.ToLower()).ToListAsync(cancellationToken);
+
+        return found.Count switch
+        {
+            1 => (found[0], null),
+            0 => (null, ProjectLinkResult.Fail(ProjectLinkFailure.UnknownProject, $"No project '{text}'. Use its name or id, as `protostar projects list` shows them.")),
+            _ => (null, ProjectLinkResult.Fail(ProjectLinkFailure.UnknownProject,
+                $"More than one project has the origin '{text}'. Use its name: {string.Join(", ", found.Select(p => p.Name).Order(StringComparer.Ordinal))}.")),
+        };
+    }
+
+    /// <summary><paramref name="name"/>, or the first of its numbered forms no project of the owner's has, counting projects added but not saved yet.</summary>
+    private async Task<ProjectName> FreeNameAsync(Guid ownerId, ProjectName name, CancellationToken cancellationToken)
+    {
+        var taken = (await _db.Projects.AsNoTracking().Where(p => p.OwnerId == ownerId).Select(p => p.Name).ToListAsync(cancellationToken))
+            .Concat(_db.Projects.Local.Where(p => p.OwnerId == ownerId).Select(p => p.Name))
+            .ToHashSet(StringComparer.Ordinal);
+        return name.FirstFree(taken);
+    }
+
+    // The unique index on (owner, name): the one violation that means a name was taken, not a key or a skill.
+    private static bool IsNameTaken(DbUpdateException ex) =>
+        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: ProjectConfiguration.NameIndex };
 
     /// <summary>Links a folder the registry knows from its sessions to the project <paramref name="project"/> names, as an agent names them.</summary>
     /// <param name="caller">The caller.</param>
     /// <param name="machine">The folder's machine: its id, or its name ignoring case.</param>
     /// <param name="folder">The folder, exactly as <see cref="ListAsync"/> shows it.</param>
-    /// <param name="project">The project: its id, or text in its name (<see cref="FindAsync"/>).</param>
+    /// <param name="project">The project: its name or id, or text in its origin (<see cref="FindAsync"/>).</param>
     /// <param name="cancellationToken">Cancels the lookups and the save.</param>
     /// <remarks>
     /// The folder is described by the facts its latest backed-up session sent, so the link is the one <c>protostar project link</c>
@@ -305,9 +433,10 @@ public sealed class ProjectService
     private async Task<ProjectView> ShowAsync(Guid ownerId, ProjectIdentity identity, CancellationToken cancellationToken)
     {
         var match = await MatchAsync(ownerId, identity, cancellationToken);
-        var name = match.ProjectId is { } id
-            ? await _db.Projects.Where(p => p.Id == id).Select(p => p.Name).SingleAsync(cancellationToken)
-            : identity.Name;
+        var found = match.ProjectId is { } id ? await _db.Projects.Where(p => p.Id == id).Select(p => new { p.Name, p.Origin }).SingleAsync(cancellationToken) : null;
+        var (name, origin) = found is not null
+            ? (found.Name, found.Origin)
+            : ((await FreeNameAsync(ownerId, identity.DefaultName, cancellationToken)).Value, identity.Name);
 
         IReadOnlyList<ProjectSuggestion> suggestions = [];
         if (identity.RootCommit is null && !identity.Shallow && match.RecognisedBy != ProjectRecognition.Link)
@@ -316,10 +445,10 @@ public sealed class ProjectService
             suggestions = ProjectSuggestions.For(identity, match.RecognisedBy, match.ProjectId, projects);
         }
 
-        return new ProjectView(match.ProjectId, name, match.RecognisedBy, identity.Folder, identity.Subpath, suggestions);
+        return new ProjectView(match.ProjectId, name, origin, match.RecognisedBy, identity.Folder, identity.Subpath, suggestions);
     }
 
-    /// <summary>Links the folder of <paramref name="identity"/> to the project named by <paramref name="target"/>, an id or an exact name.</summary>
+    /// <summary>Links the folder of <paramref name="identity"/> to the project <paramref name="target"/> names exactly (<see cref="NamedAsync"/>).</summary>
     /// <remarks>
     /// Replaces any link the folder had. The folder's transcripts move with it (<see cref="FolderLinkChanged"/>),
     /// and so do its project skills and agents (<see cref="FolderMove"/>), in the same save as the link. If the target
@@ -327,15 +456,10 @@ public sealed class ProjectService
     /// </remarks>
     private async Task<ProjectLinkResult> LinkAsync(Guid ownerId, ProjectIdentity identity, string target, CancellationToken cancellationToken)
     {
-        var candidates = Guid.TryParse(target, out var targetId)
-            ? await _db.Projects.Include(p => p.Keys).Where(p => p.OwnerId == ownerId && p.Id == targetId).ToListAsync(cancellationToken)
-            : await _db.Projects.Include(p => p.Keys).Where(p => p.OwnerId == ownerId && p.Name.ToLower() == target.ToLower()).ToListAsync(cancellationToken);
-        if (candidates.Count == 0)
-            return ProjectLinkResult.Fail(ProjectLinkFailure.UnknownProject, $"No project '{target}'. Use its id, or its full name as `protostar project` or `sessions list` shows it.");
-        if (candidates.Count > 1)
-            return ProjectLinkResult.Fail(ProjectLinkFailure.UnknownProject, $"More than one project is named '{target}'. Use its id: {string.Join(", ", candidates.Select(p => p.Id))}.");
+        var (project, refused) = await NamedAsync(ownerId, target, cancellationToken);
+        if (project is null)
+            return refused!;
 
-        var project = candidates[0];
         var now = DateTimeOffset.UtcNow;
         var match = await MatchAsync(ownerId, identity, cancellationToken);
         var following = FolderContents.None;
@@ -380,7 +504,8 @@ public sealed class ProjectService
         }
         else
         {
-            to = _db.Projects.Add(Project.Create(ownerId, $"{identity.Name} ({identity.Folder})", now)).Entity;
+            var origin = $"{identity.Name} ({identity.Folder})";
+            to = _db.Projects.Add(Project.Create(ownerId, await FreeNameAsync(ownerId, ProjectName.DefaultFor(origin), cancellationToken), origin, now)).Entity;
             to.Link(identity.FolderKey, now);
             outcome = ProjectLinkOutcome.Separated;
         }
@@ -442,6 +567,10 @@ public sealed class ProjectService
         {
             await _db.SaveChangesRacingAndDispatchAsync(_events, cancellationToken);
         }
+        catch (DbUpdateException ex) when (IsNameTaken(ex))
+        {
+            return ProjectLinkResult.Fail(ProjectLinkFailure.Busy, "Nothing changed: another project took the name this folder's new project was given. Run it again.");
+        }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
             return following.Agents.Count == 0
@@ -461,7 +590,7 @@ public sealed class ProjectService
     /// <summary>Creates the project a folder would get from its first backup, for skills and agents to go back to when there is none.</summary>
     private async Task<Project> CreateOwnProjectAsync(Guid ownerId, ProjectIdentity identity, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var project = _db.Projects.Add(Project.Create(ownerId, identity.Name, now)).Entity;
+        var project = _db.Projects.Add(Project.Create(ownerId, await FreeNameAsync(ownerId, identity.DefaultName, cancellationToken), identity.Name, now)).Entity;
         await AttachKeysAsync(ownerId, project, identity, ProjectRecognition.New, now, cancellationToken);
         return project;
     }
@@ -507,26 +636,67 @@ public sealed class ProjectService
 
 /// <summary>The project a directory resolved to.</summary>
 /// <param name="ProjectId">The project.</param>
-/// <param name="Name">Its display name.</param>
+/// <param name="Name">Its short name.</param>
 /// <param name="RecognisedBy">How it was matched.</param>
 public sealed record ProjectResolution(Guid ProjectId, string Name, ProjectRecognition RecognisedBy);
 
 /// <summary>Which project a folder belongs to, as <c>protostar project</c> shows it.</summary>
 /// <param name="ProjectId">The project, or <c>null</c> when none exists yet: the first backup from here would create it.</param>
-/// <param name="Name">Its display name, or the name it would get.</param>
+/// <param name="Name">Its short name, or the name it would get.</param>
+/// <param name="Origin">Where it was seen from (a remote or a folder), or what the first backup would record.</param>
 /// <param name="RecognisedBy">How the folder was matched.</param>
 /// <param name="Folder">The folder it is filed by on its machine: the main worktree for git.</param>
 /// <param name="Subpath">The path within the repo, when in a subfolder.</param>
 /// <param name="Suggestions">Projects a folder outside git looks like; never applied without the user.</param>
 public sealed record ProjectView(
-    Guid? ProjectId, string Name, ProjectRecognition RecognisedBy, string Folder, string? Subpath, IReadOnlyList<ProjectSuggestion> Suggestions);
+    Guid? ProjectId, string Name, string Origin, ProjectRecognition RecognisedBy, string Folder, string? Subpath, IReadOnlyList<ProjectSuggestion> Suggestions);
 
 /// <summary>One of the caller's projects, with the folders its sessions came from.</summary>
 /// <param name="Id">The project's id.</param>
-/// <param name="Name">Its display name: a repo's remote, or a folder's last segment.</param>
+/// <param name="Name">Its short name, unique among the caller's projects (ADR 0010).</param>
+/// <param name="Origin">Where it was seen from: a repo's remote, or a folder. Display only.</param>
 /// <param name="CreatedAt">When the registry first saw it.</param>
 /// <param name="Folders">Each folder on each machine whose sessions are filed under it.</param>
-public sealed record ProjectListing(Guid Id, string Name, DateTimeOffset CreatedAt, IReadOnlyList<ProjectFolderListing> Folders);
+public sealed record ProjectListing(Guid Id, string Name, string Origin, DateTimeOffset CreatedAt, IReadOnlyList<ProjectFolderListing> Folders);
+
+/// <summary>A project found by <see cref="ProjectService.GetAsync"/>, or why there is none.</summary>
+public sealed record ProjectGet(ProjectListing? Project, ProjectLinkResult? Refused);
+
+/// <summary>What a rename did.</summary>
+public enum ProjectRenameOutcome
+{
+    Renamed,
+
+    /// <summary>The project already had the name.</summary>
+    Unchanged,
+}
+
+/// <summary>Why a rename was refused.</summary>
+public enum ProjectRenameFailure
+{
+    /// <summary>The new name breaks the rule, or no project was named.</summary>
+    Invalid,
+
+    /// <summary>No project, or more than one, answers to what was typed.</summary>
+    UnknownProject,
+
+    /// <summary>Another of the caller's projects has the name; <see cref="ProjectRenameResult.TakenBy"/> says which.</summary>
+    NameTaken,
+
+    /// <summary>The name was being given to another project at the same moment; running it again settles it.</summary>
+    Busy,
+}
+
+/// <summary>The result of a rename: the project as it is now, or why nothing changed.</summary>
+public sealed record ProjectRenameResult(ProjectRenameOutcome Outcome, ProjectListing? Project, ProjectRenameFailure? Failure, string? Error)
+{
+    public static ProjectRenameResult Ok(ProjectRenameOutcome outcome, ProjectListing project) => new(outcome, project, null, null);
+
+    public static ProjectRenameResult Fail(ProjectRenameFailure failure, string error) => new(default, null, failure, error);
+
+    /// <summary>For <see cref="ProjectRenameFailure.NameTaken"/>, the project that has the name.</summary>
+    public ProjectChoice? TakenBy { get; init; }
+}
 
 /// <summary>A folder on one machine whose sessions are filed under a project.</summary>
 /// <param name="MachineId">The machine's id.</param>
@@ -575,6 +745,9 @@ public enum ProjectLinkFailure
 
     /// <summary>The machine's name fits more than one machine that has the folder; name it by id.</summary>
     AmbiguousFolder,
+
+    /// <summary>The new project an unlink makes lost its name to another made at the same moment; nothing changed.</summary>
+    Busy,
 }
 
 /// <summary>The result of a link or unlink: the outcome, where the folder belongs now and which skills and agents moved with it, or why it failed.</summary>
@@ -648,5 +821,5 @@ public enum ProjectFindOutcome
 /// <param name="Choices">The projects to choose from, for <see cref="ProjectFindOutcome.Unknown"/> and <see cref="ProjectFindOutcome.Ambiguous"/>.</param>
 public sealed record ProjectFind(ProjectFindOutcome Outcome, ProjectChoice? Project, string? Message, IReadOnlyList<ProjectChoice> Choices);
 
-/// <summary>One of the caller's projects, by id and name.</summary>
+/// <summary>One of the caller's projects, by id and short name.</summary>
 public sealed record ProjectChoice(Guid ProjectId, string Name);

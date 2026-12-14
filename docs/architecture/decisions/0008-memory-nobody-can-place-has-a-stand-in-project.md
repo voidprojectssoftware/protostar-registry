@@ -2,6 +2,8 @@
 
 - **Status:** accepted 2026-12-13 (the owner agreed the direction on voidprojectssoftware/protostar-cli#219)
 - **Date:** 2026-12-13
+- **Amended by:** [ADR 0010](0010-projects-have-a-short-name-a-person-chooses.md): the name of rule 3 is now the
+  stand-in's `origin`; its short name is the folder name's last `-` part with `-unplaced`, such as `zoe-unplaced`.
 - **Issue:** voidprojectssoftware/protostar-cli#219 (E8, after cli#218 and cli#164). Extends ADR 0002 (project identity):
   a fifth kind of key, and a project that stands for a harness folder rather than a directory.
 

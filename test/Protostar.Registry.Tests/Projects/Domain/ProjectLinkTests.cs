@@ -25,9 +25,9 @@ public sealed class ProjectLinkTests
     public void A_link_wins_over_the_folder_key()
     {
         var notes = Plain(Linux, "/home/me/notes");
-        var own = Project.Create(Owner, "notes", Now);
+        var own = Project.Create(Owner, ProjectName.DefaultFor("notes"), "notes", Now);
         own.Attach(ProjectKeyKind.Folder, notes.FolderKey, Now);
-        var target = Project.Create(Owner, "github.com/acme/widget", Now);
+        var target = Project.Create(Owner, ProjectName.DefaultFor("github.com/acme/widget"), "github.com/acme/widget", Now);
         target.Link(notes.FolderKey, Now);
 
         var match = ProjectMatcher.Match(notes, [.. own.Keys, .. target.Keys], []);
@@ -40,9 +40,9 @@ public sealed class ProjectLinkTests
     public void A_link_wins_over_the_root_commit_so_a_fork_can_be_kept_apart()
     {
         var fork = Git("/src/widget-fork");
-        var upstream = Project.Create(Owner, "github.com/acme/widget", Now);
+        var upstream = Project.Create(Owner, ProjectName.DefaultFor("github.com/acme/widget"), "github.com/acme/widget", Now);
         upstream.Attach(ProjectKeyKind.RootCommit, Root, Now);
-        var apart = Project.Create(Owner, "fork", Now);
+        var apart = Project.Create(Owner, ProjectName.DefaultFor("fork"), "fork", Now);
         apart.Link(fork.FolderKey, Now);
 
         var match = ProjectMatcher.Match(fork, [.. upstream.Keys, .. apart.Keys], []);
@@ -54,7 +54,7 @@ public sealed class ProjectLinkTests
     [Fact]
     public void Linking_and_unlinking_raise_an_event_with_the_folder_key()
     {
-        var project = Project.Create(Owner, "w", Now);
+        var project = Project.Create(Owner, ProjectName.DefaultFor("w"), "w", Now);
 
         project.Link("k", Now);
         Assert.True(project.Unlink("k", Now));
@@ -79,9 +79,9 @@ public sealed class ProjectLinkTests
     public void A_plain_folder_is_offered_projects_with_a_same_named_folder_elsewhere()
     {
         var linux = Plain(Linux, "/home/me/repos/protostar");
-        var windows = Project.Create(Owner, "protostar", Now);
+        var windows = Project.Create(Owner, ProjectName.DefaultFor("protostar"), "protostar", Now);
         windows.Attach(ProjectKeyKind.Folder, ProjectIdentity.FolderKeyFor(Windows, @"C:\Users\me\Protostar"), Now);
-        var unrelated = Project.Create(Owner, "website", Now);
+        var unrelated = Project.Create(Owner, ProjectName.DefaultFor("website"), "website", Now);
         unrelated.Attach(ProjectKeyKind.Folder, ProjectIdentity.FolderKeyFor(Windows, @"C:\website"), Now);
 
         var suggestions = ProjectSuggestions.For(linux, ProjectRecognition.New, null, [windows, unrelated]);
@@ -95,7 +95,7 @@ public sealed class ProjectLinkTests
     public void A_plain_folder_is_offered_a_repo_whose_name_ends_in_its_folder_name()
     {
         var plain = Plain(Linux, "/tmp/plain/widget");
-        var repo = Project.Create(Owner, "github.com/acme/widget", Now);
+        var repo = Project.Create(Owner, ProjectName.DefaultFor("github.com/acme/widget"), "github.com/acme/widget", Now);
         repo.Attach(ProjectKeyKind.RootCommit, Root, Now);
 
         Assert.Equal(repo.Id, Assert.Single(ProjectSuggestions.For(plain, ProjectRecognition.Folder, Guid.NewGuid(), [repo])).ProjectId);
@@ -105,7 +105,7 @@ public sealed class ProjectLinkTests
     public void Nothing_is_suggested_for_a_git_checkout_a_linked_folder_or_the_folders_own_project()
     {
         var plain = Plain(Linux, "/tmp/plain/widget");
-        var own = Project.Create(Owner, "widget", Now);
+        var own = Project.Create(Owner, ProjectName.DefaultFor("widget"), "widget", Now);
         own.Attach(ProjectKeyKind.Folder, plain.FolderKey, Now);
 
         Assert.Empty(ProjectSuggestions.For(Git("/src/widget"), ProjectRecognition.RootCommit, null, [own]));

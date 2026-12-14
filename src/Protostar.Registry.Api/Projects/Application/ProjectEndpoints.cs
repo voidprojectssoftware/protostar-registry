@@ -1,11 +1,12 @@
 using System.Security.Claims;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
+using Protostar.Registry.Api.Memory;
 using Protostar.Registry.Api.Skills;
 
 namespace Protostar.Registry.Api.Projects;
 
-/// <summary>The project API: which project a folder belongs to, and linking or unlinking a folder.</summary>
+/// <summary>The project API: listing, showing and renaming projects, which project a folder belongs to, and linking or unlinking a folder.</summary>
 /// <remarks>
 /// Each call carries the client's <see cref="ProjectFacts"/> for the folder and is answered by the same
 /// matching that files sessions (<see cref="ProjectService"/>), so the answer is where the folder's sessions go.
@@ -16,6 +17,27 @@ public static class ProjectEndpoints
     {
         var projects = app.MapGroup("/v1/projects").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery().WithTags(ApiTags.Projects);
 
+        projects.MapGet("", ListAsync)
+            .AllowReadOnlyTokens()
+            .WithName("ListProjects")
+            .WithSummary("List your projects")
+            .WithDescription("Every project of yours, by name: its short `name` (unique among yours, ADR 0010), its `origin` (the remote or folder it was seen from, display only), and each folder on each machine its sessions came from.")
+            .Produces<ProjectListing[]>();
+        projects.MapGet("/{project}", GetAsync)
+            .AllowReadOnlyTokens()
+            .WithName("GetProject")
+            .WithSummary("Show a project")
+            .WithDescription("One project, named by its id, its name (ignoring case), or its whole origin (ignoring case), in that order. 404 when none of yours answers to it, or when two share that origin.")
+            .Produces<ProjectListing>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+        projects.MapPatch("/{project}", RenameAsync)
+            .WithName("RenameProject")
+            .WithSummary("Rename a project")
+            .WithDescription("Gives the project, named as for GET, a new short name: " + ProjectName.Rule + ". 409 with the `project-name-taken` problem type when another of your projects has it, naming that project in `projectId` and `name`. The old name is free at once and does not redirect; the id never changes. Pushes never change a name.")
+            .Produces<ProjectRenameResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
         projects.MapPost("/resolve", ResolveAsync)
             .AllowReadOnlyTokens()
             .WithName("ResolveProject")
@@ -26,7 +48,7 @@ public static class ProjectEndpoints
         projects.MapPost("/link", LinkAsync)
             .WithName("LinkFolder")
             .WithSummary("Link a folder to a project")
-            .WithDescription("Links the folder on this machine to a project, by id or exact name. Its sessions move with it, and it resolves to that project until unlinked. Its project skills and agents move too: all of them when the folder had a project of its own, otherwise only those an earlier link or unlink of this folder carried in. 409 when the target already has a skill (or an agent) of the same name; then nothing changes. `movedSkills` and `movedAgents` name what moved.")
+            .WithDescription("Links the folder on this machine to a project, named as for GET: id, name or whole origin. Its sessions move with it, and it resolves to that project until unlinked. Its project skills and agents move too: all of them when the folder had a project of its own, otherwise only those an earlier link or unlink of this folder carried in. 409 when the target already has a skill (or an agent) of the same name; then nothing changes. `movedSkills` and `movedAgents` name what moved.")
             .Produces<ProjectLinkResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -38,6 +60,37 @@ public static class ProjectEndpoints
             .Produces<ProjectLinkResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict);
+    }
+
+    private static async Task<IResult> ListAsync(ClaimsPrincipal user, ProjectService service, CancellationToken cancellationToken) =>
+        RegistryCaller.From(user) is not { } caller ? Results.Unauthorized() : Results.Ok(await service.ListAsync(caller, cancellationToken));
+
+    private static async Task<IResult> GetAsync(string project, ClaimsPrincipal user, ProjectService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        // A whole origin holds '/', which a client sends as %2F and routing leaves encoded.
+        var found = await service.GetAsync(caller, Uri.UnescapeDataString(project), cancellationToken);
+        return found.Project is not null ? Results.Ok(found.Project) : ToResult(found.Refused!);
+    }
+
+    private static async Task<IResult> RenameAsync(string project, RenameProjectRequest request, ClaimsPrincipal user, ProjectService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await service.RenameAsync(caller, Uri.UnescapeDataString(project), request.Name, cancellationToken);
+        return result.Failure switch
+        {
+            null => Results.Ok(new ProjectRenameResponse(result.Outcome, result.Project!)),
+            ProjectRenameFailure.Invalid => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Error),
+            ProjectRenameFailure.UnknownProject => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Error, type: MemoryProblemTypes.UnknownProject),
+            ProjectRenameFailure.NameTaken => Results.Problem(
+                statusCode: StatusCodes.Status409Conflict, title: result.Error, type: ProjectProblemTypes.NameTaken,
+                extensions: new Dictionary<string, object?> { ["projectId"] = result.TakenBy!.ProjectId, ["name"] = result.TakenBy.Name }),
+            _ => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Error),
+        };
     }
 
     private static async Task<IResult> ResolveAsync(ProjectFolderRequest request, ClaimsPrincipal user, ProjectService service, CancellationToken cancellationToken)
@@ -73,6 +126,7 @@ public static class ProjectEndpoints
         ProjectLinkFailure.Invalid => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Error),
         ProjectLinkFailure.SkillNameClash or ProjectLinkFailure.AgentNameClash =>
             Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Error, type: ProjectProblemTypes.NameClash),
+        ProjectLinkFailure.Busy => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Error),
         _ => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Error),
     };
 }
@@ -82,6 +136,9 @@ public static class ProjectProblemTypes
 {
     /// <summary>The destination already has a skill or agent of a name the folder would bring with it, so nothing changed (409).</summary>
     public const string NameClash = "https://protostar.dev/problems/project-name-clash";
+
+    /// <summary>Another of the caller's projects already has the name a rename asked for (409); carries that project's <c>projectId</c> and <c>name</c>.</summary>
+    public const string NameTaken = "https://protostar.dev/problems/project-name-taken";
 
     /// <summary>No session was backed up from the folder an agent named on that machine (404); carries the machine's known <c>folders</c>.</summary>
     public const string UnknownFolder = "https://protostar.dev/problems/unknown-folder";
@@ -98,20 +155,30 @@ public sealed record ProjectFolderRequest(Guid MachineId, ProjectFacts Facts);
 /// <summary>A folder to link, and the project to link it to.</summary>
 /// <param name="MachineId">The machine the folder is on.</param>
 /// <param name="Facts">What the client found out about the folder.</param>
-/// <param name="Project">The project's id, or its exact name (ignoring case).</param>
+/// <param name="Project">The project's id, its name, or its whole origin, ignoring case.</param>
 public sealed record LinkFolderRequest(Guid MachineId, ProjectFacts Facts, string Project);
+
+/// <summary>A project's new name.</summary>
+/// <param name="Name">The new short name; uppercase is stored as lowercase.</param>
+public sealed record RenameProjectRequest(string? Name);
+
+/// <summary>What a rename did, and the project as it is now.</summary>
+/// <param name="Outcome">`renamed`, or `unchanged` when it already had the name.</param>
+/// <param name="Project">The project.</param>
+public sealed record ProjectRenameResponse(ProjectRenameOutcome Outcome, ProjectListing Project);
 
 /// <summary>Which project a folder belongs to.</summary>
 /// <param name="ProjectId">The project, or <c>null</c> when the first backup from here would create it.</param>
-/// <param name="Name">Its name, or the name it would get.</param>
+/// <param name="Name">Its short name, or the name it would get.</param>
+/// <param name="Origin">Where it was seen from (a remote or a folder), display only; or what the first backup would record.</param>
 /// <param name="RecognisedBy">`link`, `rootCommit`, `previousRootCommit`, `remote`, `folder`, or `new`.</param>
 /// <param name="Folder">The folder it is filed by: the main worktree for git.</param>
 /// <param name="Subpath">The path within the repo, in a subfolder.</param>
 /// <param name="Suggestions">Projects a folder outside git looks like. Never applied; link one to accept it.</param>
 public sealed record ProjectViewResponse(
-    Guid? ProjectId, string Name, ProjectRecognition RecognisedBy, string Folder, string? Subpath, IReadOnlyList<ProjectSuggestion> Suggestions)
+    Guid? ProjectId, string Name, string Origin, ProjectRecognition RecognisedBy, string Folder, string? Subpath, IReadOnlyList<ProjectSuggestion> Suggestions)
 {
-    internal static ProjectViewResponse From(ProjectView v) => new(v.ProjectId, v.Name, v.RecognisedBy, v.Folder, v.Subpath, v.Suggestions);
+    internal static ProjectViewResponse From(ProjectView v) => new(v.ProjectId, v.Name, v.Origin, v.RecognisedBy, v.Folder, v.Subpath, v.Suggestions);
 }
 
 /// <summary>What a link or unlink did, and where the folder belongs now.</summary>

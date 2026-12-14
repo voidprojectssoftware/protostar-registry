@@ -35,7 +35,7 @@ public sealed class AgentTools
         "Read one with get_agent.")]
     public async Task<CallToolResult> ListAgentsAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("Only this project's agents: its id, or text in its name.")] string? project = null,
+        [Description("Only this project's agents: its name or id, or text in its name or origin.")] string? project = null,
         CancellationToken cancellationToken = default)
     {
         var (agents, refused) = await _agents.ListAsync(McpEndpoint.Caller(context), project, cancellationToken);
@@ -55,7 +55,7 @@ public sealed class AgentTools
     public async Task<CallToolResult> CreateAgentAsync(
         RequestContext<CallToolRequestParams> context,
         [Description("The agent's whole Markdown file, starting with its front matter.")] string content,
-        [Description("The project to create it in: its id, or text in its name. A personal agent when left out.")] string? project = null,
+        [Description("The project to create it in: its name or id, or text in its name or origin. A personal agent when left out.")] string? project = null,
         CancellationToken cancellationToken = default) =>
         WriteResult.From(await _writes.CreateAsync(McpEndpoint.Caller(context), content, project, cancellationToken), Problems);
 
@@ -71,7 +71,7 @@ public sealed class AgentTools
         [Description("The version the edit was made on, from get_agent.")] int base_version,
         [Description("Replacements, each { old_text, new_text }, all matched in the text as read. Not given with content.")] IReadOnlyList<EditArgument>? edits = null,
         [Description("The whole new file. Only for a file with no [redacted:...] marker. Not given with edits.")] string? content = null,
-        [Description("The agent's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("The agent's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
         [Description("True for the personal agent of that name. Not given with project. Defaults to false.")] bool personal = false,
         CancellationToken cancellationToken = default) =>
         WriteResult.From(
@@ -85,7 +85,7 @@ public sealed class AgentTools
         RequestContext<CallToolRequestParams> context,
         [Description("The agent's name now.")] string name,
         [Description("The name it takes.")] string new_name,
-        [Description("The agent's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("The agent's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
         [Description("True for the personal agent of that name. Not given with project. Defaults to false.")] bool personal = false,
         CancellationToken cancellationToken = default) =>
         WriteResult.From(await _writes.RenameAsync(McpEndpoint.Caller(context), name, project, personal, new_name, cancellationToken), Problems);
@@ -98,7 +98,7 @@ public sealed class AgentTools
     public async Task<CallToolResult> GetAgentAsync(
         RequestContext<CallToolRequestParams> context,
         [Description("The agent's name, as search shows it.")] string name,
-        [Description("The agent's project: its id, or text in its name. Needed only when the name is both a personal and a project agent, or in several projects.")] string? project = null,
+        [Description("The agent's project: its name or id, or text in its name or origin. Needed only when the name is both a personal and a project agent, or in several projects.")] string? project = null,
         [Description("True to read the personal agent of that name (in ~/.claude/agents), never a project one. Not given with project. Defaults to false.")] bool personal = false,
         [Description("The version to read. The current one when left out.")] int? version = null,
         CancellationToken cancellationToken = default)

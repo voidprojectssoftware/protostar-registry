@@ -52,7 +52,7 @@ public static class SearchEndpoints
         ClaimsPrincipal user, SearchService service, CancellationToken cancellationToken,
         [Description("The words or phrase to search for, in web search syntax.")] string? q = null,
         [Description("`session`, `memory` or `agent`; sessions and memory when absent.")] string? kind = null,
-        [Description("Only this project: its id, or text its name contains, for example `protostar`.")] string? project = null,
+        [Description("Only this project: its name or id, or text its name or origin contains, for example `protostar`.")] string? project = null,
         [Description("The most hits to return, 1 to 100.")] int limit = 20)
     {
         if (RegistryCaller.From(user) is not { } caller)

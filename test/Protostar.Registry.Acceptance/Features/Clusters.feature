@@ -8,14 +8,14 @@ Feature: A cluster groups skills, agents and projects
   Background:
     Given a running registry
     And the users "alice" and "bob" are signed in
-    And alice has the skill "notes", the agent "reviewer" and the project "github.com/example/demo"
+    And alice has the skill "notes", the agent "reviewer" and the project "demo"
     And alice has created the cluster "laptop"
 
   Scenario: A cluster holds skills, agents and projects, and outlives none of them
-    When alice adds "notes, reviewer, github.com/example/demo" to "laptop"
-    Then the cluster "laptop" holds "skill:notes, agent:reviewer, project:github.com/example/demo"
+    When alice adds "notes, reviewer, demo" to "laptop"
+    Then the cluster "laptop" holds "skill:notes, agent:reviewer, project:demo"
     When alice removes "agent:reviewer" from "laptop"
-    Then the cluster "laptop" holds "skill:notes, project:github.com/example/demo"
+    Then the cluster "laptop" holds "skill:notes, project:demo"
     When alice deletes the cluster "laptop"
     Then alice has no cluster "laptop"
     But alice still has the skill "notes", the agent "reviewer" and the project
@@ -31,20 +31,21 @@ Feature: A cluster groups skills, agents and projects
     Then the cluster "laptop" holds ""
 
   # The one way a project is deleted: the stand-in for a shallow clone, once a full clone shows which repo it is.
-  # Its memberships follow it to the repo's project (registry#107).
+  # Its memberships follow it to the repo's project (registry#107), and so does its name (ADR 0010): the full clone's
+  # project was named "tools-2" only because the stand-in held "tools". A project is also named by its whole origin.
   Scenario: A shallow clone's stand-in, replaced by the repo's project, leaves that project in its clusters
     Given alice has a session in a shallow clone of "github.com/example/tools"
     And alice adds "project:github.com/example/tools" to "laptop"
-    And the cluster "laptop" holds "project:github.com/example/tools"
+    And the cluster "laptop" holds "project:tools"
     When alice backs up a session in a full clone of "github.com/example/tools"
-    Then the cluster "laptop" holds "project:github.com/example/tools"
+    Then the cluster "laptop" holds "project:tools"
     And the project in "laptop" is the one the full clone belongs to
 
   Scenario: A cluster that held the stand-in and the repo's project holds the project once
     Given alice has a session in a shallow clone of "github.com/example/tools"
     And alice has a session in a full clone of "github.com/example/tools" that has no remote yet
-    And alice adds "project:github.com/example/tools, project:full" to "laptop"
-    And the cluster "laptop" holds "project:full, project:github.com/example/tools"
+    And alice adds "project:tools, project:full" to "laptop"
+    And the cluster "laptop" holds "project:full, project:tools"
     When alice backs up a session in that full clone, now with its remote
     Then the cluster "laptop" holds one project
     And the project in "laptop" is the one the full clone belongs to
@@ -74,22 +75,23 @@ Feature: A cluster groups skills, agents and projects
     Then the request is refused with 409 as "cluster-item-ambiguous", offering "skill:notes, agent:notes"
     And the cluster "laptop" holds "skill:notes, agent:notes"
 
-  Scenario: Two projects of the same name are told apart by id
-    Given alice also has another project "github.com/example/demo"
+  Scenario: Two projects from the same remote are told apart by name or id
+    Given alice also has another project from "github.com/example/demo"
     When alice adds "project:github.com/example/demo" to "laptop"
-    Then the request is refused with 409 as "cluster-item-ambiguous", offering "project:github.com/example/demo, project:github.com/example/demo"
-    And the offered names are not unique
+    Then the request is refused with 409 as "cluster-item-ambiguous", offering "project:demo, project:demo-2"
+    And the offered names are unique
     When alice adds the first offered project to "laptop" by its id
-    Then the cluster "laptop" holds "project:github.com/example/demo"
+    And alice adds "project:demo-2" to "laptop"
+    Then the cluster "laptop" holds "project:demo, project:demo-2"
 
   Scenario: A project's own skill is a member only through its project
     Given alice's project has the skill "deploy"
     When alice adds "deploy" to "laptop"
-    Then the request is refused with 409 as "cluster-item-in-project", offering "project:github.com/example/demo"
+    Then the request is refused with 409 as "cluster-item-in-project", offering "project:demo"
 
-  Scenario: An unknown item is refused, naming projects it is close to
-    When alice adds "demo" to "laptop"
-    Then the request is refused with 404 as "unknown-cluster-item", offering "project:github.com/example/demo"
+  Scenario: An unknown item is refused, naming projects whose name or origin it is part of
+    When alice adds "example/demo" to "laptop"
+    Then the request is refused with 404 as "unknown-cluster-item", offering "project:demo"
 
   Scenario Outline: A cluster's name cannot be mistaken for an option
     Then alice creating the cluster "<name>" is refused with 400

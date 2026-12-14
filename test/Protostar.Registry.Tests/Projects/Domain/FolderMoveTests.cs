@@ -16,14 +16,14 @@ public sealed class FolderMoveTests
 
     private static Project FolderProject(string folderKey)
     {
-        var project = Project.Create(Owner, "notes", Now);
+        var project = Project.Create(Owner, ProjectName.DefaultFor("notes"), "notes", Now);
         project.Attach(ProjectKeyKind.Folder, folderKey, Now);
         return project;
     }
 
     private static Project RepoProject()
     {
-        var project = Project.Create(Owner, "github.com/acme/widget", Now);
+        var project = Project.Create(Owner, ProjectName.DefaultFor("github.com/acme/widget"), "github.com/acme/widget", Now);
         project.Attach(ProjectKeyKind.RootCommit, Root, Now);
         return project;
     }
@@ -32,7 +32,7 @@ public sealed class FolderMoveTests
     public void A_project_with_only_the_folders_own_keys_stands_only_for_it()
     {
         var own = FolderProject(Notes);
-        var apart = Project.Create(Owner, "widget (fork)", Now);
+        var apart = Project.Create(Owner, ProjectName.DefaultFor("widget (fork)"), "widget (fork)", Now);
         apart.Link(Notes, Now);
         var repo = RepoProject();
         var linkedInto = FolderProject(Other);
@@ -98,14 +98,14 @@ public sealed class FolderMoveTests
     public void A_fork_kept_apart_and_rejoined_round_trips_its_skills()
     {
         var repo = RepoProject();
-        var apart = Project.Create(Owner, "widget (fork)", Now);
+        var apart = Project.Create(Owner, ProjectName.DefaultFor("widget (fork)"), "widget (fork)", Now);
         apart.Link(Notes, Now);
         var skill = Skill.Create(Owner, "notes", Now, apart.Id);
 
         FolderMove.Move(FolderMove.Following(apart, [skill], Notes), repo, Notes);
         Assert.Equal(repo.Id, skill.ProjectId);
 
-        var apartAgain = Project.Create(Owner, "widget (fork)", Now);
+        var apartAgain = Project.Create(Owner, ProjectName.DefaultFor("widget (fork)"), "widget (fork)", Now);
         apartAgain.Link(Notes, Now);
         FolderMove.Move(FolderMove.Following(repo, [skill], Notes), apartAgain, Notes);
         Assert.Equal(apartAgain.Id, skill.ProjectId);
