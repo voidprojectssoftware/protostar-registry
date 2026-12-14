@@ -59,6 +59,7 @@ public sealed class CapabilitySteps
             ["skill-redacted-read"] = UseSkillRedactedReadAsync,
             ["memory-pulled-copies"] = UseMemoryPulledCopiesAsync,
             ["pushing-machine"] = UsePushingMachineAsync,
+            ["session-delete"] = UseSessionDeleteAsync,
         };
     }
 
@@ -230,6 +231,19 @@ public sealed class CapabilitySteps
         Assert.Equal(1, skill["version"]!.GetValue<int>());
         var agent = Assert.Single((await user.GetJsonAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}/agents"))["agents"]!.AsArray())!;
         Assert.Equal(1, agent["version"]!.GetValue<int>());
+    }
+
+    private static async Task UseSessionDeleteAsync(RegistryUser user)
+    {
+        var key = await user.BackUpSessionAsync("a session to delete");
+        await AssertStatusAsync(user.Http.DeleteAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}"), HttpStatusCode.NoContent);
+        var problem = await AssertStatusAsync(
+            user.Http.PutAsJsonAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}", new { kind = "session", machineId = await user.EnsureMachineAsync(), sourcePath = "/s.jsonl" }),
+            HttpStatusCode.Gone);
+        Assert.Equal("https://protostar.dev/problems/deleted-transcript", problem["type"]!.GetValue<string>());
+        var lookup = await user.Http.PostAsJsonAsync("/v1/transcripts/lookup", new { transcripts = new[] { new { harness = RegistryUser.Harness, key } } });
+        lookup.EnsureSuccessStatusCode();
+        Assert.True(Assert.Single((await lookup.Content.ReadFromJsonAsync<JsonArray>())!)!["deleted"]!.GetValue<bool>());
     }
 
     private static async Task UseRedactedReadAsync(RegistryUser user)

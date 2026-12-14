@@ -178,6 +178,14 @@ internal static class ApiCapabilities
     /// </summary>
     public const string PushingMachine = "pushing-machine";
 
+    /// <summary>
+    /// A session can be deleted for good: <c>DELETE /v1/transcripts/{harness}/{key}</c> removes it, its subagents, their search
+    /// entries and their stored content, and answers <c>204</c>. A subagent's key is refused with <c>400</c>. The registry keeps
+    /// only the key: registering the session or a subagent of it, or appending to it, is then refused with <c>410</c> and problem
+    /// type <c>deleted-transcript</c>, and a lookup answers <c>deleted: true</c> (for a subagent, when it gives its <c>parentKey</c>).
+    /// </summary>
+    public const string SessionDelete = "session-delete";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -194,5 +202,6 @@ internal static class ApiCapabilities
         SkillRedactedRead,
         MemoryPulledCopies,
         PushingMachine,
+        SessionDelete,
     ];
 }

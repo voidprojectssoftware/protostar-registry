@@ -23,13 +23,16 @@ public sealed class TranscriptService
     private readonly IBlobStore _blobs;
     private readonly TranscriptProjects _projects;
     private readonly IDomainEventDispatcher _events;
+    private readonly ILogger<TranscriptService> _logger;
 
-    public TranscriptService(RegistryDbContext db, IBlobStore blobs, TranscriptProjects projects, IDomainEventDispatcher events)
+    public TranscriptService(
+        RegistryDbContext db, IBlobStore blobs, TranscriptProjects projects, IDomainEventDispatcher events, ILogger<TranscriptService> logger)
     {
         _db = db;
         _blobs = blobs;
         _projects = projects;
         _events = events;
+        _logger = logger;
     }
 
     /// <summary>Registers <paramref name="machineId"/>, or refreshes its details. Returns the machine and whether it was new.</summary>
@@ -98,6 +101,11 @@ public sealed class TranscriptService
         if (request.Project?.Problem() is { } badFacts)
             return TranscriptResult<Transcript>.Invalid(badFacts);
 
+        // A subagent is covered by its session's marker, which it names as its parent.
+        var session = parentKey ?? key;
+        if (await IsDeletedAsync(ownerId, harness, session, cancellationToken))
+            return TranscriptResult<Transcript>.Deleted();
+
         if (!await _db.Machines.AnyAsync(m => m.OwnerId == ownerId && m.Id == request.MachineId, cancellationToken))
             return TranscriptResult<Transcript>.UnknownMachine($"Machine {request.MachineId} is not registered. Register it with PUT /v1/machines/{{machineId}} first.");
 
@@ -108,6 +116,7 @@ public sealed class TranscriptService
 
         var now = DateTimeOffset.UtcNow;
         var transcript = await FindAsync(ownerId, harness, key, cancellationToken);
+        var created = transcript is null;
         if (transcript is null)
         {
             transcript = Transcript.Register(ownerId, harness, key, request.Kind, parentKey, request.MachineId, request.SourcePath, request.Metadata?.GetRawText(), now);
@@ -126,6 +135,14 @@ public sealed class TranscriptService
             transcript.FileUnder(filed.Resolution.ProjectId, filed.Identity, request.Project!.ToJson(), now);
 
         await _db.SaveChangesAndDispatchAsync(_events, cancellationToken);
+
+        // A delete that committed between the check above and this insert did not see the new row: take it back out.
+        if (created && await IsDeletedAsync(ownerId, harness, session, cancellationToken))
+        {
+            await _db.Transcripts.Where(t => t.Id == transcript.Id).ExecuteDeleteAsync(cancellationToken);
+            return TranscriptResult<Transcript>.Deleted();
+        }
+
         if (filing is null)
             await FileByWorkingDirectoryAsync(transcript, cancellationToken);
         return TranscriptResult<Transcript>.Ok(transcript);
@@ -147,7 +164,7 @@ public sealed class TranscriptService
 
         var transcript = await FindAsync(ownerId, harness, key, cancellationToken);
         if (transcript is null)
-            return TranscriptResult<Transcript>.NotFound();
+            return await MissingAsync<Transcript>(ownerId, harness, key, cancellationToken);
 
         var machine = await FindMachineAsync(ownerId, machineId, cancellationToken);
         if (machine is null)
@@ -201,7 +218,9 @@ public sealed class TranscriptService
             catch (Exception ex) when (ex is DbUpdateConcurrencyException || ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
                 _db.ChangeTracker.Clear();
-                var current = (await FindAsync(ownerId, harness, key, cancellationToken))!;
+                var current = await FindAsync(ownerId, harness, key, cancellationToken);
+                if (current is null)
+                    return await MissingAsync<Transcript>(ownerId, harness, key, cancellationToken);
 
                 // The row changed but the chunk is still in position, so no append got in first: another writer (the
                 // reprocessor saving a rebuilt summary, a refiling) updated it. Apply the chunk to the row as it is now.
@@ -260,10 +279,13 @@ public sealed class TranscriptService
             return TranscriptResult<IReadOnlyList<TranscriptLookupResponse>>.Invalid($"Look up at most {MaxLookup} transcripts per request; this one names {transcripts.Count}.");
 
         var keys = new List<TranscriptKey>();
+        var sessionKeys = new List<TranscriptKey>();
         foreach (var requested in transcripts)
         {
-            if (HarnessId.TryCreate(requested.Harness, out _) && TranscriptKey.TryCreate(requested.Key, out var key))
-                keys.Add(key);
+            if (!HarnessId.TryCreate(requested.Harness, out _) || !TranscriptKey.TryCreate(requested.Key, out var key))
+                continue;
+            keys.Add(key);
+            sessionKeys.Add(TranscriptKey.TryCreate(requested.ParentKey, out var parent) ? parent : key);
         }
 
         var stored = keys.Count == 0
@@ -273,11 +295,18 @@ public sealed class TranscriptService
                 .Select(t => new { t.Harness, t.Key, t.Revision, t.Length })
                 .ToListAsync(cancellationToken);
         var positions = stored.ToDictionary(t => (t.Harness.Value, t.Key.Value), t => (t.Revision, t.Length));
+        var deleted = sessionKeys.Count == 0
+            ? []
+            : (await _db.DeletedTranscripts.AsNoTracking()
+                .Where(d => d.OwnerId == ownerId && sessionKeys.Contains(d.Key))
+                .Select(d => new { d.Harness, d.Key })
+                .ToListAsync(cancellationToken))
+                .Select(d => (d.Harness.Value, d.Key.Value)).ToHashSet();
 
         return TranscriptResult<IReadOnlyList<TranscriptLookupResponse>>.Ok(transcripts
             .Select(t => positions.TryGetValue((t.Harness, t.Key), out var at)
                 ? new TranscriptLookupResponse(t.Harness, t.Key, true, at.Revision, at.Length)
-                : new TranscriptLookupResponse(t.Harness, t.Key, false, null, null))
+                : new TranscriptLookupResponse(t.Harness, t.Key, false, null, null, deleted.Contains((t.Harness, t.ParentKey ?? t.Key))))
             .ToList());
     }
 
@@ -440,6 +469,78 @@ public sealed class TranscriptService
             (transcript, SessionAgents.Match(uses, projectId, transcript.MachineId, endedAt, agents, versions, tombstones)));
     }
 
+    /// <summary>Deletes the caller's session for good: its subagents, their search entries, their chunks and the chunks' stored content.</summary>
+    /// <remarks>
+    /// <para>
+    /// The rows go first, with the marker that keeps the session from being backed up again
+    /// (<see cref="DeletedTranscript"/>), in one transaction: the transcripts are deleted and the database cascades their
+    /// chunks and search entries. A delete that fails part way therefore leaves the session whole or gone, never listed
+    /// without its content.
+    /// </para>
+    /// <para>
+    /// The stored content is deleted after the commit. A blob that cannot be deleted then, or one written by an append
+    /// that was in flight during the delete, is left with no chunk row, and the orphan sweep
+    /// (<see cref="OrphanChunkBlobSweep"/>) removes it once it is older than its grace period.
+    /// </para>
+    /// <para>A subagent cannot be deleted alone, and another user's session is not found.</para>
+    /// </remarks>
+    public async Task<TranscriptResult<int>> DeleteAsync(Guid ownerId, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
+    {
+        if (!HarnessId.TryCreate(harnessRaw, out var harness) || !TranscriptKey.TryCreate(keyRaw, out var key))
+            return TranscriptResult<int>.NotFound();
+
+        var session = await FindAsync(ownerId, harness, key, cancellationToken);
+        if (session is null)
+            return TranscriptResult<int>.NotFound();
+
+        DeletedTranscript marker;
+        try
+        {
+            marker = session.Delete(DateTimeOffset.UtcNow);
+        }
+        catch (SubagentDeleteException ex)
+        {
+            return TranscriptResult<int>.Invalid(ex.Message);
+        }
+
+        var itsTranscripts = _db.Transcripts.Where(t => t.OwnerId == ownerId && t.Harness == harness && (t.Key == key || t.ParentKey == key));
+        List<string> blobKeys;
+        await using (var transaction = await _db.Database.BeginTransactionAsync(cancellationToken))
+        {
+            _db.DeletedTranscripts.Add(marker);
+            try
+            {
+                await _db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                // Another delete of the same session saved its marker first; the session is gone either way.
+                return TranscriptResult<int>.NotFound();
+            }
+
+            blobKeys = await _db.TranscriptChunks.AsNoTracking()
+                .Where(c => itsTranscripts.Any(t => t.Id == c.TranscriptId))
+                .Select(c => c.BlobKey)
+                .ToListAsync(cancellationToken);
+            await itsTranscripts.ExecuteDeleteAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        foreach (var blobKey in blobKeys)
+        {
+            try
+            {
+                await _blobs.DeleteAsync(blobKey, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not delete chunk blob {BlobKey} of a deleted session; the orphan sweep will", blobKey);
+            }
+        }
+
+        return TranscriptResult<int>.Ok(blobKeys.Count);
+    }
+
     /// <summary>Finds a transcript and the chunks of its current revision, in order, for download.</summary>
     public async Task<(Transcript Transcript, IReadOnlyList<TranscriptChunk> Chunks)?> OpenAsync(
         Guid ownerId, string harnessRaw, string keyRaw, CancellationToken cancellationToken)
@@ -487,6 +588,14 @@ public sealed class TranscriptService
             await destination.WriteAsync(output.WrittenMemory, cancellationToken);
         }
     }
+
+    private Task<bool> IsDeletedAsync(Guid ownerId, HarnessId harness, TranscriptKey sessionKey, CancellationToken cancellationToken) =>
+        _db.DeletedTranscripts.AnyAsync(d => d.OwnerId == ownerId && d.Harness == harness && d.Key == sessionKey, cancellationToken);
+
+    // Why a session is not there when a chunk arrives for it: deleted by its owner, or never known. A subagent of a deleted
+    // session answers not found here, and is refused as deleted when the client registers it again with its parent.
+    private async Task<TranscriptResult<T>> MissingAsync<T>(Guid ownerId, HarnessId harness, TranscriptKey key, CancellationToken cancellationToken) =>
+        await IsDeletedAsync(ownerId, harness, key, cancellationToken) ? TranscriptResult<T>.Deleted() : TranscriptResult<T>.NotFound();
 
     private Task<Machine?> FindMachineAsync(Guid ownerId, Guid machineId, CancellationToken cancellationToken) =>
         _db.Machines.FirstOrDefaultAsync(m => m.OwnerId == ownerId && m.Id == machineId, cancellationToken);
@@ -616,6 +725,9 @@ public enum TranscriptFailure
 
     /// <summary>No transcript with that harness and key.</summary>
     NotFound,
+
+    /// <summary>The transcript's session was deleted by its owner, so it is not taken again.</summary>
+    Deleted,
     Conflict,
     Mismatch,
     TooLarge,
@@ -628,6 +740,8 @@ public sealed record TranscriptResult<T>(TranscriptFailure Failure, T? Value, st
     public static TranscriptResult<T> Invalid(string message) => new(TranscriptFailure.Invalid, default, message, null);
     public static TranscriptResult<T> UnknownMachine(string message) => new(TranscriptFailure.UnknownMachine, default, message, null);
     public static TranscriptResult<T> NotFound() => new(TranscriptFailure.NotFound, default, "No transcript with that harness and key.", null);
+    public static TranscriptResult<T> Deleted() =>
+        new(TranscriptFailure.Deleted, default, "This session was deleted from the registry, so it is not backed up again.", null);
     public static TranscriptResult<T> Conflict(string message) => new(TranscriptFailure.Conflict, default, message, null);
     public static TranscriptResult<T> TooLarge(string message) => new(TranscriptFailure.TooLarge, default, message, null);
 
