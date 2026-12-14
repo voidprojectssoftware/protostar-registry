@@ -18,8 +18,12 @@ this mode for anything you want to keep. For a registry you keep, use
 
 ## Before you start
 
-- **Docker** (Docker Desktop on macOS, or Docker Engine on Linux).
+- **Docker** (Docker Desktop on macOS or Windows, or Docker Engine on Linux). On a Mac with Apple Silicon the
+  registry runs under emulation; see [What it runs on](./index.md#what-it-runs-on).
 - A shell: these commands are for bash or zsh on Linux and macOS. On Windows, run them in WSL 2.
+- No other containers named `protostar-postgres`, `protostar-objectstore` or `protostar-registry` (from an
+  earlier try, for example): the commands below use those names. `docker ps -a --filter name=protostar-` lists
+  any.
 - About 10 minutes, most of it downloading images.
 - Registry **v0.3.0 or newer**. Earlier releases refuse plain HTTP, so they need a certificate for `localhost`
   first; use the copy of this page in that release.
@@ -35,8 +39,11 @@ registry development stack does), choose another port in the first step.
 
 ```bash
 PORT=7443
-TAG=v0.3.0
+TAG=v0.3.0    # use the newest release: see "Which version to run"
 ```
+
+These two variables live only in this terminal. The upgrade and restore commands use them again, so set them
+the same way in any new terminal.
 
 ## 2. Start Postgres, the object store and the registry
 
@@ -112,7 +119,8 @@ protostar sessions list
 ```
 
 `sessions push` sends every session transcript the registry does not have yet, and `sessions list` shows what
-the registry holds. To have new sessions backed up as you work, run `protostar setup`; see the
+the registry holds. On a computer without Claude Code sessions, `sessions push` says
+`No session transcripts found on this machine.` and there is nothing to back up yet. To have new sessions backed up as you work, run `protostar setup`; see the
 [CLI docs](https://github.com/voidprojectssoftware/protostar-cli/tree/main/docs).
 
 ## Upgrade, back up, or start again
@@ -126,3 +134,8 @@ docker volume rm protostar-home protostar-objectstore protostar-postgres
 docker network rm protostar
 protostar auth logout
 ```
+
+The CLI remembers which sessions it has sent to `http://127.0.0.1:<port>`. If you start a new trial at the same
+address, sign in again and run `protostar sessions push --verify` once: plain `sessions push` would say
+everything is already backed up, because it trusts that memory, and `--verify` asks the new registry what it
+really holds.

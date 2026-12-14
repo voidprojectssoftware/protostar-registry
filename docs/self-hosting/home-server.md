@@ -15,7 +15,7 @@ follow [Reachable from anywhere](./public-server.md) instead, with your local ho
 
 ## Before you start
 
-- **A Linux machine with Docker Engine**, that stays on, with a fixed address on your network: an IP address
+- **A Linux machine with Docker Engine** (see [What it runs on](./index.md#what-it-runs-on) for others), that stays on, with a fixed address on your network: an IP address
   your router always gives it, or a name your network resolves (for example `homeserver.lan`).
 - **openssl** and **curl** on that machine (most distributions have both).
 - **A GitHub account.** People sign in with GitHub, so you create a GitHub OAuth app in step 2. It costs
@@ -23,7 +23,14 @@ follow [Reachable from anywhere](./public-server.md) instead, with your local ho
 - The **`protostar` CLI** on each machine that will use the registry
   ([install it](https://github.com/voidprojectssoftware/protostar-cli#install-the-cli)).
 
-Run steps 1 to 7 on the server, in one terminal.
+Run steps 1 to 7 on the server, in one terminal. Steps 2 and 3 keep the GitHub secret and the certificate's
+password in shell variables only, and step 5 writes them to `registry.env`; if the terminal closes before step
+5, run `. ./settings.sh` and steps 2.5 and 3 again (step 3 makes a new certificate, which is fine before
+anyone trusts it).
+
+The containers are named `protostar-postgres`, `protostar-objectstore` and `protostar-registry`, on a network
+called `protostar`. If you already ran [the trial](./try-it-locally.md) on this machine, throw it away first
+(its last section): the names would collide.
 
 ## 1. Make a folder and write down the address
 
@@ -203,9 +210,14 @@ Do this on each machine that will use the registry (the server too, if you use C
    ```bash
    protostar auth login --registry https://192.168.1.50:7443
    ```
-   Your browser opens the registry's sign-in page. Choose **GitHub**, approve the app the first time, and the
-   CLI prints `Signed in to https://192.168.1.50:7443 as <your GitHub login>.` The registry is now this machine's
-   default.
+   Your browser goes through the registry to GitHub (GitHub is its only sign-in, so there is no page to choose
+   on). Approve the app the first time, and the CLI prints
+   `Signed in to https://192.168.1.50:7443 as <your GitHub login>.` The registry is now this machine's default.
+
+   If the CLI says `The SSL connection could not be established`, this machine does not trust the certificate
+   yet: check step 2 (on Linux, that `SSL_CERT_DIR` is exported in this terminal). If GitHub says the
+   `redirect_uri` is not associated with the application, the OAuth app's callback URL is not exactly
+   `https://<address>:<port>/signin-github`.
 4. Back up your sessions, and have new ones backed up as you work:
    ```bash
    protostar sessions push

@@ -49,17 +49,42 @@ the registry:
 
 The address must match exactly, scheme and port included. Use a separate OAuth app for each registry.
 
+There is no way around the OAuth app on a registry you keep. A registry in Production mode offers GitHub as its
+only sign-in, and the [access tokens](./containers.md) that let a machine without a browser connect are created
+by someone who has already signed in, so they come after the first GitHub sign-in, not instead of it. The
+local dev user exists only in the Development mode the trial uses.
+
+## What it runs on
+
+Anything that runs Docker with Linux containers. A registry with a few users needs little: the three containers
+use about 200 MB of memory when idle, and the images take about 1.5 GB of disk, plus whatever your sessions
+take.
+
+| Machine | Works? |
+|---|---|
+| Linux on x86-64 (amd64) with Docker Engine | Yes. This is what the pages are written for and tested on. |
+| Windows 10 or 11 with Docker Desktop (WSL 2 backend) | Expected to, not yet tested. Run the commands in a WSL 2 shell (Ubuntu, for example), not PowerShell. |
+| macOS on Intel with Docker Desktop | Expected to, not yet tested: it is the same amd64 image. |
+| macOS on Apple Silicon with Docker Desktop | Expected to under emulation, not yet tested: the registry image is published for `linux/amd64` only, so Docker Desktop runs it through Rosetta or QEMU and prints a platform warning. It is slower to start; Postgres and the object store run natively. |
+| Linux on arm64 (Raspberry Pi, Graviton, Ampere) | Only with amd64 emulation installed (QEMU binfmt); without it the registry container fails with `exec format error`. |
+
+A native `linux/arm64` image is tracked in
+[#117](https://github.com/voidprojectssoftware/protostar-registry/issues/117). The machine needs no .NET; the
+`protostar` CLI that connects to the registry runs on Linux, macOS and Windows.
+
 ## Which version to run
 
 Registry releases are listed at
 [github.com/voidprojectssoftware/protostar-registry/releases](https://github.com/voidprojectssoftware/protostar-registry/releases).
-Each release `vX.Y.Z` is published as the image tag `:vX.Y.Z`. These pages use `v0.3.0`, the first release that
-serves the trial over plain HTTP and whose token-key script sets the files' mode; use the newest release when you
-set up. With the GitHub CLI:
+Each release `vX.Y.Z` is published as the image tag `:vX.Y.Z`. The examples on these pages say `v0.3.0`, the
+first release that serves the trial over plain HTTP and whose token-key script sets the files' mode; **use the
+newest release** in its place. To print its tag:
 
 ```bash
-gh release list -R voidprojectssoftware/protostar-registry -L 1
+curl -fsSL https://api.github.com/repos/voidprojectssoftware/protostar-registry/releases/latest | grep -m1 '"tag_name"' | cut -d'"' -f4
 ```
+
+or, with the GitHub CLI, `gh release list -R voidprojectssoftware/protostar-registry -L 1`.
 
 A running registry reports its version at `/v1/meta`. The CLI is released separately, at
 [github.com/voidprojectssoftware/protostar-cli/releases](https://github.com/voidprojectssoftware/protostar-cli/releases);
