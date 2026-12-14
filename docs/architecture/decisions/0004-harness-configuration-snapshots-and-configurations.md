@@ -4,7 +4,9 @@
   its first write tool, and whether a cluster may hold more than one configuration.
 - **Date:** 2026-12-13
 - **Issue:** voidprojectssoftware/protostar-cli#148 (spike 4.0 of epic protostar-cli#34). Decides the shape of
-  protostar-cli#26 (4.1), #27 (4.2), #28 (4.3), #149 (4.4) and the stories filed with it.
+  protostar-cli#26 (4.1), #27 (4.2), #28 (4.3) and #149 (4.4), and of the stories filed with it: #212 (4.5, background
+  backup), #213 (4.7, the versioning rules extracted), #214 (4.8, named configurations), #215 (4.9, a cluster's
+  configuration), #216 (4.10, the agent surface) and #217 (4.11, plugins and marketplaces). 4.6 (#150) stays parked.
 
 ## Context
 
