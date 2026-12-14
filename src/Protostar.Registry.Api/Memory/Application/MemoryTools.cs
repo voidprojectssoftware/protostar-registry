@@ -16,11 +16,13 @@ public sealed class MemoryTools
 
     private readonly MemoryService _memory;
     private readonly MemoryWriteService _writes;
+    private readonly MemoryDeleteService _deletes;
 
-    public MemoryTools(MemoryService memory, MemoryWriteService writes)
+    public MemoryTools(MemoryService memory, MemoryWriteService writes, MemoryDeleteService deletes)
     {
         _memory = memory;
         _writes = writes;
+        _deletes = deletes;
     }
 
     [McpServerTool(Name = "list_memory", Title = "List memory", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
@@ -71,6 +73,39 @@ public sealed class MemoryTools
         WriteResult.From(
             await _writes.EditAsync(McpEndpoint.Caller(context), project, path, base_version, WriteResult.Replacements(edits), content, cancellationToken, id),
             Problems, "path");
+
+    [McpServerTool(Name = "preview_delete_memory", Title = "Preview deleting a memory file", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Say what delete_memory would do to one memory file, changing nothing: projectId, project, path, allVersions, outcome (deleted, " +
+        "erased or unchanged), versions (how many the registry holds: kept by a delete, removed by an erase), currentVersion, alreadyDeleted, " +
+        "alreadyErased, copies (which machine holds which version; none is deleted), goes and stays (in words), and confirm, the value " +
+        "delete_memory needs. Show it to the developer before deleting.")]
+    public async Task<CallToolResult> PreviewDeleteMemoryAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The project: its id, or text in its name.")] string project,
+        [Description("The file's path in the project's memory folder, as list_memory shows it.")] string path,
+        [Description("True for the erase, which removes every version as well. Defaults to false: the versions are kept.")] bool all_versions = false,
+        CancellationToken cancellationToken = default) =>
+        DeleteResult.Preview(
+            await _deletes.PreviewAsync(McpEndpoint.Caller(context), project, path, all_versions, cancellationToken), WriteResult.ProjectRefusal,
+            MemoryProblemTypes.UnknownFile);
+
+    [McpServerTool(Name = "delete_memory", Title = "Delete a memory file", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
+    [Description("Delete one memory file from the registry for every machine. By default its versions are kept, and anything secret in them " +
+        "stays; an edit on any machine brings the file back. With all_versions it is erased instead: every version and its search entries " +
+        "go, nothing of its content stays, and it cannot be undone. Files on machines are not deleted. Call preview_delete_memory first, with " +
+        "the same all_versions, and show the developer what goes. Refused, with nothing changed, unless confirm is the file's full path. " +
+        "Answers deleted: true with what went; outcome unchanged when it already was.")]
+    public async Task<CallToolResult> DeleteMemoryAsync(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The project: its id, or text in its name.")] string project,
+        [Description("The file's path in the project's memory folder, as list_memory shows it.")] string path,
+        [Description("The file's full path, exactly as preview_delete_memory's confirm gives it. A prefix or any other value is refused. " +
+            "It confirms all_versions too: an erase removes every version.")] string confirm,
+        [Description("True to erase every version as well, which cannot be undone. Defaults to false: the versions are kept.")] bool all_versions = false,
+        CancellationToken cancellationToken = default) =>
+        DeleteResult.Deleted(
+            await _deletes.DeleteAsync(McpEndpoint.Caller(context), project, path, all_versions, confirm, cancellationToken), WriteResult.ProjectRefusal,
+            MemoryProblemTypes.UnknownFile);
 
     private static JsonNode FileRecord(MemoryFileView file) => new JsonObject
     {
