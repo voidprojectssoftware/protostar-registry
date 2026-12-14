@@ -122,7 +122,8 @@ public sealed class ObjectStoreOptions
     /// <summary>The adapter: <c>s3</c> (default) for any S3-compatible store, or <c>filesystem</c> for a folder. Case does not matter.</summary>
     public string Provider { get; set; } = ObjectStoreProviders.S3;
 
-    /// <summary>The folder blobs are stored in, for the <c>filesystem</c> provider. Created on first put if missing.</summary>
+    /// <summary>The folder blobs are stored in, for the <c>filesystem</c> provider. Created at the first start if missing.</summary>
+    /// <remarks>It holds a hidden marker naming the database it belongs to; the registry refuses to start on a folder whose marker is missing or another database's (<see cref="ObjectStoreFolderCheck"/>).</remarks>
     public string? Root { get; set; }
 
     /// <summary>The store's base URL, for example <c>http://localhost:9000</c>. Empty means AWS itself, chosen by <see cref="Region"/>.</summary>

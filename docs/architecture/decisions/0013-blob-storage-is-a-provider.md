@@ -83,6 +83,16 @@ test. Native Azure Blob and GCS adapters are written only when someone cannot us
 - Durability of the rename itself depends on the filesystem: the file's bytes are flushed before the rename, the folder
   entry is not. A power cut just after a put can lose that put on some filesystems; the database row written after it
   then names a missing blob and reading that chunk fails. Accepted for the small registries this is for.
+- *Update (registry#211, 2026-12-14):* an unmounted volume leaves `ObjectStore:Root` an empty folder on the container's
+  disk, where new blobs vanish with the container and old ones cannot be read. The folder now holds a hidden marker,
+  `.protostar-store-id`, with a random id that the database also records (table `ObjectStoreFolders`, one row). At
+  start (and before `sweep-orphan-blobs` and `reparse-sessions`), the registry starts only when the marker holds the
+  recorded id. The one exception is a new install: no recorded id, no blobs in the folder and no chunk rows, which gets
+  the marker. Once an id is recorded, an empty folder without the marker is refused even with no sessions yet, since that
+  is an unmounted volume. The marker is written by the start check (`ObjectStoreFolderCheck`), not by the adapter's first
+  put as the issue sketched, so `FileSystemBlobStore` stays a plain `IBlobStore` with no database behind it. Taking a
+  folder on deliberately (blobs copied in from a bucket or a backup) is the operator command `adopt-object-store-folder`,
+  not a setting, so it cannot be left on to wave through the next unmounted volume. Nothing changes for `s3`.
 - The filesystem adapter's failures are .NET I/O exceptions (`FileNotFoundException` for a missing blob), where S3's
   are AWS SDK ones. No caller branches on either.
 

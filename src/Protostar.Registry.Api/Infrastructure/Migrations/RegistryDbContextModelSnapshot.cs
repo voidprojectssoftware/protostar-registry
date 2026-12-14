@@ -768,6 +768,25 @@ namespace Protostar.Registry.Api.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("Protostar.Registry.Api.Infrastructure.ObjectStoreFolder", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("StoreId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ObjectStoreFolders", t =>
+                        {
+                            t.HasCheckConstraint("CK_ObjectStoreFolders_OnlyOne", "\"Id\" = 1");
+                        });
+                });
+
             modelBuilder.Entity("Protostar.Registry.Api.Memory.MemoryFile", b =>
                 {
                     b.Property<Guid>("Id")

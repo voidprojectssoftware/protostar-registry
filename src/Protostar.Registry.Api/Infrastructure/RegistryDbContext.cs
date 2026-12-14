@@ -80,6 +80,9 @@ public sealed class RegistryDbContext(DbContextOptions<RegistryDbContext> option
 
     public DbSet<ConfigurationTombstone> ConfigurationTombstones => Set<ConfigurationTombstone>();
 
+    /// <summary>The folder the <c>filesystem</c> object store keeps this database's blobs in, by its marker's id; one row at most.</summary>
+    public DbSet<ObjectStoreFolder> ObjectStoreFolders => Set<ObjectStoreFolder>();
+
     /// <summary>Whether the save in progress came from <see cref="SaveChangesRacingAsync"/>.</summary>
     internal bool SavingRacingInsert { get; private set; }
 
