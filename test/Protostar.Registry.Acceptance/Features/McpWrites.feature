@@ -47,6 +47,18 @@ Feature: An agent manages my skills, agents and memory through MCP
     And alice's memory file "notes/deploy.md" over HTTP holds "Deploys go out on Tuesdays." at version 2
     And get_memory for "demo" reads "notes/deploy.md" version 1 saying "Deploys go out on Fridays."
 
+  Scenario: An agent reads and edits a memory file by the id list_memory gives it
+    Given alice has backed up memory "MEMORY.md" in the project "demo" saying "remember the deploy key rotation"
+    When alice's agent connects to the MCP endpoint with the token "agent"
+    And the agent notes the id list_memory gives "MEMORY.md" in "demo"
+    Then get_memory by that id reads "MEMORY.md" at version 1 with that id
+    When the agent edits the memory file by that id on version 1, replacing "deploy" with "release"
+    Then the change is "versioned" at version 2
+    And the answer carries that id
+    And alice's memory file "MEMORY.md" over HTTP holds "remember the release key rotation" at version 2
+    When the agent reads memory by that id and the project "demo" together
+    Then the call is refused with problem "invalid-argument"
+
   Rule: an agent edits without ever seeing a secret
 
     Scenario: An edit elsewhere keeps a token the agent only saw redacted, and an edit over it is refused

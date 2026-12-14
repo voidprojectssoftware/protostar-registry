@@ -42,6 +42,52 @@ public sealed class MemoryFileStandInTests
     }
 
     [Fact]
+    public void Moving_a_file_keeps_its_id()
+    {
+        var file = NewFile();
+        file.Record(Laptop, HarnessName, Text("a"), At(1));
+        var id = file.Id;
+
+        file.MoveTo(Guid.NewGuid(), At(2));
+
+        Assert.Equal(id, file.Id);
+        Assert.Empty(file.AbsorbedIds);
+    }
+
+    [Fact]
+    public void Absorbing_keeps_this_files_id_and_takes_the_other_files_id_and_the_ids_it_had_absorbed()
+    {
+        var earlier = NewFile();
+        earlier.Record(Laptop, HarnessName, Text("earliest"), At(1));
+        var standIn = NewFile();
+        standIn.Record(Laptop, HarnessName, Text("laptop"), At(2));
+        standIn.Absorb(earlier, At(3));
+        var real = NewFile();
+        real.Record(Desktop, DesktopCheckout, Text("desktop"), At(4));
+        var id = real.Id;
+
+        real.Absorb(standIn, At(5));
+
+        Assert.Equal(id, real.Id);
+        Assert.Equal([standIn.Id, earlier.Id], real.AbsorbedIds);
+    }
+
+    [Fact]
+    public void An_erased_file_takes_in_nothing_but_the_other_files_id()
+    {
+        var real = NewFile();
+        real.Record(Desktop, DesktopCheckout, Text("desktop"), At(1));
+        real.Erase(At(2));
+        var standIn = NewFile();
+        standIn.Record(Laptop, HarnessName, Text("laptop"), At(3));
+
+        real.Absorb(standIn, At(4));
+
+        Assert.Empty(real.Versions);
+        Assert.Equal([standIn.Id], real.AbsorbedIds);
+    }
+
+    [Fact]
     public void Absorbing_appends_the_other_files_new_content_after_this_files_versions_and_renumbers_its_bases()
     {
         var real = NewFile();
