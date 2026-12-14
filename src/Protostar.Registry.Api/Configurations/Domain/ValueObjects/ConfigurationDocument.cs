@@ -120,12 +120,13 @@ public sealed partial class ConfigurationDocument
                 return ConfigurationDocumentParse.TooLarge(reason);
         }
 
-        var canonical = new JsonObject
+        // Sorted whole, entry properties included, so the canonical form is one rule: every object's properties in ordinal order.
+        var canonical = Sorted(new JsonObject
         {
             ["entries"] = new JsonArray(entries.Values.Select(e => (JsonNode)e).ToArray()),
             ["format"] = CurrentFormat,
             ["harness"] = harness,
-        };
+        })!;
         var json = canonical.ToJsonString(Canonical);
         var jsonBytes = Encoding.UTF8.GetBytes(json);
         var size = jsonBytes.LongLength + files.Values.Sum(f => f.LongLength);

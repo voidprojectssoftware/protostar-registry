@@ -69,6 +69,15 @@ public sealed class ConfigurationDocumentTests
     }
 
     [Fact]
+    public void A_document_as_the_cli_sends_it_hashes_as_the_cli_hashes_it()
+    {
+        // Pushed by the CLI's ConfigurationDocumentTests.Shared(), which pins the same hash: the two sides write one canonical form.
+        var sent = JsonNode.Parse("""{"entries":[{"heldBack":true,"key":"file/hooks/deploy.sh","kind":"file","secretType":"github-token"},{"executable":true,"key":"file/hooks/format.sh","kind":"file","sha256":"ABF949C7E0A45D0FE2DE6C3F76352312406CFF6D055A631F1DC3FAC45632114C","size":18,"content":"IyEvYmluL3NoCmVjaG8gw7wK"},{"key":"hooks/PostToolUse/Edit|Write","kind":"hook","value":[{"command":"~/.claude/hooks/format.sh","timeout":30,"type":"command"}]},{"key":"mcp/github","kind":"mcp-server","value":{"args":["-y","pkg"],"command":"npx","env":{"GITHUB_TOKEN":{"heldBack":true}}}},{"heldBack":true,"key":"settings/env/EDITOR","kind":"env"},{"key":"settings/model","kind":"setting","value":"opus"},{"key":"settings/permissions","kind":"setting","value":{"allow":["Bash(git status:*)"],"deny":[]}}],"format":1,"harness":"claude-code"}""");
+
+        Assert.Equal("BFEED4E8D8743759B830D70293845DA4D6041DC70930B7912A8E86CFA262ED94", ConfigurationDocument.Parse(sent).Document!.Hash.Value);
+    }
+
+    [Fact]
     public void A_changed_value_changes_the_hash() =>
         Assert.NotEqual(
             ConfigurationDocument.Parse(Document(Entry("settings/model", "setting", "opus"))).Document!.Hash,
