@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
@@ -138,7 +139,8 @@ public static class AuthEndpoints
             ?? throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
 
     private static async Task<IResult> AuthorizeAsync(
-        HttpContext context, RegistryDbContext db, AuthProviders providers, IConfiguration configuration, Sessions.TranscriptService transcripts)
+        HttpContext context, RegistryDbContext db, AuthProviders providers, IConfiguration configuration, Sessions.TranscriptService transcripts,
+        ClientConsentService consents, IAntiforgery antiforgery)
     {
         var request = GetServerRequest(context);
 
@@ -181,6 +183,16 @@ public static class AuthEndpoints
         // OpenIddict makes the access token's audience from these; it does not copy the request's resource on its own.
         identity.SetResources(request.GetResources());
 
+        // A client the registry did not seed (one named by its metadata document URL, such as claude.ai) gets nothing until the
+        // user approves it on the consent page, and only for /mcp. An approval is remembered; the sign-in is tied to it, so
+        // revoking it signs the client out.
+        var client = await consents.ClientNeedingConsentAsync(request.ClientId!, context.RequestAborted);
+        if (client is not null)
+        {
+            if (await ConsentAsync(context, antiforgery, consents, client, user, login.Principal, request, identity, configuration) is { } answer)
+                return answer;
+        }
+
         // A sign-in for /mcp that may write acts as a machine named after its client, so what it writes (memory versions) is
         // attributed like a CLI's or an access token's writes. A read-only one registers none, as a read-only access token
         // does not (ADR 0006): registering is a write.
@@ -188,7 +200,8 @@ public static class AuthEndpoints
         {
             var machineId = Sessions.Machine.IdForClient(user.Id, clientId);
             var caller = new RegistryCaller(user.Id, null, ReadOnly: false, AccessTokenId: null);
-            await transcripts.RegisterMachineAsync(caller, machineId, clientId, "mcp-client", context.RequestAborted);
+            var machineName = client is null ? clientId : $"{client.Name} ({client.Host})";
+            await transcripts.RegisterMachineAsync(caller, machineId, machineName, "mcp-client", context.RequestAborted);
             identity.SetClaim(RegistryCaller.MachineIdClaim, machineId.ToString());
         }
         identity.SetDestinations(GetDestinations);
@@ -256,6 +269,67 @@ public static class AuthEndpoints
             new AuthenticationProperties(),
             OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
+
+    // The consent step for a client the registry did not seed. Null to go on and issue the code, tied to the consent; otherwise the
+    // answer: the consent page, a refusal sent back to the client, or a page saying the form was not this browser's.
+    private static async Task<IResult?> ConsentAsync(
+        HttpContext context, IAntiforgery antiforgery, ClientConsentService consents, ConsentClient client, User user, ClaimsPrincipal browser,
+        OpenIddictRequest request, ClaimsIdentity identity, IConfiguration configuration)
+    {
+        if (request.GetResources().IsEmpty)
+            return Refuse(Errors.InvalidTarget,
+                $"A client the registry did not seed signs in for the MCP endpoint only: send resource={Mcp.McpResource.Of(context.Request, configuration)}.");
+
+        var scopes = request.GetScopes();
+        var decision = HttpMethods.IsPost(context.Request.Method) && context.Request.HasFormContentType
+            ? (await context.Request.ReadFormAsync(context.RequestAborted))[ConsentPages.DecisionField].ToString()
+            : "";
+
+        string? consent;
+        if (decision is "approve" or "deny")
+        {
+            // Only a form this browser's current sign-in was shown counts as an answer (BrowserSession).
+            if (BrowserSession.Of(browser) is null || !await antiforgery.IsRequestValidAsync(context))
+                return ConsentPages.Expired(context);
+            if (decision == "deny")
+                return Refuse(Errors.AccessDenied, "The user did not allow this client to use the registry.");
+            consent = await consents.ApproveAsync(user.Id, client, scopes, identity, context.RequestAborted);
+        }
+        else
+        {
+            consent = await consents.CoveringConsentAsync(user.Id, client, scopes, request.HasPromptValue(PromptValues.Consent), context.RequestAborted);
+            if (consent is null)
+            {
+                if (request.HasPromptValue(PromptValues.None))
+                    return Refuse(Errors.ConsentRequired, "The user has not approved this client.");
+
+                // A sign-in from before session ids cannot answer the page (BrowserSession): sign in again, then come back here.
+                if (BrowserSession.Of(browser) is null)
+                {
+                    await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                    return Results.Redirect(context.Request.PathBase + context.Request.Path + context.Request.QueryString);
+                }
+
+                var parameters = context.Request.HasFormContentType
+                    ? (IEnumerable<KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues>>)await context.Request.ReadFormAsync(context.RequestAborted)
+                    : context.Request.Query;
+                return ConsentPages.Consent(context, antiforgery, client, user.Login, scopes, request.RedirectUri!,
+                    Mcp.McpResource.Of(context.Request, configuration), parameters);
+            }
+        }
+
+        identity.SetAuthorizationId(consent);
+        return null;
+    }
+
+    private static IResult Refuse(string error, string description) =>
+        Results.Forbid(
+            authenticationSchemes: [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme],
+            properties: new AuthenticationProperties(new Dictionary<string, string?>
+            {
+                [OpenIddictServerAspNetCoreConstants.Properties.Error] = error,
+                [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = description,
+            }));
 
     // The MCP endpoint is the only resource a token can be issued for (ADR 0007); its identifier is the registry's own origin.
     private static IResult? UnknownResource(IEnumerable<string> resources, HttpContext context, IConfiguration configuration) =>

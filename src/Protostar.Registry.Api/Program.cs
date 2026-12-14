@@ -60,6 +60,20 @@ builder.Services.AddOpenIddict()
             .AllowRefreshTokenFlow()
             .RequireProofKeyForCodeExchange();
 
+        // PKCE with S256 only (#151): plain sends the verifier's value as the challenge, so it protects nothing against anyone who
+        // sees the authorization request. MCP's authorization specification requires S256. Every client is public, so the only
+        // client authentication method is none.
+        options.Configure(server =>
+        {
+            server.CodeChallengeMethods.Remove(CodeChallengeMethods.Plain);
+            server.ClientAuthenticationMethods.Clear();
+            server.ClientAuthenticationMethods.Add(ClientAuthenticationMethods.None);
+        });
+
+        // Clients the registry did not seed sign in by their metadata document URL, then ask the user on the consent page (#135).
+        options.AddEventHandler(ClientMetadataDocumentClients.Descriptor)
+            .AddEventHandler(ClientMetadataDocumentDiscovery.Descriptor);
+
         options.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.Email, RegistryAuthorization.FullScope, RegistryAuthorization.ReadScope);
 
         // The one resource (RFC 8707) a token can be issued for is the MCP endpoint, whose identifier is the registry's own origin
@@ -115,6 +129,19 @@ builder.Services.AddRegistryForwardedHeaders(builder.Configuration);
 // cookie/GitHub login.
 builder.Services.AddRegistryAuthorization();
 builder.Services.AddScoped<AccessTokenService>();
+
+// Consent for clients the registry did not seed (#135): their metadata documents, fetched safely and cached, the consents
+// themselves, and the antiforgery tokens of the consent forms, bound to the browser's sign-in.
+builder.Services.AddOptions<ClientMetadataDocumentOptions>()
+    .Bind(builder.Configuration.GetSection(ClientMetadataDocumentOptions.Section))
+    .Validate(o => o.Timeout > TimeSpan.Zero && o.MaxBytes > 0, "ClientMetadataDocuments:Timeout and MaxBytes must be positive.")
+    .ValidateOnStart();
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<ClientMetadataDocumentHandler>();
+builder.Services.AddSingleton<ClientMetadataDocumentFetcher>();
+builder.Services.AddScoped<ClientConsentService>();
+builder.Services.AddAntiforgery(options => options.Cookie.Name = "protostar.consent");
+builder.Services.AddSingleton<Microsoft.AspNetCore.Antiforgery.IAntiforgeryAdditionalDataProvider, BrowserSession.AntiforgeryData>();
 
 builder.Services.AddScoped<SkillPushService>();
 builder.Services.AddScoped<SkillQueryService>();
@@ -307,6 +334,8 @@ if (app.Environment.IsDevelopment())
 app.MapAuthEndpoints();
 app.MapLoginEndpoints();
 app.MapAccessTokenEndpoints();
+app.MapClientConsentEndpoints();
+app.MapConsentPageEndpoints();
 app.MapSkillEndpoints();
 app.MapAgentEndpoints();
 app.MapClusterEndpoints();

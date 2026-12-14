@@ -14,7 +14,8 @@ namespace Protostar.Registry.Api.Identity;
 /// <c>protostar-cli</c> is the CLI. <c>protostar-mcp</c> is for an MCP client that signs in to <c>/mcp</c> with the browser
 /// (ADR 0007), such as <c>claude mcp add --transport http --client-id protostar-mcp</c>. It may ask for <c>registry:read</c> as
 /// well as <c>registry</c>, and its tokens are for <c>/mcp</c> because the client sends <c>resource</c>. A client the registry
-/// did not seed (claude.ai, with an <c>https</c> redirect) needs Client ID Metadata Documents and a consent page (story 10.13).
+/// did not seed (claude.ai, with an <c>https</c> redirect) signs in by its Client ID Metadata Document and is shown the consent page
+/// (<see cref="ClientMetadataDocumentClients"/>, story 10.13).
 /// </para>
 /// </remarks>
 public sealed class OpenIddictClientSeeder : IHostedService

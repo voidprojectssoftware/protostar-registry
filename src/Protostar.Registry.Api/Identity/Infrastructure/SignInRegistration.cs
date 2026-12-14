@@ -32,7 +32,7 @@ public static class SignInRegistration
             options.DefaultSignInScheme = CookieAuthenticationDefaults.AuthenticationScheme;
             options.DefaultChallengeScheme = AuthEndpoints.GitHubScheme;
         })
-        .AddCookie()
+        .AddCookie(BrowserSession.Configure)
         .AddGitHub(AuthEndpoints.GitHubScheme, options =>
         {
             options.ClientId = configuration["GitHub:ClientId"] ?? "placeholder";

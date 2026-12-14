@@ -64,6 +64,10 @@ builder.AddProject<Projects.Protostar_Registry_Api>("api")
     // Nothing uses the plain HTTP endpoint (OpenIddict refuses HTTP), so let its port float rather than
     // take the launch profile's fixed 5021, which a second stack would collide on.
     .WithEndpoint("http", endpoint => endpoint.Port = null)
+    // The API fetches clients' metadata documents from the internet (claude.ai's, #135) and calls GitHub. Aspire's default
+    // trust scope points SSL_CERT_DIR at the development certificate alone, which on Linux replaces the system's authorities
+    // for .NET, so every public https site failed with UntrustedRoot. System keeps them and adds the development one.
+    .WithCertificateTrustScope(CertificateTrustScope.System)
     .WithHttpHealthCheck("/health", endpointName: "https")
     .OnResourceReady((_, _, _) =>
     {

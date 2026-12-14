@@ -67,6 +67,7 @@ public sealed class CapabilitySteps
             ["mcp-endpoint"] = UseMcpEndpointAsync,
             ["config-diff"] = UseConfigDiffAsync,
             ["mcp-browser-sign-in"] = UseMcpBrowserSignInAsync,
+            ["client-consents"] = UseClientConsentsAsync,
         };
     }
 
@@ -522,6 +523,17 @@ public sealed class CapabilitySteps
     }
 
     // An MCP client with no token signs in with the browser as protostar-mcp and reads a session; its token is for /mcp only.
+    // The registry offers sign-in by metadata document, and a signed-in user can list approved clients (none yet) and open the page.
+    private async Task UseClientConsentsAsync(RegistryUser user)
+    {
+        using var anonymous = _scenario.CreateAnonymousClient();
+        var metadata = (await anonymous.GetFromJsonAsync<JsonObject>("/.well-known/oauth-authorization-server"))!;
+        Assert.True(metadata["client_id_metadata_document_supported"]!.GetValue<bool>());
+        Assert.Empty((await user.GetJsonAsync("/v1/client-consents")).AsArray());
+        using var browser = await _scenario.CreateBrowserAsync(user.Login);
+        Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/client-consents")).StatusCode);
+    }
+
     private async Task UseMcpBrowserSignInAsync(RegistryUser user)
     {
         var key = await user.BackUpSessionAsync("read me after a browser sign-in");
