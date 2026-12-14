@@ -210,6 +210,7 @@ public sealed class McpClusterSteps
             ["remove_from_cluster"] = new() { ["cluster"] = "laptop", ["items"] = Items("notes") },
             ["link_project"] = new() { ["machine"] = machine, ["folder"] = "/home/alice/scratch", ["project"] = "github.com/example/tools" },
             ["unlink_project"] = new() { ["machine"] = machine, ["folder"] = "/home/alice/src/tools" },
+            ["rename_project"] = new() { ["project"] = "tools", ["name"] = "renamed-tools" },
         };
         foreach (var (tool, arguments) in calls)
         {

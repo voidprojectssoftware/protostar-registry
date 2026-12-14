@@ -443,7 +443,7 @@ public static class MemoryProblemTypes
 
 /// <summary>What a memory write did.</summary>
 /// <param name="ProjectId">The project.</param>
-/// <param name="ProjectName">Its display name.</param>
+/// <param name="ProjectName">Its short name (ADR 0010).</param>
 /// <param name="Path">The file's path.</param>
 /// <param name="Change">`created`, `versioned`, or `unchanged`.</param>
 /// <param name="Version">The file's current version after the write.</param>
@@ -455,7 +455,7 @@ public sealed record MemoryWriteResponse(Guid ProjectId, string ProjectName, str
 
 /// <summary>What a memory delete did.</summary>
 /// <param name="ProjectId">The project.</param>
-/// <param name="ProjectName">Its display name.</param>
+/// <param name="ProjectName">Its short name (ADR 0010).</param>
 /// <param name="Path">The file's path.</param>
 /// <param name="Change">`deleted` (versions kept), `erased` (every version removed), or `unchanged` (it already was).</param>
 /// <param name="Versions">How many versions the file keeps after a delete, or how many were erased.</param>
@@ -467,7 +467,7 @@ public sealed record MemoryDeleteResponse(Guid ProjectId, string ProjectName, st
 
 /// <summary>What a memory push did.</summary>
 /// <param name="ProjectId">The project the memory was filed under.</param>
-/// <param name="ProjectName">Its display name.</param>
+/// <param name="ProjectName">Its short name (ADR 0010).</param>
 /// <param name="Folder">The folder this machine's copy is filed by: the main worktree for git.</param>
 /// <param name="Files">Each file's outcome, sent files first, then deletions, in request order.</param>
 public sealed record MemoryPushResponse(Guid ProjectId, string ProjectName, string Folder, IReadOnlyList<MemoryFileOutcomeResponse> Files)
@@ -485,7 +485,7 @@ public sealed record MemoryFileOutcomeResponse(string Path, MemoryFileChange Cha
 
 /// <summary>What recording a pull did.</summary>
 /// <param name="ProjectId">The project.</param>
-/// <param name="ProjectName">Its display name.</param>
+/// <param name="ProjectName">Its short name (ADR 0010).</param>
 /// <param name="Folder">The folder the checkout's copies are filed by: the main worktree for git.</param>
 /// <param name="Files">Each reported file's outcome, in request order.</param>
 public sealed record MemoryPulledResponse(Guid ProjectId, string ProjectName, string Folder, IReadOnlyList<MemoryPulledOutcomeResponse> Files)
@@ -503,15 +503,16 @@ public sealed record MemoryPulledOutcomeResponse(string Path, MemoryPulledChange
 
 /// <summary>A project that has memory.</summary>
 /// <param name="ProjectId">The project.</param>
-/// <param name="ProjectName">Its display name.</param>
+/// <param name="ProjectName">Its short name (ADR 0010).</param>
 /// <param name="Files">How many memory files it has, deleted ones included.</param>
 /// <param name="Versions">How many versions across them.</param>
 /// <param name="Machines">How many machines hold or held memory for it: those that backed it up, and those that recorded a pull.</param>
 /// <param name="UpdatedAt">When any of its files last changed.</param>
 /// <param name="StandIn">Whether it is the stand-in for a memory folder nobody could place (ADR 0008), so no machine has a checkout to pull it into.</param>
-public sealed record MemoryProjectResponse(Guid ProjectId, string ProjectName, int Files, int Versions, int Machines, DateTimeOffset UpdatedAt, bool StandIn)
+/// <param name="ProjectOrigin">Where the project was seen from: a remote or a folder (ADR 0010). Display only.</param>
+public sealed record MemoryProjectResponse(Guid ProjectId, string ProjectName, int Files, int Versions, int Machines, DateTimeOffset UpdatedAt, bool StandIn, string ProjectOrigin)
 {
-    internal static MemoryProjectResponse From(MemoryProjectSummary s) => new(s.ProjectId, s.ProjectName, s.Files, s.Versions, s.Machines, s.UpdatedAt, s.StandIn);
+    internal static MemoryProjectResponse From(MemoryProjectSummary s) => new(s.ProjectId, s.ProjectName, s.Files, s.Versions, s.Machines, s.UpdatedAt, s.StandIn, s.ProjectOrigin);
 }
 
 /// <summary>A project's memory files, by path.</summary>
@@ -529,7 +530,7 @@ public sealed record MemoryProjectContentResponse(Guid ProjectId, string Project
 /// <summary>One memory file found by id: where it is filed, its versions and copies, and the content asked for.</summary>
 /// <param name="Id">The file's own id. It differs from the id in the request when that one was absorbed into this file (ADR 0009).</param>
 /// <param name="ProjectId">The project the file is filed under now.</param>
-/// <param name="ProjectName">Its display name.</param>
+/// <param name="ProjectName">Its short name (ADR 0010).</param>
 /// <param name="Path">The file's path in the memory folder.</param>
 /// <param name="Versions">Every version, oldest first, without content.</param>
 /// <param name="Copies">Each machine's copy: the version it holds, and when it was deleted there.</param>

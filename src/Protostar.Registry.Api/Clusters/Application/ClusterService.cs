@@ -114,7 +114,7 @@ public sealed class ClusterService
             var chosen = new List<ClusterItem>();
             foreach (var reference in references)
             {
-                var matches = items.Where(reference.Matches).ToList();
+                var matches = reference.Pick(items).ToList();
                 if (matches.Count != 1)
                     return matches.Count > 1 ? ClusterResult.Ambiguous(reference, matches, items) : await MissingAsync(ownerId, reference, items, cancellationToken);
                 chosen.Add(matches[0]);
@@ -140,7 +140,7 @@ public sealed class ClusterService
             var (removed, unchanged) = (new List<ClusterItem>(), new List<ClusterItemReference>());
             foreach (var reference in references.Distinct())
             {
-                var matches = members.Where(reference.Matches).ToList();
+                var matches = reference.Pick(members).ToList();
                 if (matches.Count > 1)
                     return Task.FromResult(ClusterResult.Ambiguous(reference, matches, members));
                 if (matches.Count == 0)
@@ -265,9 +265,9 @@ public sealed class ClusterService
             ClusterItemKind.Project => "project",
             _ => "personal skill, personal agent or project",
         };
-        // A project's name is often a whole remote URL, so someone who typed part of it is told the rest.
+        // A project's origin is often a whole remote URL, so someone who typed part of it, or of the name, is told the name.
         var close = kind is null or ClusterItemKind.Project
-            ? projects.Where(p => p.Name.Contains(name, StringComparison.OrdinalIgnoreCase)).Take(MaxSuggestions).ToList()
+            ? projects.Where(p => p.Name.Contains(name, StringComparison.OrdinalIgnoreCase) || p.Origin!.Contains(name, StringComparison.OrdinalIgnoreCase)).Take(MaxSuggestions).ToList()
             : [];
         return ClusterResult.Fail(ClusterError.ItemNotFound, $"You have no {what} named '{name}'.", reference, ClusterCandidate.Of(close, items));
     }
@@ -283,7 +283,7 @@ public sealed class ClusterService
         var agents = await _db.Agents.Where(a => a.CreatorId == ownerId && a.ProjectId == null)
             .Select(a => new ClusterItem(ClusterItemKind.Agent, a.Id, a.Name)).ToListAsync(cancellationToken);
         var projects = await _db.Projects.Where(p => p.OwnerId == ownerId)
-            .Select(p => new ClusterItem(ClusterItemKind.Project, p.Id, p.Name)).ToListAsync(cancellationToken);
+            .Select(p => new ClusterItem(ClusterItemKind.Project, p.Id, p.Name, p.Origin)).ToListAsync(cancellationToken);
         return [.. skills.Concat(agents).Concat(projects).OrderBy(i => i.Kind).ThenBy(i => i.Name, StringComparer.Ordinal).ThenBy(i => i.Id)];
     }
 }

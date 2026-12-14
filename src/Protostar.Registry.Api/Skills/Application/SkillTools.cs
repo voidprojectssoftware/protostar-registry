@@ -34,7 +34,7 @@ public sealed class SkillTools
         "(absent for a global skill), version (the current one), description, updatedAt and fileCount. Read one with get_skill.")]
     public async Task<CallToolResult> ListSkillsAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("Only this project's skills: its id, or text in its name.")] string? project = null,
+        [Description("Only this project's skills: its name or id, or text in its name or origin.")] string? project = null,
         CancellationToken cancellationToken = default)
     {
         var (skills, refused) = await _queries.ListAsync(McpEndpoint.Caller(context), project, cancellationToken);
@@ -54,7 +54,7 @@ public sealed class SkillTools
     public async Task<CallToolResult> GetSkillAsync(
         RequestContext<CallToolRequestParams> context,
         [Description("The skill's name, as list_skills shows it.")] string name,
-        [Description("The skill's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("The skill's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
         [Description("True for the global skill of that name, never a project one. Not given with project. Defaults to false.")] bool global = false,
         [Description("The version to read. The current one when left out.")] int? version = null,
         [Description("The file whose text to return, relative to the skill's root. SKILL.md when left out.")] string? path = null,
@@ -85,7 +85,7 @@ public sealed class SkillTools
         RequestContext<CallToolRequestParams> context,
         [Description("The skill's name.")] string name,
         [Description("The skill's files, each { path, text }, path relative to the skill's root with / separators. SKILL.md is required.")] IReadOnlyList<SkillFileArgument> files,
-        [Description("The project to create it in: its id, or text in its name. A global skill when left out.")] string? project = null,
+        [Description("The project to create it in: its name or id, or text in its name or origin. A global skill when left out.")] string? project = null,
         CancellationToken cancellationToken = default)
     {
         var write = await _writes.CreateAsync(
@@ -106,7 +106,7 @@ public sealed class SkillTools
         [Description("Replacements, each { old_text, new_text }, all matched in the text as read. Not given with content.")] IReadOnlyList<EditArgument>? edits = null,
         [Description("The whole new text of the file. Only for a file with no [redacted:...] marker. Not given with edits.")] string? content = null,
         [Description("The file to edit, relative to the skill's root. SKILL.md when left out.")] string? path = null,
-        [Description("The skill's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("The skill's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
         [Description("True for the global skill of that name. Not given with project. Defaults to false.")] bool global = false,
         CancellationToken cancellationToken = default)
     {
@@ -122,7 +122,7 @@ public sealed class SkillTools
         RequestContext<CallToolRequestParams> context,
         [Description("The skill's name now.")] string name,
         [Description("The name it takes.")] string new_name,
-        [Description("The skill's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("The skill's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
         [Description("True for the global skill of that name. Not given with project. Defaults to false.")] bool global = false,
         CancellationToken cancellationToken = default) =>
         WriteResult.From(await _writes.RenameAsync(McpEndpoint.Caller(context), name, project, global, new_name, cancellationToken), Problems);

@@ -80,7 +80,7 @@ public sealed class StandInProjectTests
         Assert.Equal(key, Assert.Single(ProjectMatcher.KeysToAttach(identity, ProjectRecognition.New)));
         Assert.Equal(new ProjectMatch(null, ProjectRecognition.New), ProjectMatcher.Match(identity, [], []));
 
-        var standIn = Project.Create(Guid.NewGuid(), identity.Name, Now);
+        var standIn = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor(identity.Name), identity.Name, Now);
         standIn.Attach(key.Item1, key.Item2, Now);
         Assert.Equal(new ProjectMatch(standIn.Id, ProjectRecognition.HarnessFolder), ProjectMatcher.Match(identity, [.. standIn.Keys], []));
         Assert.False(ProjectMatcher.Renames(identity, ProjectRecognition.HarnessFolder));
@@ -89,7 +89,7 @@ public sealed class StandInProjectTests
     [Fact]
     public void The_same_folder_name_from_another_machine_does_not_match_the_stand_in()
     {
-        var standIn = Project.Create(Guid.NewGuid(), "zoe", Now);
+        var standIn = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("zoe"), "zoe", Now);
         standIn.Attach(ProjectKeyKind.HarnessFolder, Folder().KeyOn(Laptop), Now);
 
         var desktop = ProjectIdentity.ForHarnessFolder(Desktop, Folder());
@@ -100,7 +100,7 @@ public sealed class StandInProjectTests
     [Fact]
     public void A_project_keyed_only_by_harness_folders_stands_only_for_folders_and_can_be_replaced()
     {
-        var standIn = Project.Create(Guid.NewGuid(), "zoe", Now);
+        var standIn = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("zoe"), "zoe", Now);
         standIn.Attach(ProjectKeyKind.HarnessFolder, Folder().KeyOn(Laptop), Now);
         var replacement = Guid.NewGuid();
 
@@ -113,10 +113,10 @@ public sealed class StandInProjectTests
     [Fact]
     public void A_project_a_repo_or_a_link_also_resolves_to_does_not_stand_only_for_folders()
     {
-        var repo = Project.Create(Guid.NewGuid(), "zoe", Now);
+        var repo = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("zoe"), "zoe", Now);
         repo.Attach(ProjectKeyKind.HarnessFolder, Folder().KeyOn(Laptop), Now);
         repo.Attach(ProjectKeyKind.RootCommit, new string('a', 40), Now);
-        var linked = Project.Create(Guid.NewGuid(), "zoe", Now);
+        var linked = Project.Create(Guid.NewGuid(), ProjectName.DefaultFor("zoe"), "zoe", Now);
         linked.Attach(ProjectKeyKind.HarnessFolder, Folder().KeyOn(Laptop), Now);
         linked.Link($"{Laptop}:/home/me/zoe", Now);
 

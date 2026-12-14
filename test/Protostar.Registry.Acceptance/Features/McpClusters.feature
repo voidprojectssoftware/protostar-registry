@@ -11,7 +11,7 @@ Feature: An agent manages my clusters and sees my projects and machines through 
   Background:
     Given a running registry
     And the users "alice" and "bob" are signed in
-    And alice has the skill "notes", the agent "reviewer" and the project "github.com/example/demo"
+    And alice has the skill "notes", the agent "reviewer" and the project "demo"
     And alice has created the cluster "laptop"
     And alice has created the access token "agent"
 
@@ -20,10 +20,10 @@ Feature: An agent manages my clusters and sees my projects and machines through 
     Scenario: An agent creates a cluster, adds a skill and a project, and the HTTP API serves the same cluster
       When alice's agent connects to the MCP endpoint with the token "agent"
       And the agent calls create_cluster "containers"
-      And the agent adds "skill:notes, project:github.com/example/demo" to "containers"
-      Then the agent changed "skill:notes, project:github.com/example/demo"
-      And get_cluster "containers" lists "skill:notes, project:github.com/example/demo" with the ids the HTTP API gives them
-      And the cluster "containers" holds "skill:notes, project:github.com/example/demo"
+      And the agent adds "skill:notes, project:demo" to "containers"
+      Then the agent changed "skill:notes, project:demo"
+      And get_cluster "containers" lists "skill:notes, project:demo" with the ids the HTTP API gives them
+      And the cluster "containers" holds "skill:notes, project:demo"
       And list_clusters lists "containers" as the HTTP API does
 
     Scenario: Adding a member twice and removing one that is not there are reported unchanged
@@ -51,7 +51,7 @@ Feature: An agent manages my clusters and sees my projects and machines through 
       Given alice's project has the skill "deploy"
       When alice's agent connects to the MCP endpoint with the token "agent"
       And the agent adds "skill:deploy" to "laptop"
-      Then the agent is refused with problem "cluster-item-in-project" offering "project:github.com/example/demo"
+      Then the agent is refused with problem "cluster-item-in-project" offering "project:demo"
       When the agent adds "plugin:deploy" to "laptop"
       Then the agent is refused with problem "invalid-argument"
       And the cluster "laptop" holds ""
@@ -76,11 +76,11 @@ Feature: An agent manages my clusters and sees my projects and machines through 
       When alice's agent connects to the MCP endpoint with the token "agent"
       Then list_machines lists "alice-laptop"
       And list_projects lists the folder "/home/alice/scratch" on "alice-laptop" in the project "scratch", not linked
-      When the agent links the folder "/home/alice/scratch" on "alice-laptop" to "github.com/example/tools"
-      Then the agent's link outcome is "linked" to "github.com/example/tools"
-      And over HTTP the folder "/home/alice/scratch" resolves to "github.com/example/tools" by "link"
-      And over HTTP the session in "/home/alice/scratch" is filed under "github.com/example/tools"
-      And list_projects lists the folder "/home/alice/scratch" on "alice-laptop" in the project "github.com/example/tools", linked
+      When the agent links the folder "/home/alice/scratch" on "alice-laptop" to "tools"
+      Then the agent's link outcome is "linked" to "tools"
+      And over HTTP the folder "/home/alice/scratch" resolves to "tools" by "link"
+      And over HTTP the session in "/home/alice/scratch" is filed under "tools"
+      And list_projects lists the folder "/home/alice/scratch" on "alice-laptop" in the project "tools", linked
       When the agent unlinks the folder "/home/alice/scratch" on "alice-laptop"
       Then the agent's link outcome is "unlinked" to "scratch"
       And over HTTP the folder "/home/alice/scratch" resolves to "scratch" by "folder"

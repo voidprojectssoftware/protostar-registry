@@ -27,15 +27,16 @@ public enum ProjectKeyKind
 /// <summary>A project: the one identity sessions, memory and search share for "the same project", on every machine.</summary>
 /// <remarks>
 /// <para>
-/// A project has an opaque id and a display name, and owns the keys that resolve to it
-/// (<see cref="ProjectKey"/>). Each key belongs to at most one of an owner's projects; the database enforces
-/// that across aggregates. Transcripts reference a project by id. See ADR 0002.
+/// A project has an opaque id, a short name a person chose (<see cref="Name"/>, ADR 0010), an origin it was seen by
+/// (<see cref="Origin"/>, ADR 0002's display name), and owns the keys that resolve to it (<see cref="ProjectKey"/>). Each key
+/// belongs to at most one of an owner's projects, and so does each name; the database enforces both across aggregates.
+/// Transcripts reference a project by id. See ADR 0002.
 /// </para>
 /// </remarks>
 public sealed class Project : AggregateRoot
 {
-    /// <summary>The longest display name kept.</summary>
-    public const int MaxNameLength = 500;
+    /// <summary>The longest origin kept.</summary>
+    public const int MaxOriginLength = 500;
 
     private readonly List<ProjectKey> _keys = [];
 
@@ -47,8 +48,15 @@ public sealed class Project : AggregateRoot
 
     public Guid OwnerId { get; private set; }
 
-    /// <summary>The display name: a normalised remote URL, or a folder name. Display only; never matched on.</summary>
+    /// <summary>The short name a person types for this project, unique among the owner's projects (ADR 0010).</summary>
+    /// <remarks>
+    /// A <see cref="ProjectName"/>'s value, so always lowercase. Only <see cref="Rename"/> changes it: a push never does. Matched
+    /// only when a person types it, never to resolve a folder.
+    /// </remarks>
     public string Name { get; private set; } = default!;
+
+    /// <summary>Where the project was seen from: a normalised remote URL, or a folder name. Display only; latest seen wins (ADR 0002).</summary>
+    public string Origin { get; private set; } = default!;
 
     public IReadOnlyList<ProjectKey> Keys => _keys;
 
@@ -56,11 +64,12 @@ public sealed class Project : AggregateRoot
 
     public DateTimeOffset UpdatedAt { get; private set; }
 
-    /// <summary>Creates a project named <paramref name="name"/>.</summary>
-    public static Project Create(Guid ownerId, string name, DateTimeOffset now)
+    /// <summary>Creates a project named <paramref name="name"/>, seen from <paramref name="origin"/>.</summary>
+    /// <remarks>The caller picks a name no other project of the owner's has (<see cref="ProjectName.FirstFree"/>).</remarks>
+    public static Project Create(Guid ownerId, ProjectName name, string origin, DateTimeOffset now)
     {
-        var project = new Project { Id = Guid.NewGuid(), OwnerId = ownerId, CreatedAt = now };
-        project.Rename(name, now);
+        var project = new Project { Id = Guid.NewGuid(), OwnerId = ownerId, Name = name.Value, CreatedAt = now };
+        project.SeeOrigin(origin, now);
         return project;
     }
 
@@ -124,15 +133,26 @@ public sealed class Project : AggregateRoot
         return removed;
     }
 
-    /// <summary>Changes the display name. Latest seen wins (ADR 0002).</summary>
-    public void Rename(string name, DateTimeOffset now)
+    /// <summary>Records where the project was seen from now. Latest seen wins (ADR 0002); the name stays.</summary>
+    public void SeeOrigin(string origin, DateTimeOffset now)
     {
-        var trimmed = string.IsNullOrWhiteSpace(name) ? "unnamed" : name.Trim();
-        trimmed = trimmed.Length <= MaxNameLength ? trimmed : trimmed[..MaxNameLength];
-        if (trimmed == Name)
+        var trimmed = string.IsNullOrWhiteSpace(origin) ? "unnamed" : origin.Trim();
+        trimmed = trimmed.Length <= MaxOriginLength ? trimmed : trimmed[..MaxOriginLength];
+        if (trimmed == Origin)
             return;
-        Name = trimmed;
+        Origin = trimmed;
         UpdatedAt = now;
+    }
+
+    /// <summary>Gives the project the name <paramref name="name"/>. Returns whether it changed.</summary>
+    /// <remarks>The caller checks no other project of the owner's has it; the unique index refuses it if one does meanwhile.</remarks>
+    public bool Rename(ProjectName name, DateTimeOffset now)
+    {
+        if (name.Value == Name)
+            return false;
+        Name = name.Value;
+        UpdatedAt = now;
+        return true;
     }
 }
 

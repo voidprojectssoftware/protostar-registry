@@ -286,6 +286,15 @@ internal static class ApiCapabilities
     /// </summary>
     public const string SyncState = "sync-state";
 
+    /// <summary>
+    /// Every project has a short name, unique among the owner's projects ignoring case, that a person chose and pushes never
+    /// change (ADR 0010); the remote or folder it was seen from is its <c>origin</c>. <c>GET /v1/projects</c> lists projects,
+    /// <c>GET /v1/projects/{project}</c> shows one and <c>PATCH /v1/projects/{project}</c> with <c>name</c> renames one, refusing a
+    /// taken name with <c>409</c> <c>project-name-taken</c> naming the holder. A project is named by id, then name, then whole
+    /// origin, here, in <c>POST /v1/projects/link</c> and in clusters; session, search and memory filters take a name too.
+    /// </summary>
+    public const string ProjectNames = "project-names";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -314,5 +323,6 @@ internal static class ApiCapabilities
         Configurations,
         DeletePreview,
         SyncState,
+        ProjectNames,
     ];
 }

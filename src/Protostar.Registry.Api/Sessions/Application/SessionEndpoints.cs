@@ -409,7 +409,7 @@ public static class SessionEndpoints
         [Description("`session` (default) or `subagent`.")] TranscriptKind kind = TranscriptKind.Session,
         [Description("Only this harness, for example `claude-code`.")] string? harness = null,
         [Description("Only transcripts from this machine.")] Guid? machine = null,
-        [Description("Only sessions in this project: its id, or text its name contains, for example `protostar`.")] string? project = null,
+        [Description("Only sessions in this project: its name or id, or text its name or origin contains, for example `protostar`.")] string? project = null,
         [Description("Only transcripts active at or after this time, with any offset; one without an offset is UTC.")] string? since = null,
         [Description("Only transcripts last active before this time; pass the previous page's last `lastActivityAt`.")] string? before = null,
         [Description("Page size, 1 to 200.")] int limit = 50,
@@ -523,7 +523,7 @@ public sealed record TranscriptPositionProblem(string Title, int Status, int Rev
 /// <param name="Title">The harness's title for the session, or the first prompt when it has none; known secrets redacted.</param>
 /// <param name="FirstPrompt">The first thing the user asked, shortened; known secrets redacted.</param>
 /// <param name="ProjectId">The project the session belongs to, the same on every machine; <c>null</c> until its working directory is known.</param>
-/// <param name="Project">The project's display name: its normalised remote, or a folder name.</param>
+/// <param name="Project">The project's short name (ADR 0010).</param>
 /// <param name="ProjectSubpath">The working directory's path within its repo, when it is a subfolder.</param>
 /// <param name="WorkingDirectory">The working directory on the machine it ran on.</param>
 /// <param name="GitBranch">The branch it was on.</param>

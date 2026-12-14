@@ -120,6 +120,41 @@ public sealed class RegistryScenario
         await db.GetService<IMigrator>().MigrateAsync(db.Database.GetMigrations().First());
     }
 
+    /// <summary>Migrates this scenario's database up or down to <paramref name="migration"/>, without a registry.</summary>
+    public async Task MigrateToAsync(string migration)
+    {
+        var options = new DbContextOptionsBuilder<RegistryDbContext>()
+            .UseNpgsql(RegistryInfrastructure.ConnectionString(Database))
+            .UseOpenIddict()
+            .Options;
+        await using var db = new RegistryDbContext(options);
+        await db.GetService<IMigrator>().MigrateAsync(migration);
+    }
+
+    /// <summary>The migrations this build ships, oldest first.</summary>
+    public IReadOnlyList<string> ShippedMigrations()
+    {
+        var options = new DbContextOptionsBuilder<RegistryDbContext>()
+            .UseNpgsql(RegistryInfrastructure.ConnectionString(Database))
+            .UseOpenIddict()
+            .Options;
+        using var db = new RegistryDbContext(options);
+        return db.Database.GetMigrations().ToList();
+    }
+
+    /// <summary>Runs the query <paramref name="sql"/> against this scenario's database and returns each row's columns as text.</summary>
+    public async Task<IReadOnlyList<string?[]>> QueryAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(RegistryInfrastructure.ConnectionString(Database));
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<string?[]>();
+        while (await reader.ReadAsync())
+            rows.Add(Enumerable.Range(0, reader.FieldCount).Select(i => reader.IsDBNull(i) ? null : reader.GetValue(i).ToString()).ToArray());
+        return rows;
+    }
+
     /// <summary>Runs <paramref name="sql"/> against this scenario's database.</summary>
     public async Task ExecuteAsync(string sql)
     {

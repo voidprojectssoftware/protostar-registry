@@ -441,7 +441,7 @@ public sealed class MemoryService
         var ids = groups.Select(g => g.ProjectId).ToList();
         var names = await _db.Projects.AsNoTracking()
             .Where(p => ids.Contains(p.Id))
-            .Select(p => new { p.Id, p.Name, StandIn = p.Keys.Any() && p.Keys.All(k => k.Kind == ProjectKeyKind.HarnessFolder) })
+            .Select(p => new { p.Id, p.Name, p.Origin, StandIn = p.Keys.Any() && p.Keys.All(k => k.Kind == ProjectKeyKind.HarnessFolder) })
             .ToDictionaryAsync(p => p.Id, cancellationToken);
         var machines = await _db.MemoryFiles.AsNoTracking()
             .Where(f => f.OwnerId == ownerId)
@@ -452,7 +452,8 @@ public sealed class MemoryService
         return groups
             .Select(g => new MemoryProjectSummary(
                 g.ProjectId, names.GetValueOrDefault(g.ProjectId)?.Name ?? "", g.Files, g.Versions,
-                machines.Count(m => m.ProjectId == g.ProjectId), g.UpdatedAt, names.GetValueOrDefault(g.ProjectId)?.StandIn ?? false))
+                machines.Count(m => m.ProjectId == g.ProjectId), g.UpdatedAt, names.GetValueOrDefault(g.ProjectId)?.StandIn ?? false,
+                names.GetValueOrDefault(g.ProjectId)?.Origin ?? ""))
             .OrderByDescending(s => s.UpdatedAt)
             .ToList();
     }
@@ -604,15 +605,15 @@ public sealed class MemoryService
 
     /// <summary>The redacted memory of the project <paramref name="project"/> names, or of its one file at <paramref name="path"/>, as an agent reads it.</summary>
     /// <param name="caller">The signed-in user whose memory is read.</param>
-    /// <param name="project">The project's id, or text in its name, matched against the caller's projects that have memory.</param>
+    /// <param name="project">The project's id or name, or text in its name or origin, matched against the caller's projects that have memory.</param>
     /// <param name="path">One file's path in the project's memory folder; <c>null</c> or blank for every file.</param>
     /// <param name="version">That file's version to read, which needs <paramref name="path"/> or <paramref name="id"/>; <c>null</c> for the current one.</param>
     /// <param name="id">One file by its id instead of <paramref name="project"/> and <paramref name="path"/> (ADR 0009); an id it absorbed finds it too.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <remarks>
-    /// An id matches exactly; anything else is text in the name, ignoring case. When text matches several projects, one whose
-    /// whole name it is wins, so a project whose name another contains stays reachable; otherwise the matches come back to
-    /// choose from. This was the CLI's rule (ADR 0007, story 10.2). <c>.</c> is refused: it means the folder the CLI runs in.
+    /// <see cref="ProjectService.FindAsync"/>'s rule: an id matches exactly, then a whole name ignoring case (ADR 0010); anything
+    /// else is text in the name or the origin, ignoring case. When text matches several projects, one whose whole origin it is
+    /// wins; otherwise the matches come back to choose from (ADR 0007, story 10.2). <c>.</c> is refused: it means the folder the CLI runs in.
     /// </remarks>
     public async Task<MemoryRead> ReadAsync(RegistryCaller caller, string? project, string? path, int? version, CancellationToken cancellationToken, string? id = null)
     {
@@ -674,24 +675,25 @@ public sealed class MemoryService
         return new MemoryList(null, listed);
     }
 
-    // The project with memory that `project` names, or the refusal: an id matches exactly; anything else is text in the name.
+    // The project with memory that `project` names, or the refusal: an id, then a whole name, then text in the name or origin.
     private async Task<(MemoryProjectSummary? Found, MemoryRead? Refused)> FindWithMemoryAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(project))
-            return (null, MemoryRead.Refused(MemoryReadOutcome.Invalid, "project is required: a project id or text in its name."));
+            return (null, MemoryRead.Refused(MemoryReadOutcome.Invalid, "project is required: a project's name or id, or text in its origin."));
         project = project.Trim();
         if (project == ".")
-            return (null, MemoryRead.Refused(MemoryReadOutcome.Invalid, "project '.' means the folder the CLI runs in, which the registry cannot see: give the project's id or text in its name."));
+            return (null, MemoryRead.Refused(MemoryReadOutcome.Invalid, "project '.' means the folder the CLI runs in, which the registry cannot see: give the project's name or id."));
 
         var projects = await ListProjectsAsync(caller, cancellationToken);
-        var matches = Guid.TryParse(project, out var id)
-            ? projects.Where(p => p.ProjectId == id).ToList()
-            : projects.Where(p => p.ProjectName.Contains(project, StringComparison.OrdinalIgnoreCase)).ToList();
+        var named = ProjectName.TryCreate(project, out var name) ? name.Value : null;
+        var matches = Guid.TryParse(project, out var id) ? projects.Where(p => p.ProjectId == id).ToList()
+            : projects.Where(p => p.ProjectName == named) is var exactName && exactName.Any() ? exactName.ToList()
+            : projects.Where(p => p.ProjectName.Contains(project, StringComparison.OrdinalIgnoreCase) || p.ProjectOrigin.Contains(project, StringComparison.OrdinalIgnoreCase)).ToList();
         if (matches.Count > 1)
         {
-            var exact = matches.Where(p => string.Equals(p.ProjectName, project, StringComparison.OrdinalIgnoreCase)).ToList();
+            var exact = matches.Where(p => string.Equals(p.ProjectOrigin, project, StringComparison.OrdinalIgnoreCase)).ToList();
             if (exact.Count != 1)
-                return (null, new MemoryRead(MemoryReadOutcome.Ambiguous, $"'{project}' matches more than one project with memory. Give its id.", null, matches));
+                return (null, new MemoryRead(MemoryReadOutcome.Ambiguous, $"'{project}' matches more than one project with memory. Give its name.", null, matches));
             matches = exact;
         }
         return matches.Count == 0
@@ -803,8 +805,15 @@ public sealed record MemoryPushResult(Guid ProjectId, string ProjectName, string
 public sealed record MemoryFileOutcome(string Path, MemoryFileChange Change, int? Version, Guid? Id);
 
 /// <summary>A project that has memory.</summary>
+/// <param name="ProjectId">The project.</param>
+/// <param name="ProjectName">The project's short name (ADR 0010).</param>
+/// <param name="Files">How many files it has.</param>
+/// <param name="Versions">How many versions they have in all.</param>
+/// <param name="Machines">How many machines have a copy of any of them.</param>
+/// <param name="UpdatedAt">When a file last changed.</param>
 /// <param name="StandIn">Whether it is the stand-in for a harness memory folder nobody could place (ADR 0008): it has no checkout anywhere.</param>
-public sealed record MemoryProjectSummary(Guid ProjectId, string ProjectName, int Files, int Versions, int Machines, DateTimeOffset UpdatedAt, bool StandIn);
+/// <param name="ProjectOrigin">Where the project was seen from: a remote or a folder. Display only.</param>
+public sealed record MemoryProjectSummary(Guid ProjectId, string ProjectName, int Files, int Versions, int Machines, DateTimeOffset UpdatedAt, bool StandIn, string ProjectOrigin);
 
 /// <summary>A project's memory files.</summary>
 public sealed record MemoryProjectFiles(Guid ProjectId, string ProjectName, IReadOnlyList<MemoryFileView> Files);

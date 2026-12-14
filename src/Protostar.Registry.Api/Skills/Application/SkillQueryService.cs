@@ -127,7 +127,7 @@ public sealed class SkillQueryService
         return new SkillVersionContent(skill.Name, skill.ProjectId, found.VersionNumber, found.Description, found.ContentHash.Value, found.CreatedAt, files, redacted);
     }
 
-    /// <summary>The caller's skills, of every project or of the one <paramref name="project"/> names (its id, or text in its name).</summary>
+    /// <summary>The caller's skills, of every project or of the one <paramref name="project"/> names (its name or id, or text in its name or origin).</summary>
     /// <returns>The skills, or the refusal of <paramref name="project"/> when it names none or several.</returns>
     public async Task<(IReadOnlyList<SkillSummary> Skills, ProjectFind? Refused)> ListAsync(
         RegistryCaller caller, string? project, CancellationToken cancellationToken)
@@ -144,7 +144,7 @@ public sealed class SkillQueryService
     /// <summary>One of the caller's skills found by name as an agent asks for it, or why it was not found.</summary>
     /// <param name="caller">The caller; only their skills are found.</param>
     /// <param name="name">The skill's exact name.</param>
-    /// <param name="project">The skill's project: its id, or text in its name; <c>null</c> when the name alone says which skill.</param>
+    /// <param name="project">The skill's project: its name or id, or text in its name or origin; <c>null</c> when the name alone says which skill.</param>
     /// <param name="global">Only the global skill of that name; not given with <paramref name="project"/>.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
     /// <remarks>
@@ -248,7 +248,7 @@ public sealed record SkillListFilter(bool IncludeProjects = false, Guid? Project
 /// <param name="FileCount">How many files the current version holds.</param>
 /// <param name="TotalBytes">The current version's total size in bytes.</param>
 /// <param name="ProjectId">The skill's project; <c>null</c> for a global skill.</param>
-/// <param name="ProjectName">That project's display name; <c>null</c> for a global skill.</param>
+/// <param name="ProjectName">That project's short name; <c>null</c> for a global skill.</param>
 /// <param name="FirstVersion">
 /// The skill's first version number: 1, or above it for a skill that reused a removed skill's name, whose versions are
 /// numbered after the removed skill's (<see cref="SkillTombstone"/>).

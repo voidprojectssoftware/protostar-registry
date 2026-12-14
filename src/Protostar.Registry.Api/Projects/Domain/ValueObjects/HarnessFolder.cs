@@ -20,7 +20,7 @@ public sealed partial record HarnessFolder
     /// <summary>The longest folder name kept, as for any folder a memory copy is filed by.</summary>
     public const int MaxNameLength = 1000;
 
-    /// <summary>What a stand-in's display name ends with, so no one takes it for a checkout's.</summary>
+    /// <summary>What a stand-in's origin ends with, so no one takes it for a checkout's.</summary>
     public const string NotFoundMarker = " (folder not found)";
 
     private HarnessFolder(string harness, string name)
@@ -35,11 +35,11 @@ public sealed partial record HarnessFolder
     /// <summary>The folder's name in the harness's projects folder, exactly as the harness wrote it.</summary>
     public string Name { get; }
 
-    /// <summary>What a stand-in for this folder is called: the name as written, with <see cref="NotFoundMarker"/>.</summary>
+    /// <summary>A stand-in for this folder's origin: the name as written, with <see cref="NotFoundMarker"/>.</summary>
     /// <remarks>
     /// Display only, never matched on. The leading dashes an absolute path leaves are dropped; the rest stays as written,
     /// because splitting it on <c>-</c> to pick out a last segment would guess (<c>-src-my-repo</c> is not always
-    /// <c>repo</c>).
+    /// <c>repo</c>). The stand-in's short name does guess, since a person can rename it: <see cref="ProjectName.DefaultForStandIn"/>.
     /// </remarks>
     public string DisplayName => (Name.TrimStart('-') is { Length: > 0 } trimmed ? trimmed : Name) + NotFoundMarker;
 

@@ -14,7 +14,7 @@ Feature: Memory nobody can place is backed up under a stand-in project
 
   Scenario: Memory of a folder nobody can place is filed under a stand-in named after the folder
     When alice's laptop backs up "MEMORY.md" reading "zoe notes" from the harness folder "-home-alice-src-zoe" alone
-    Then the push is filed under a project named "home-alice-src-zoe (folder not found)"
+    Then the push is filed under a project named "zoe-unplaced"
     And alice's memory lists that project with 1 file, marked as a stand-in
     And the laptop's copy of "MEMORY.md" there is filed by "-home-alice-src-zoe" at version 1
 
@@ -23,7 +23,7 @@ Feature: Memory nobody can place is backed up under a stand-in project
     When alice's laptop backs up "port.md" reading "port 1234" from the harness folder "-home-alice-src-zoe" alone
     Then the push is filed under the same stand-in
     When alice's desktop backs up "MEMORY.md" reading "zoe notes" from the harness folder "-home-alice-src-zoe" alone
-    Then the push is filed under another project named "home-alice-src-zoe (folder not found)"
+    Then the push is filed under another project named "zoe-unplaced-2"
 
   Scenario: Once the folder is placed, its memory moves to the real project and the stand-in goes
     Given alice's laptop has backed up "MEMORY.md" reading "zoe notes", then "zoe notes zanzibar", from the harness folder "-home-alice-src-zoe" alone

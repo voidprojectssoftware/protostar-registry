@@ -20,7 +20,7 @@ public sealed class AgentQueryService
         _projects = projects;
     }
 
-    /// <summary>The caller's agents, of every project or of the one <paramref name="project"/> names (its id, or text in its name).</summary>
+    /// <summary>The caller's agents, of every project or of the one <paramref name="project"/> names (its name or id, or text in its name or origin).</summary>
     /// <returns>The agents, or the refusal of <paramref name="project"/> when it names none or several.</returns>
     public async Task<(IReadOnlyList<AgentSummary> Agents, ProjectFind? Refused)> ListAsync(RegistryCaller caller, string? project, CancellationToken cancellationToken)
     {
@@ -103,7 +103,7 @@ public sealed class AgentQueryService
 
     /// <summary>One of the caller's agents found by name as an agent asks for it, with its file redacted, or why it was not found.</summary>
     /// <param name="name">The agent's exact name.</param>
-    /// <param name="project">The agent's project: its id, or text in its name; <c>null</c> when the name alone says which agent.</param>
+    /// <param name="project">The agent's project: its name or id, or text in its name or origin; <c>null</c> when the name alone says which agent.</param>
     /// <param name="personal">Only the personal agent of that name; not given with <paramref name="project"/>.</param>
     /// <param name="version">The version to read, 1 or more; <c>null</c> for the current one.</param>
     /// <remarks>
@@ -127,7 +127,7 @@ public sealed class AgentQueryService
 
     /// <summary>One of the caller's agents found by name as an agent asks for it, or why it was not found.</summary>
     /// <param name="name">The agent's exact name.</param>
-    /// <param name="project">The agent's project: its id, or text in its name; <c>null</c> when the name alone says which agent.</param>
+    /// <param name="project">The agent's project: its name or id, or text in its name or origin; <c>null</c> when the name alone says which agent.</param>
     /// <param name="personal">Only the personal agent of that name; not given with <paramref name="project"/>.</param>
     /// <remarks>
     /// The registry never picks between scopes (ADR 0005): a name that is both a personal and a project agent, or in several
@@ -219,7 +219,7 @@ public sealed record AgentListFilter(bool IncludeProjects = false, Guid? Project
 /// <param name="UpdatedAt">When the current version was pushed.</param>
 /// <param name="Size">The current version's size in bytes.</param>
 /// <param name="ProjectId">The agent's project; <c>null</c> for a personal agent.</param>
-/// <param name="ProjectName">That project's display name; <c>null</c> for a personal agent.</param>
+/// <param name="ProjectName">That project's short name; <c>null</c> for a personal agent.</param>
 /// <param name="FirstVersion">1, or above it for an agent that reused a removed agent's name (<see cref="AgentTombstone"/>).</param>
 public sealed record AgentSummary(
     string Name, string Description, string Path, int Version, string ContentHash, DateTimeOffset UpdatedAt, long Size,

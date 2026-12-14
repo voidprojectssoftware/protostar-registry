@@ -3,6 +3,8 @@
 - **Status:** accepted 2026-11-19 (spike voidprojectssoftware/protostar-cli#44; owner decisions answered in
   voidprojectssoftware/protostar-registry#29)
 - **Date:** 2026-11-19
+- **Amended by:** [ADR 0010](0010-projects-have-a-short-name-a-person-chooses.md): the display name of rule 2 is now a
+  project's `origin`; its `name` is a short handle a person chooses, matched only when a person types it.
 - **Issue:** voidprojectssoftware/protostar-cli#44. Informs protostar-cli#18 and #46 (6.2), and the skill
   collision found in protostar-cli PR #49.
 

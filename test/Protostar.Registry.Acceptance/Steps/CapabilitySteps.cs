@@ -72,6 +72,7 @@ public sealed class CapabilitySteps
             ["configurations"] = UseConfigurationsAsync,
             ["delete-preview"] = UseDeletePreviewAsync,
             ["sync-state"] = UseSyncStateAsync,
+            ["project-names"] = UseProjectNamesAsync,
         };
     }
 
@@ -527,7 +528,7 @@ public sealed class CapabilitySteps
         {
             machineId, harnessFolder, files = new[] { new { path = "MEMORY.md", content = Encoding.UTF8.GetBytes("index") } },
         }), HttpStatusCode.OK);
-        Assert.Equal("home-alice-gone (folder not found)", standIn["projectName"]!.GetValue<string>());
+        Assert.Equal("gone-unplaced", standIn["projectName"]!.GetValue<string>());
 
         var placed = await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/memory", new
         {
@@ -536,6 +537,26 @@ public sealed class CapabilitySteps
         }), HttpStatusCode.OK);
         Assert.Equal(("unchanged", 1), (placed["files"]![0]!["change"]!.GetValue<string>(), placed["files"]![0]!["version"]!.GetValue<int>()));
         Assert.DoesNotContain((await user.GetJsonAsync("/v1/memory")).AsArray(), p => p!["projectId"]!.GetValue<Guid>() == standIn["projectId"]!.GetValue<Guid>());
+    }
+
+    // Two repos with the same remote's last segment get "demo" and "demo-2"; one is renamed, and taking the other's name is refused.
+    private static async Task UseProjectNamesAsync(RegistryUser user)
+    {
+        var first = await user.PushMemoryAsync(RegistryUser.GitFolder("/home/alice/src/demo", RegistryUser.NewCommit()), "MEMORY.md", "first");
+        var second = await user.PushMemoryAsync(RegistryUser.GitFolder("/home/alice/src/demo-again", RegistryUser.NewCommit()), "MEMORY.md", "second");
+        var listed = (await user.GetJsonAsync("/v1/projects")).AsArray();
+        Assert.Equal("demo", listed.Single(p => p!["id"]!.GetValue<Guid>() == first)!["name"]!.GetValue<string>());
+        Assert.Equal("demo-2", listed.Single(p => p!["id"]!.GetValue<Guid>() == second)!["name"]!.GetValue<string>());
+        Assert.Equal("github.com/example/demo", listed.Single(p => p!["id"]!.GetValue<Guid>() == second)!["origin"]!.GetValue<string>());
+
+        var renamed = await AssertStatusAsync(user.Http.PatchAsJsonAsync("/v1/projects/demo-2", new { name = "Demo-Fork" }), HttpStatusCode.OK);
+        Assert.Equal(("renamed", "demo-fork"), (renamed["outcome"]!.GetValue<string>(), renamed["project"]!["name"]!.GetValue<string>()));
+        Assert.Equal(second, (await user.GetJsonAsync("/v1/projects/DEMO-FORK"))["id"]!.GetValue<Guid>());
+
+        var taken = await user.Http.PatchAsJsonAsync($"/v1/projects/{second}", new { name = "demo" });
+        Assert.Equal(HttpStatusCode.Conflict, taken.StatusCode);
+        var problem = (await taken.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal(("https://protostar.dev/problems/project-name-taken", first), (problem["type"]!.GetValue<string>(), problem["projectId"]!.GetValue<Guid>()));
     }
 
     // An agent with a read-only access token reads a session through /mcp with the MCP client.

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
+using Protostar.Registry.Api.Projects;
 
 namespace Protostar.Registry.Api.Search;
 
@@ -63,14 +64,14 @@ public sealed class SearchService
 
         // `.` is the CLI's word for the folder it runs in, which the registry cannot see; as text it would match any dotted name.
         if (query.Project?.Trim() == ".")
-            return SearchResult.Invalid("project '.' means the folder the CLI runs in, which the registry cannot see: give the project's id or text in its name.");
+            return SearchResult.Invalid("project '.' means the folder the CLI runs in, which the registry cannot see: give the project's name or id.");
 
         Guid[] projects = [];
         if (!string.IsNullOrWhiteSpace(query.Project))
         {
             projects = Guid.TryParse(query.Project, out var projectId)
                 ? await _db.Projects.Where(p => p.OwnerId == ownerId && p.Id == projectId).Select(p => p.Id).ToArrayAsync(cancellationToken)
-                : await _db.Projects.Where(p => p.OwnerId == ownerId && EF.Functions.ILike(p.Name, "%" + query.Project + "%")).Select(p => p.Id).ToArrayAsync(cancellationToken);
+                : await _db.Projects.Matching(ownerId, query.Project.Trim()).ToArrayAsync(cancellationToken);
             if (projects.Length == 0)
                 return SearchResult.Ok([]);
         }
@@ -181,7 +182,7 @@ public sealed class SearchService
 /// <summary>What to search for.</summary>
 /// <param name="Text">The words or phrase, in web search syntax.</param>
 /// <param name="Kind"><c>session</c>, <c>memory</c> or <c>agent</c> in any case, for only those; <c>null</c> for sessions and memory.</param>
-/// <param name="Project">Only this project: its id, or text its name contains.</param>
+/// <param name="Project">Only this project: its id or name, or text its name or origin contains (<see cref="ProjectFilters.Matching"/>).</param>
 /// <param name="Limit">The most hits to return, 1 to <see cref="SearchService.MaxLimit"/>.</param>
 public sealed record SearchQuery(string? Text, string? Kind, string? Project, int Limit);
 
@@ -193,7 +194,7 @@ public sealed record SearchQuery(string? Text, string? Kind, string? Project, in
 /// <param name="Title">For a session, its title or first prompt, redacted.</param>
 /// <param name="Path">For memory, the file's path in the memory folder: read it with <c>GET /v1/memory/{projectId}/content?path=</c>.</param>
 /// <param name="ProjectId">The project; <c>null</c> for a session not filed under one yet, or a personal agent.</param>
-/// <param name="ProjectName">The project's display name.</param>
+/// <param name="ProjectName">The project's short name.</param>
 /// <param name="MachineId">For a session, the machine it came from; for memory, the machine that first sent the version matched; <c>null</c> for an agent.</param>
 /// <param name="MachineName">That machine's name, or <c>null</c> once it is no longer registered.</param>
 /// <param name="Date">For a session, its latest activity; for memory, when the file last changed; for an agent, when its current version was pushed.</param>

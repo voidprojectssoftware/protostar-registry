@@ -73,6 +73,9 @@ Feature: A container signs in with an access token
       | DELETE | /v1/memory/{projectId:guid}/files            | write     |
       | GET    | /v1/memory/{projectId:guid}/files/delete-preview | read  |
       | POST   | /v1/memory/{projectId:guid}/pulled           | write     |
+      | GET    | /v1/projects                                 | read      |
+      | GET    | /v1/projects/{project}                       | read      |
+      | PATCH  | /v1/projects/{project}                       | write     |
       | POST   | /v1/projects/link                            | write     |
       | POST   | /v1/projects/resolve                         | read      |
       | POST   | /v1/projects/unlink                          | write     |

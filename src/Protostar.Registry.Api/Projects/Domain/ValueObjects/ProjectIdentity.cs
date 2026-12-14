@@ -10,7 +10,7 @@ namespace Protostar.Registry.Api.Projects;
 /// on a machine has the same folder; for any other directory it is the nearest existing folder.
 /// </para>
 /// <para>
-/// The display name is the normalised remote (<c>origin</c> first), or else the folder's last segment.
+/// The origin (<see cref="Name"/>) is the normalised remote (<c>origin</c> first), or else the folder's last segment; a project's short name starts from it (<see cref="DefaultName"/>, ADR 0010).
 /// </para>
 /// </remarks>
 public sealed record ProjectIdentity
@@ -40,8 +40,11 @@ public sealed record ProjectIdentity
     /// <summary>The path within the repo, or <c>null</c> at its top or outside git.</summary>
     public string? Subpath { get; private init; }
 
-    /// <summary>What a project found or created from this identity is called.</summary>
+    /// <summary>Where a project found or created from this identity is seen from: its <see cref="Project.Origin"/>.</summary>
     public string Name { get; private init; } = "";
+
+    /// <summary>The short name a project created from this identity starts from, before it is made unique (ADR 0010).</summary>
+    public ProjectName DefaultName => HarnessFolderKey is null ? ProjectName.DefaultFor(Name) : ProjectName.DefaultForStandIn(Folder);
 
     /// <summary>The identity of a directory a client described with git facts.</summary>
     public static ProjectIdentity From(Guid machineId, ProjectFacts facts)

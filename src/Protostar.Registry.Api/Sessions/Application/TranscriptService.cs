@@ -352,7 +352,7 @@ public sealed class TranscriptService
         }
         else if (!string.IsNullOrWhiteSpace(query.Project))
         {
-            var named = _db.Projects.Where(p => p.OwnerId == ownerId && EF.Functions.ILike(p.Name, "%" + query.Project + "%")).Select(p => p.Id);
+            var named = _db.Projects.Matching(ownerId, query.Project.Trim());
             transcripts = transcripts.Where(t => t.ProjectId != null && named.Contains(t.ProjectId.Value));
         }
         if (query.Since is { } since)
@@ -752,7 +752,7 @@ public sealed record RegisterTranscriptRequest(
 /// <param name="Kind">Sessions or subagents.</param>
 /// <param name="Harness">Only this harness.</param>
 /// <param name="Machine">Only transcripts from this machine.</param>
-/// <param name="Project">Only this project: its id, or text its name contains.</param>
+/// <param name="Project">Only this project: its name or id, or text its name or origin contains.</param>
 /// <param name="Since">Only transcripts active at or after this ISO 8601 time.</param>
 /// <param name="Before">Only transcripts last active before this ISO 8601 time.</param>
 /// <param name="Limit">Page size; clamped to 1 to 200.</param>
@@ -764,7 +764,7 @@ public sealed record TranscriptListRequest(
 /// <param name="Kind">Sessions or subagents.</param>
 /// <param name="Harness">Only this harness; <c>null</c> (or an invalid id) for any.</param>
 /// <param name="MachineId">Only transcripts from this machine; <c>null</c> for any.</param>
-/// <param name="Project">A project id, or text its name contains; <c>null</c> for any.</param>
+/// <param name="Project">A project id or name, or text its name or origin contains (<see cref="ProjectFilters.Matching"/>); <c>null</c> for any.</param>
 /// <param name="Since">Only transcripts last active at or after this time.</param>
 /// <param name="Before">Only transcripts last active before this time, for paging.</param>
 /// <param name="Limit">The most transcripts to return, clamped to 1 to 200.</param>
@@ -776,7 +776,7 @@ public sealed record TranscriptQuery(
 /// <summary>A transcript joined with what listings show beside it.</summary>
 /// <param name="Transcript">The transcript.</param>
 /// <param name="Machine">The machine it came from, if still registered.</param>
-/// <param name="ProjectName">Its project's display name, or <c>null</c> while it is not filed under one.</param>
+/// <param name="ProjectName">Its project's short name, or <c>null</c> while it is not filed under one.</param>
 /// <param name="SubagentCount">Subagent transcripts of a session.</param>
 /// <remarks>
 /// <see cref="Title"/> and <see cref="FirstPrompt"/> are what every face shows: the summary's text with known secrets redacted.

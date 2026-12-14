@@ -31,7 +31,7 @@ public sealed class MemoryTools
         "machine's copy holds which version (copies: machineName, folder, version, deleted). Read a file with get_memory.")]
     public async Task<CallToolResult> ListMemoryAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("Only this project: its id, or text in its name.")] string? project = null,
+        [Description("Only this project: its name or id, or text in its name or origin.")] string? project = null,
         CancellationToken cancellationToken = default)
     {
         var list = await _memory.ListAsync(McpEndpoint.Caller(context), project, cancellationToken);
@@ -50,7 +50,7 @@ public sealed class MemoryTools
         "to list the new file. Machines get the file on their next sync.")]
     public async Task<CallToolResult> CreateMemoryAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("The project: its id, or text in its name.")] string project,
+        [Description("The project: its name or id, or text in its name or origin.")] string project,
         [Description("The file's path in the project's memory folder, with / separators, for example notes/deploy.md.")] string path,
         [Description("The file's text.")] string content,
         CancellationToken cancellationToken = default) =>
@@ -64,7 +64,7 @@ public sealed class MemoryTools
     public async Task<CallToolResult> EditMemoryAsync(
         RequestContext<CallToolRequestParams> context,
         [Description("The version the edit was made on, from get_memory.")] int base_version,
-        [Description("The project: its id, or text in its name. Not given with id.")] string? project = null,
+        [Description("The project: its name or id, or text in its name or origin. Not given with id.")] string? project = null,
         [Description("The file's path in the project's memory folder, as get_memory shows it. Not given with id.")] string? path = null,
         [Description("Replacements, each { old_text, new_text }, all matched in the text as read. Not given with content.")] IReadOnlyList<EditArgument>? edits = null,
         [Description("The whole new text. Only for a file with no [redacted:...] marker. Not given with edits.")] string? content = null,
@@ -130,7 +130,7 @@ public sealed class MemoryTools
         "listed under omitted, to read one at a time with path. To change a file, pass its version to edit_memory as base_version.")]
     public async Task<CallToolResult> GetMemoryAsync(
         RequestContext<CallToolRequestParams> context,
-        [Description("The project: its id, or text in its name. search and list_sessions show projects. Not given with id.")] string? project = null,
+        [Description("The project: its name or id, or text in its name or origin. search and list_sessions show projects. Not given with id.")] string? project = null,
         [Description("Only this file, by its path in the project's memory folder (for example MEMORY.md).")] string? path = null,
         [Description("That file's version to read, which needs path or id. The current one when left out.")] int? version = null,
         [Description("One file by its id, as list_memory shows it, instead of project and path.")] string? id = null,

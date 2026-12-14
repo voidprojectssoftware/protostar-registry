@@ -2,7 +2,7 @@ namespace Protostar.Registry.Api.Projects;
 
 /// <summary>A project a folder might belong to, offered to the user and never applied without them.</summary>
 /// <param name="ProjectId">The suggested project.</param>
-/// <param name="Name">Its display name.</param>
+/// <param name="Name">Its short name.</param>
 /// <param name="Reason">Why it looks like a match, for the user to judge.</param>
 public sealed record ProjectSuggestion(Guid ProjectId, string Name, string Reason);
 
@@ -11,7 +11,7 @@ public sealed record ProjectSuggestion(Guid ProjectId, string Name, string Reaso
 /// Owner decision 2 in ADR 0002 (registry#29): folders that are not git repos are never linked automatically,
 /// because a wrong merge mixes memory between unrelated folders. They are suggested, and the user links them.
 /// A folder looks like a project when the last segment of its path matches a folder the project already has
-/// (on another machine or at another path), or the last segment of the project's name, ignoring case. So the
+/// (on another machine or at another path), or the last segment of the project's origin, ignoring case. So the
 /// <c>protostar</c> workspace folder on Windows and on Linux suggest each other, and a plain <c>widget</c>
 /// folder suggests <c>github.com/acme/widget</c>.
 /// </remarks>
@@ -39,8 +39,8 @@ public static class ProjectSuggestions
 
             if (folder is not null)
                 suggestions.Add(new ProjectSuggestion(project.Id, project.Name, $"it has a folder named '{name}' elsewhere: {folder}"));
-            else if (Same(ProjectIdentity.LastSegmentOf(project.Name), name))
-                suggestions.Add(new ProjectSuggestion(project.Id, project.Name, $"its name ends in '{name}'"));
+            else if (Same(ProjectIdentity.LastSegmentOf(project.Origin), name))
+                suggestions.Add(new ProjectSuggestion(project.Id, project.Name, $"its origin ends in '{name}': {project.Origin}"));
         }
 
         return suggestions;
