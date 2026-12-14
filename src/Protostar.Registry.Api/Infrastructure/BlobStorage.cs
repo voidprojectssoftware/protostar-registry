@@ -64,27 +64,66 @@ public static class BlobStoreListing
     }
 }
 
-/// <summary>Registers the object store: <see cref="S3BlobStore"/> behind <see cref="TracedBlobStore"/>.</summary>
+/// <summary>Registers the object store: the adapter <see cref="ObjectStoreOptions.Provider"/> names, behind <see cref="TracedBlobStore"/>.</summary>
 public static class ObjectStoreRegistration
 {
-    /// <summary>Registers <see cref="IBlobStore"/> as <see cref="TracedBlobStore"/> over <see cref="S3BlobStore"/>.</summary>
+    /// <summary>Registers <see cref="IBlobStore"/> as <see cref="TracedBlobStore"/> over <see cref="S3BlobStore"/> or <see cref="FileSystemBlobStore"/> (ADR 0013).</summary>
     /// <remarks>
-    /// <see cref="S3BlobStore"/> is not an <see cref="IBlobStore"/> service of its own, so nothing can resolve the store without
-    /// its spans; <c>TelemetryArchitectureTests</c> refuses any other code that reaches it or the AWS SDK.
+    /// Neither adapter is an <see cref="IBlobStore"/> service of its own, so nothing can resolve the store without its spans;
+    /// <c>TelemetryArchitectureTests</c> refuses any other code that reaches an adapter or the AWS SDK. Only the configured
+    /// adapter is ever built, so a filesystem registry needs no S3 credentials.
     /// </remarks>
     public static IServiceCollection AddObjectStore(this IServiceCollection services)
     {
         services.AddSingleton<S3BlobStore>();
-        services.AddSingleton<IBlobStore>(provider => new TracedBlobStore(
-            provider.GetRequiredService<S3BlobStore>(), provider.GetRequiredService<IOptions<ObjectStoreOptions>>()));
+        services.AddSingleton<FileSystemBlobStore>();
+        services.AddSingleton<IBlobStore>(provider =>
+        {
+            var options = provider.GetRequiredService<IOptions<ObjectStoreOptions>>();
+            IBlobStore adapter = ObjectStoreProviders.Normalize(options.Value.Provider) switch
+            {
+                ObjectStoreProviders.S3 => provider.GetRequiredService<S3BlobStore>(),
+                ObjectStoreProviders.FileSystem => provider.GetRequiredService<FileSystemBlobStore>(),
+                _ => throw new InvalidOperationException(ObjectStoreProviders.UnknownMessage),
+            };
+            return new TracedBlobStore(adapter, options);
+        });
         return services;
     }
 }
 
-/// <summary>Where the S3-compatible object store is and how to sign in to it (configuration section <c>ObjectStore</c>).</summary>
+/// <summary>The values of <see cref="ObjectStoreOptions.Provider"/>.</summary>
+public static class ObjectStoreProviders
+{
+    /// <summary>Any S3-compatible store, through <see cref="S3BlobStore"/>. The default.</summary>
+    public const string S3 = "s3";
+
+    /// <summary>A folder on the API host, through <see cref="FileSystemBlobStore"/>.</summary>
+    public const string FileSystem = "filesystem";
+
+    /// <summary>The refusal for a provider that is neither.</summary>
+    public const string UnknownMessage = "ObjectStore:Provider must be 's3' or 'filesystem'.";
+
+    /// <summary>The provider in lower case, with empty meaning <see cref="S3"/>; any other value comes back as given.</summary>
+    public static string Normalize(string? provider) =>
+        string.IsNullOrWhiteSpace(provider) ? S3 : provider.Trim().ToLowerInvariant();
+}
+
+/// <summary>Which object store holds blobs, and where it is (configuration section <c>ObjectStore</c>).</summary>
+/// <remarks>
+/// <see cref="Provider"/> picks the adapter. <see cref="ServiceUrl"/>, <see cref="Region"/>, <see cref="AccessKey"/>,
+/// <see cref="SecretKey"/> and <see cref="Bucket"/> are for <c>s3</c>; <see cref="Root"/> is for <c>filesystem</c>. The orphan
+/// sweep settings apply to both.
+/// </remarks>
 public sealed class ObjectStoreOptions
 {
     public const string Section = "ObjectStore";
+
+    /// <summary>The adapter: <c>s3</c> (default) for any S3-compatible store, or <c>filesystem</c> for a folder. Case does not matter.</summary>
+    public string Provider { get; set; } = ObjectStoreProviders.S3;
+
+    /// <summary>The folder blobs are stored in, for the <c>filesystem</c> provider. Created on first put if missing.</summary>
+    public string? Root { get; set; }
 
     /// <summary>The store's base URL, for example <c>http://localhost:9000</c>. Empty means AWS itself, chosen by <see cref="Region"/>.</summary>
     public string? ServiceUrl { get; set; }
@@ -95,7 +134,7 @@ public sealed class ObjectStoreOptions
 
     public string SecretKey { get; set; } = default!;
 
-    /// <summary>The bucket transcript content is stored in. Created on first use if missing.</summary>
+    /// <summary>The bucket transcript content is stored in, for the <c>s3</c> provider. Created on first use if missing.</summary>
     public string Bucket { get; set; } = "protostar-registry";
 
     /// <summary>Whether this instance sweeps orphaned transcript chunk blobs in the background. Default true.</summary>
@@ -133,7 +172,7 @@ public sealed class ObjectStoreOptions
 /// <remarks>
 /// Uses path-style addressing and sends checksums only when the operation requires them, which is what
 /// S3-compatible servers other than AWS expect. The bucket is created on first use if it does not exist.
-/// Only <see cref="TracedBlobStore"/> calls it (<see cref="ObjectStoreRegistration.AddObjectStore"/>), so every call is a span.
+/// The <c>s3</c> provider and the default (ADR 0013). Only <see cref="TracedBlobStore"/> calls it (<see cref="ObjectStoreRegistration.AddObjectStore"/>), so every call is a span.
 /// </remarks>
 public sealed class S3BlobStore : IBlobStore, IDisposable
 {

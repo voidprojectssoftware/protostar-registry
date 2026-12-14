@@ -161,12 +161,18 @@ builder.Services.AddScoped<ConfigurationDiffService>();
 builder.Services.AddScoped<ConfigurationWriteService>();
 builder.Services.AddScoped<ConfigurationDeleteService>();
 
-// Sessions: transcript bookkeeping in Postgres, transcript bytes in any S3-compatible object store
-// (RustFS under Aspire, which sets ObjectStore__* for the API), every call a span (TracedBlobStore).
+// Sessions: transcript bookkeeping in Postgres, transcript bytes in the object store ObjectStore:Provider names (ADR 0013):
+// any S3-compatible store (RustFS under Aspire, which sets ObjectStore__* for the API) or a folder, every call a span
+// (TracedBlobStore).
 builder.Services.AddOptions<ObjectStoreOptions>()
     .Bind(builder.Configuration.GetSection(ObjectStoreOptions.Section))
-    .Validate(o => !string.IsNullOrWhiteSpace(o.AccessKey) && !string.IsNullOrWhiteSpace(o.SecretKey),
-        "ObjectStore:AccessKey and ObjectStore:SecretKey are required.")
+    .Validate(o => ObjectStoreProviders.Normalize(o.Provider) is ObjectStoreProviders.S3 or ObjectStoreProviders.FileSystem,
+        ObjectStoreProviders.UnknownMessage)
+    .Validate(o => ObjectStoreProviders.Normalize(o.Provider) != ObjectStoreProviders.S3 ||
+            (!string.IsNullOrWhiteSpace(o.AccessKey) && !string.IsNullOrWhiteSpace(o.SecretKey)),
+        "ObjectStore:AccessKey and ObjectStore:SecretKey are required for the s3 provider.")
+    .Validate(o => ObjectStoreProviders.Normalize(o.Provider) != ObjectStoreProviders.FileSystem || !string.IsNullOrWhiteSpace(o.Root),
+        "ObjectStore:Root is required for the filesystem provider.")
     .Validate(o => o.OrphanSweepInterval > TimeSpan.Zero && o.OrphanSweepGrace >= TimeSpan.Zero,
         "ObjectStore:OrphanSweepInterval must be positive and ObjectStore:OrphanSweepGrace must not be negative.")
     .ValidateOnStart();

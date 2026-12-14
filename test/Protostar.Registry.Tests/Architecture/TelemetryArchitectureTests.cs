@@ -187,20 +187,22 @@ public sealed class TelemetryArchitectureTests
     }
 
     [Fact]
-    public void Only_TracedBlobStore_reaches_the_S3_store()
+    public void Only_TracedBlobStore_reaches_an_object_store_adapter()
     {
-        Type[] allowed = [typeof(S3BlobStore), typeof(TracedBlobStore), typeof(ObjectStoreRegistration)];
+        Type[] adapters = [typeof(FileSystemBlobStore), typeof(S3BlobStore)];
+        Type[] allowed = [.. adapters, typeof(TracedBlobStore), typeof(ObjectStoreRegistration)];
         var reached = Api.GetTypes()
             .Where(t => !IsCompilerGenerated(t) && !allowed.Contains(t))
-            .Where(t => Il.MembersUsedBy(t).Any(RefersToS3BlobStore))
+            .Where(t => Il.MembersUsedBy(t).Any(m => adapters.Any(adapter => RefersTo(m, adapter))))
             .Select(t => t.Name)
             .ToList();
 
         Assert.True(reached.Count == 0,
-            $"Code that reaches S3BlobStore without TracedBlobStore: {string.Join(", ", reached)}. Take an IBlobStore instead (ADR 0011).");
+            $"Code that reaches an object store adapter without TracedBlobStore: {string.Join(", ", reached)}. Take an IBlobStore instead (ADR 0011, ADR 0013).");
 
+        // A new adapter is added here and to the contract suite (BlobStoreContract in the acceptance project).
         var stores = Api.GetTypes().Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IBlobStore).IsAssignableFrom(t)).ToList();
-        Assert.Equal([typeof(S3BlobStore), typeof(TracedBlobStore)], stores.OrderBy(t => t.Name));
+        Assert.Equal([typeof(FileSystemBlobStore), typeof(S3BlobStore), typeof(TracedBlobStore)], stores.OrderBy(t => t.Name));
     }
 
     [Fact]
@@ -216,29 +218,35 @@ public sealed class TelemetryArchitectureTests
         Assert.True(spanless.Count == 0, $"TracedBlobStore methods without a span: {string.Join(", ", spanless)}.");
     }
 
-    [Fact]
-    public void The_host_resolves_the_object_store_as_TracedBlobStore()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("s3")]
+    [InlineData("filesystem")]
+    public void The_host_resolves_the_object_store_as_TracedBlobStore(string? provider)
     {
         var services = new ServiceCollection();
         services.AddOptions<ObjectStoreOptions>().Configure(o =>
         {
+            if (provider is not null)
+                o.Provider = provider;
             o.ServiceUrl = "http://127.0.0.1:9";
             o.AccessKey = "key";
             o.SecretKey = "secret";
+            o.Root = Path.Combine(Path.GetTempPath(), "protostar-unused-root");
         });
         services.AddObjectStore();
-        using var provider = services.BuildServiceProvider();
+        using var built = services.BuildServiceProvider();
 
-        Assert.IsType<TracedBlobStore>(provider.GetService<IBlobStore>());
-        Assert.DoesNotContain(services, d => d.ServiceType == typeof(IBlobStore) && d.ImplementationType == typeof(S3BlobStore));
+        Assert.IsType<TracedBlobStore>(built.GetService<IBlobStore>());
+        Assert.DoesNotContain(services, d => d.ServiceType == typeof(IBlobStore) && d.ImplementationType != typeof(TracedBlobStore) && d.ImplementationType is not null);
     }
 
-    private static bool RefersToS3BlobStore(MemberInfo member) => member switch
+    private static bool RefersTo(MemberInfo member, Type adapter) => member switch
     {
-        MethodBase method => method.DeclaringType == typeof(S3BlobStore) ||
-            (method.IsGenericMethod && method.GetGenericArguments().Contains(typeof(S3BlobStore))) ||
-            (method.DeclaringType is { IsGenericType: true } owner && owner.GetGenericArguments().Contains(typeof(S3BlobStore))),
-        FieldInfo field => field.DeclaringType == typeof(S3BlobStore) || field.FieldType == typeof(S3BlobStore),
+        MethodBase method => method.DeclaringType == adapter ||
+            (method.IsGenericMethod && method.GetGenericArguments().Contains(adapter)) ||
+            (method.DeclaringType is { IsGenericType: true } owner && owner.GetGenericArguments().Contains(adapter)),
+        FieldInfo field => field.DeclaringType == adapter || field.FieldType == adapter,
         _ => false,
     };
 

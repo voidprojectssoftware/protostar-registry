@@ -86,6 +86,31 @@ public sealed class TracedBlobStoreTests : IDisposable
         Assert.DoesNotContain(exception.Tags, t => t.Value is string text && text.Contains("canary-store-message", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task The_filesystem_provider_makes_internal_spans_with_the_key_and_no_S3_conventions()
+    {
+        var store = new TracedBlobStore(_inner, Options.Create(new ObjectStoreOptions { Provider = "FileSystem", Root = "/srv/blobs" }));
+
+        await store.PutAsync(Key, new byte[42], CancellationToken.None);
+        await store.CopyToAsync(Key, new MemoryStream(), CancellationToken.None);
+        await store.ListPageAsync("transcripts/", null, CancellationToken.None);
+        await store.DeleteAsync(Key, CancellationToken.None);
+
+        var put = Single("FileSystem.Put");
+        Assert.Equal(ActivityKind.Internal, put.Kind);
+        Assert.Equal(Key, put.GetTagItem(ProtostarAttributes.BlobKey));
+        Assert.Equal(42L, put.GetTagItem(ProtostarAttributes.Bytes));
+        Assert.Equal((long)FakeStore.Content.Length, Single("FileSystem.CopyTo").GetTagItem(ProtostarAttributes.Bytes));
+        Assert.Equal(2, Single("FileSystem.ListPage").GetTagItem(ProtostarAttributes.ItemCount));
+        Assert.Equal(Key, Single("FileSystem.Delete").GetTagItem(ProtostarAttributes.BlobKey));
+        lock (_stopped)
+        {
+            Assert.DoesNotContain(_stopped, a => a.DisplayName.StartsWith("S3.", StringComparison.Ordinal));
+            Assert.All(_stopped, a => Assert.DoesNotContain(a.Tags, t => t.Key.StartsWith("aws.", StringComparison.Ordinal) ||
+                t.Key.StartsWith("rpc.", StringComparison.Ordinal) || t.Value?.Contains("/srv/blobs", StringComparison.Ordinal) == true));
+        }
+    }
+
     private Activity Single(string name)
     {
         lock (_stopped)
