@@ -59,7 +59,11 @@ section, plus Postgres. Where the shared registry runs is undecided (#23).
   developer to remove by hand.
 - **Not decided here, and not implemented:** retention, deletion, lifecycle rules, backup of the object
   store or of Postgres, and encryption beyond what the chosen store provides. Each of these needs its own
-  decision when it is built.
+  decision when it is built. *Update (protostar-cli#166, 2026-12-13):* the owner decided a session may be
+  deleted for good (CLI ADR 0002, question 1). The rows go first, in one transaction with a marker that keeps
+  only the session's key; the chunk blobs are deleted after the commit, and any that fail to delete (or that
+  an append in flight wrote) are left to the orphan sweep. Copies in earlier backups of the store or the
+  database are not touched.
 
 ## Options considered
 

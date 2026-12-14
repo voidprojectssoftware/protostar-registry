@@ -63,13 +63,15 @@ take.
 | Machine | Works? |
 |---|---|
 | Linux on x86-64 (amd64) with Docker Engine | Yes. This is what the pages are written for and tested on. |
+| Linux on arm64 (Raspberry Pi 4 or 5, Graviton, Ampere) with Docker Engine | Expected to, with a release newer than v0.7.0: every image after v0.7.0 is published for arm64 too, and CI starts the arm64 image with Postgres and the object store on an arm64 machine. Not yet tested on a Raspberry Pi. |
 | Windows 10 or 11 with Docker Desktop (WSL 2 backend) | Expected to, not yet tested. Run the commands in a WSL 2 shell (Ubuntu, for example), not PowerShell. |
 | macOS on Intel with Docker Desktop | Expected to, not yet tested: it is the same amd64 image. |
-| macOS on Apple Silicon with Docker Desktop | Expected to under emulation, not yet tested: the registry image is published for `linux/amd64` only, so Docker Desktop runs it through Rosetta or QEMU and prints a platform warning. It is slower to start; Postgres and the object store run natively. |
-| Linux on arm64 (Raspberry Pi, Graviton, Ampere) | Only with amd64 emulation installed (QEMU binfmt); without it the registry container fails with `exec format error`. |
+| macOS on Apple Silicon with Docker Desktop | Expected to, not yet tested: Docker pulls the arm64 image of a release newer than v0.7.0 and runs it natively. |
 
-A native `linux/arm64` image is tracked in
-[#117](https://github.com/voidprojectssoftware/protostar-registry/issues/117). The machine needs no .NET; the
+The registry image is published for `linux/amd64` and `linux/arm64`, and Docker picks the one that matches the
+machine. Releases up to and including v0.7.0 are `linux/amd64` only: an arm64 machine runs those under emulation
+(Docker Desktop, with a platform warning) or, on Linux without QEMU binfmt installed, not at all
+(`exec format error`). So on arm64, set `TAG` to the newest release, not the `v0.3.0` in the examples. The machine needs no .NET; the
 `protostar` CLI that connects to the registry runs on Linux, macOS and Windows.
 
 ## Which version to run

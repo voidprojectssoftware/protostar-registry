@@ -110,6 +110,15 @@ public sealed class Transcript : AggregateRoot
         };
     }
 
+    /// <summary>Deletes this session for good, returning the marker that keeps it from being backed up again.</summary>
+    /// <remarks>
+    /// Only a session can be deleted: its subagents go with it. The caller removes this transcript, its subagents and
+    /// their content, and saves the marker in the same transaction.
+    /// </remarks>
+    /// <exception cref="SubagentDeleteException">This transcript is a subagent.</exception>
+    public DeletedTranscript Delete(DateTimeOffset now) =>
+        Kind == TranscriptKind.Session ? DeletedTranscript.Of(this, now) : throw new SubagentDeleteException(ParentKey!.Value);
+
     /// <summary>Refreshes where the transcript lives and its metadata, for example when it is registered again.</summary>
     public void Describe(Guid machineId, string sourcePath, string? metadataJson, DateTimeOffset now)
     {
