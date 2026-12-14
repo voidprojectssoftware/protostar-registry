@@ -26,6 +26,12 @@ public static class MemoryEndpoints
         {{MemoryFileSizePolicy.MaxBytes / 1024}} KiB (problem `type` `{{MemoryProblemTypes.FileTooLarge}}`, status 413).
         A `400` with problem `type` `{{SessionProblemTypes.UnknownMachine}}` means `machineId` is not registered:
         register it with `PUT /v1/machines/{machineId}` and retry.
+
+        Memory whose checkout the client cannot place is sent with `harnessFolder` (`harness` and `name`, the harness's own
+        name for the memory folder) instead of `project`, and is filed under that folder's stand-in project on this machine,
+        named `<name> (folder not found)`. Sent with both, the folder is placed: the stand-in's files move to the project
+        the facts resolve to (a path that project already has keeps every version of both in one file), this machine's
+        copies are filed under the checkout, and the stand-in is deleted (ADR 0008).
         """;
 
     private static readonly string ContentDescription =
@@ -145,7 +151,7 @@ public static class MemoryEndpoints
             .AllowReadOnlyTokens()
             .WithName("ListMemoryProjects")
             .WithSummary("List my projects that have memory")
-            .WithDescription("One row per project with backed-up memory, most recently changed first.")
+            .WithDescription("One row per project with backed-up memory, most recently changed first. `standIn` marks the stand-in for a memory folder nobody could place (ADR 0008), which has no checkout to pull into.")
             .Produces<MemoryProjectResponse[]>();
         memory.MapGet("/{projectId:guid}", ListFilesAsync)
             .AllowReadOnlyTokens()
@@ -364,9 +370,10 @@ public sealed record MemoryPulledOutcomeResponse(string Path, MemoryPulledChange
 /// <param name="Versions">How many versions across them.</param>
 /// <param name="Machines">How many machines hold or held memory for it: those that backed it up, and those that recorded a pull.</param>
 /// <param name="UpdatedAt">When any of its files last changed.</param>
-public sealed record MemoryProjectResponse(Guid ProjectId, string ProjectName, int Files, int Versions, int Machines, DateTimeOffset UpdatedAt)
+/// <param name="StandIn">Whether it is the stand-in for a memory folder nobody could place (ADR 0008), so no machine has a checkout to pull it into.</param>
+public sealed record MemoryProjectResponse(Guid ProjectId, string ProjectName, int Files, int Versions, int Machines, DateTimeOffset UpdatedAt, bool StandIn)
 {
-    internal static MemoryProjectResponse From(MemoryProjectSummary s) => new(s.ProjectId, s.ProjectName, s.Files, s.Versions, s.Machines, s.UpdatedAt);
+    internal static MemoryProjectResponse From(MemoryProjectSummary s) => new(s.ProjectId, s.ProjectName, s.Files, s.Versions, s.Machines, s.UpdatedAt, s.StandIn);
 }
 
 /// <summary>A project's memory files, by path.</summary>

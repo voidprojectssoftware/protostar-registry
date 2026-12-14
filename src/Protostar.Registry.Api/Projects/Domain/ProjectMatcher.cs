@@ -18,6 +18,9 @@ public enum ProjectRecognition
     /// <summary>By its machine and folder.</summary>
     Folder,
 
+    /// <summary>A harness memory folder nobody can place, by its stand-in's key (ADR 0008).</summary>
+    HarnessFolder,
+
     /// <summary>Nothing matched; a new project is (or would be) created.</summary>
     New,
 }
@@ -30,7 +33,8 @@ public sealed record ProjectMatch(Guid? ProjectId, ProjectRecognition Recognised
 /// <summary>Decides which project a <see cref="ProjectIdentity"/> belongs to, from the keys already attached.</summary>
 /// <remarks>
 /// <para>
-/// Order, first match wins: a link the user made from this machine and folder; the root commit; a recorded root of this checkout that is attached to a project this
+/// A harness memory folder nobody can place (<see cref="ProjectIdentity.HarnessFolderKey"/>) matches only its own stand-in's
+/// key, or is new (ADR 0008). For any directory, the order, first match wins: a link the user made from this machine and folder; the root commit; a recorded root of this checkout that is attached to a project this
 /// same machine-and-folder is already filed under (the first-parent root moved, ADR 0002's trap); for a shallow
 /// clone, a remote (<c>origin</c> first); the machine and folder; otherwise a new project.
 /// </para>
@@ -44,6 +48,9 @@ public static class ProjectMatcher
     /// <summary>Every key that could match <paramref name="identity"/>; look these up, then call <see cref="Match"/>.</summary>
     public static IReadOnlyList<(ProjectKeyKind Kind, string Key)> CandidateKeys(ProjectIdentity identity)
     {
+        if (identity.HarnessFolderKey is { } standIn)
+            return [(ProjectKeyKind.HarnessFolder, standIn)];
+
         var keys = new List<(ProjectKeyKind, string)> { (ProjectKeyKind.Link, identity.FolderKey) };
         if (identity.RootCommit is { } root)
         {
@@ -65,6 +72,13 @@ public static class ProjectMatcher
     public static ProjectMatch Match(ProjectIdentity identity, IReadOnlyCollection<ProjectKey> known, IReadOnlyCollection<Guid> folderProjects)
     {
         Guid? Find(ProjectKeyKind kind, string key) => known.FirstOrDefault(k => k.Kind == kind && k.Key == key)?.ProjectId;
+
+        if (identity.HarnessFolderKey is { } standIn)
+        {
+            return Find(ProjectKeyKind.HarnessFolder, standIn) is { } byHarnessFolder
+                ? new ProjectMatch(byHarnessFolder, ProjectRecognition.HarnessFolder)
+                : new ProjectMatch(null, ProjectRecognition.New);
+        }
 
         if (Find(ProjectKeyKind.Link, identity.FolderKey) is { } linked)
             return new ProjectMatch(linked, ProjectRecognition.Link);
@@ -108,6 +122,8 @@ public static class ProjectMatcher
     {
         if (recognisedBy == ProjectRecognition.Link)
             return [];
+        if (identity.HarnessFolderKey is { } standIn)
+            return [(ProjectKeyKind.HarnessFolder, standIn)];
         if (identity.RootCommit is { } root)
             return [(ProjectKeyKind.RootCommit, root), .. identity.Remotes.Select(r => (ProjectKeyKind.Remote, r))];
         return recognisedBy == ProjectRecognition.Remote ? [] : [(ProjectKeyKind.Folder, identity.FolderKey)];

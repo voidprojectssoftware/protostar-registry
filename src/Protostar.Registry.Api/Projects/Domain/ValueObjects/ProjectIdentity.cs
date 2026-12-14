@@ -69,6 +69,22 @@ public sealed record ProjectIdentity
         };
     }
 
+    /// <summary>The key of a harness memory folder nobody can place, for its stand-in project (ADR 0008); <c>null</c> for any directory.</summary>
+    /// <remarks>An identity with it matches by it alone: no link, root commit or folder key can apply to a folder with no known path.</remarks>
+    public string? HarnessFolderKey { get; private init; }
+
+    /// <summary>The identity of a harness memory folder on <paramref name="machineId"/> whose checkout nobody can place (ADR 0008).</summary>
+    /// <remarks>
+    /// <see cref="Folder"/> is the folder's name as the harness wrote it, which is what a memory copy is filed by until the
+    /// folder is placed. <see cref="FolderKey"/> is empty: there is no directory to link.
+    /// </remarks>
+    public static ProjectIdentity ForHarnessFolder(Guid machineId, HarnessFolder folder) => new()
+    {
+        HarnessFolderKey = folder.KeyOn(machineId),
+        Folder = folder.Name,
+        Name = folder.DisplayName,
+    };
+
     /// <summary>The identity of a working directory known only by its path, as for transcripts backed up before clients sent facts.</summary>
     public static ProjectIdentity FromFolder(Guid machineId, string folder) => new()
     {

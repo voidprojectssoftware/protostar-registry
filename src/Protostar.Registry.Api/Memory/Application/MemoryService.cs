@@ -30,7 +30,8 @@ public static class MemoryLimits
 /// <remarks>
 /// Every operation is scoped to <c>ownerId</c>. A push names its project by facts, which resolve through the same
 /// <see cref="ProjectService"/> matching that files sessions, so a folder's memory and its sessions always share a
-/// project (ADR 0002).
+/// project (ADR 0002). A folder nobody can place names its harness folder instead, and is filed under that folder's
+/// stand-in project until a push names both, which moves it to the real one (ADR 0008).
 /// </remarks>
 public sealed class MemoryService
 {
@@ -53,9 +54,13 @@ public sealed class MemoryService
     public async Task<MemoryResult<MemoryPushResult>> PushAsync(RegistryCaller caller, MemoryPushRequest request, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
-        if (request.Project is null)
-            return MemoryResult<MemoryPushResult>.Invalid("project is required: the facts of the folder the memory belongs to.");
-        if (request.Project.Problem() is { } badFacts)
+        HarnessFolder? harnessFolder = null;
+        if (request.HarnessFolder is { } named && !HarnessFolder.TryCreate(named.Harness, named.Name, out harnessFolder))
+            return MemoryResult<MemoryPushResult>.Invalid(
+                $"harnessFolder needs a harness id of lowercase letters, digits and dashes, and one folder name of at most {HarnessFolder.MaxNameLength} characters.");
+        if (request.Project is null && harnessFolder is null)
+            return MemoryResult<MemoryPushResult>.Invalid("project is required: the facts of the folder the memory belongs to, or harnessFolder when nobody can place it.");
+        if (request.Project?.Problem() is { } badFacts)
             return MemoryResult<MemoryPushResult>.Invalid(badFacts);
 
         var files = request.Files ?? [];
@@ -81,14 +86,22 @@ public sealed class MemoryService
         if (!await _db.Machines.AnyAsync(m => m.OwnerId == ownerId && m.Id == request.MachineId, cancellationToken))
             return MemoryResult<MemoryPushResult>.UnknownMachine($"Machine {request.MachineId} is not registered. Register it with PUT /v1/machines/{{machineId}} first.");
 
-        // Resolve first: resolution saves any new project and may reset the change tracker on a race.
-        var identity = ProjectIdentity.From(request.MachineId, request.Project);
+        // Resolve first: resolution saves any new project and may reset the change tracker on a race. Facts win over a harness
+        // folder: with both, the folder is placed now, and its stand-in, if it has one, is replaced (ADR 0008).
+        var standIn = harnessFolder is null ? null : ProjectIdentity.ForHarnessFolder(request.MachineId, harnessFolder);
+        var identity = request.Project is null ? standIn! : ProjectIdentity.From(request.MachineId, request.Project);
         var project = await _projects.ResolveAsync(ownerId, identity, cancellationToken);
+        var placed = request.Project is not null && standIn is not null;
+        if (placed)
+            await _projects.ReplaceStandInAsync(ownerId, standIn!, project.ProjectId, cancellationToken);
         var sent = files.Zip(paths).Select(p => (Path: p.Second, Content: p.First.Content!, p.First.BaseVersion)).ToList();
         var gone = paths.Skip(files.Count).ToList();
 
         for (var attempt = 1; ; attempt++)
         {
+            // Every time, not only when a stand-in was replaced just now: a push that failed after the replace is sent again.
+            if (placed)
+                await RefileStandInCopiesAsync(ownerId, project.ProjectId, request.MachineId, standIn!.Folder, identity.Folder, cancellationToken);
             var outcomes = await ApplyAsync(ownerId, project.ProjectId, request.MachineId, identity.Folder, sent, gone, cancellationToken);
             try
             {
@@ -294,6 +307,18 @@ public sealed class MemoryService
         }
     }
 
+    // The copies a stand-in's files brought along are filed by the harness folder's name; they belong to the checkout now.
+    private async Task RefileStandInCopiesAsync(Guid ownerId, Guid projectId, Guid machineId, string harnessFolder, string folder, CancellationToken cancellationToken)
+    {
+        var files = await _db.MemoryFiles
+            .Include(f => f.Versions)
+            .Include(f => f.Copies)
+            .Where(f => f.OwnerId == ownerId && f.ProjectId == projectId && f.Copies.Any(c => c.MachineId == machineId && c.Folder == harnessFolder))
+            .ToListAsync(cancellationToken);
+        foreach (var file in files)
+            file.RefileCopy(machineId, harnessFolder, folder);
+    }
+
     private async Task<List<MemoryFileOutcome>> ApplyAsync(
         Guid ownerId, Guid projectId, Guid machineId, string folder,
         IReadOnlyList<(RelativePath Path, byte[] Content, int? BaseVersion)> sent, IReadOnlyList<RelativePath> gone, CancellationToken cancellationToken)
@@ -345,7 +370,8 @@ public sealed class MemoryService
         var ids = groups.Select(g => g.ProjectId).ToList();
         var names = await _db.Projects.AsNoTracking()
             .Where(p => ids.Contains(p.Id))
-            .ToDictionaryAsync(p => p.Id, p => p.Name, cancellationToken);
+            .Select(p => new { p.Id, p.Name, StandIn = p.Keys.Any() && p.Keys.All(k => k.Kind == ProjectKeyKind.HarnessFolder) })
+            .ToDictionaryAsync(p => p.Id, cancellationToken);
         var machines = await _db.MemoryFiles.AsNoTracking()
             .Where(f => f.OwnerId == ownerId)
             .SelectMany(f => f.Copies.Select(c => new { f.ProjectId, c.MachineId }))
@@ -354,8 +380,8 @@ public sealed class MemoryService
 
         return groups
             .Select(g => new MemoryProjectSummary(
-                g.ProjectId, names.GetValueOrDefault(g.ProjectId) ?? "", g.Files, g.Versions,
-                machines.Count(m => m.ProjectId == g.ProjectId), g.UpdatedAt))
+                g.ProjectId, names.GetValueOrDefault(g.ProjectId)?.Name ?? "", g.Files, g.Versions,
+                machines.Count(m => m.ProjectId == g.ProjectId), g.UpdatedAt, names.GetValueOrDefault(g.ProjectId)?.StandIn ?? false))
             .OrderByDescending(s => s.UpdatedAt)
             .ToList();
     }
@@ -515,7 +541,18 @@ public sealed class MemoryService
 /// <param name="Project">The facts of the folder the memory belongs to, as for sessions.</param>
 /// <param name="Files">Files whose content changed or is new, with their content.</param>
 /// <param name="Deleted">Paths of files deleted in the folder since they were backed up.</param>
-public sealed record MemoryPushRequest(Guid MachineId, ProjectFacts? Project, IReadOnlyList<MemoryFileUpload>? Files, IReadOnlyList<string>? Deleted);
+/// <param name="HarnessFolder">
+/// The harness's own name for the memory folder (ADR 0008). Alone, for memory nobody can place: it is filed under that
+/// folder's stand-in project on this machine. With <paramref name="Project"/>, the folder is placed now, and a stand-in it had
+/// is replaced by the project the facts resolve to, its memory moving there first.
+/// </param>
+public sealed record MemoryPushRequest(
+    Guid MachineId, ProjectFacts? Project, IReadOnlyList<MemoryFileUpload>? Files, IReadOnlyList<string>? Deleted, MemoryHarnessFolder? HarnessFolder = null);
+
+/// <summary>A harness memory folder as a push names it.</summary>
+/// <param name="Harness">The harness id, for example <c>claude-code</c>.</param>
+/// <param name="Name">The folder's name in the harness's projects folder, as the harness wrote it, for example <c>-home-me-src-zoe</c>.</param>
+public sealed record MemoryHarnessFolder(string? Harness, string? Name);
 
 /// <summary>One file of a memory push.</summary>
 /// <param name="Path">Its path within the memory folder, with <c>/</c> separators.</param>
@@ -570,7 +607,8 @@ public sealed record MemoryPushResult(Guid ProjectId, string ProjectName, string
 public sealed record MemoryFileOutcome(string Path, MemoryFileChange Change, int? Version);
 
 /// <summary>A project that has memory.</summary>
-public sealed record MemoryProjectSummary(Guid ProjectId, string ProjectName, int Files, int Versions, int Machines, DateTimeOffset UpdatedAt);
+/// <param name="StandIn">Whether it is the stand-in for a harness memory folder nobody could place (ADR 0008): it has no checkout anywhere.</param>
+public sealed record MemoryProjectSummary(Guid ProjectId, string ProjectName, int Files, int Versions, int Machines, DateTimeOffset UpdatedAt, bool StandIn);
 
 /// <summary>A project's memory files.</summary>
 public sealed record MemoryProjectFiles(Guid ProjectId, string ProjectName, IReadOnlyList<MemoryFileView> Files);

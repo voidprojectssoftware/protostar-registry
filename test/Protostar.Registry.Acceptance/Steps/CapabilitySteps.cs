@@ -62,6 +62,7 @@ public sealed class CapabilitySteps
             ["session-delete"] = UseSessionDeleteAsync,
             ["memory-delete"] = UseMemoryDeleteAsync,
             ["config-snapshots"] = UseConfigSnapshotsAsync,
+            ["memory-stand-in"] = UseMemoryStandInAsync,
         };
     }
 
@@ -475,6 +476,25 @@ public sealed class CapabilitySteps
         var files = (await user.GetJsonAsync($"/v1/memory/{projectId}"))["files"]!.AsArray();
         Assert.NotNull(files.Single(f => f!["path"]!.GetValue<string>() == "notes.md")!["deletedAt"]);
         Assert.True(files.Single(f => f!["path"]!.GetValue<string>() == "secret.md")!["erased"]!.GetValue<bool>());
+    }
+
+    private static async Task UseMemoryStandInAsync(RegistryUser user)
+    {
+        var machineId = await user.EnsureMachineAsync();
+        var harnessFolder = new { harness = "claude-code", name = "-home-alice-gone" };
+        var standIn = await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/memory", new
+        {
+            machineId, harnessFolder, files = new[] { new { path = "MEMORY.md", content = Encoding.UTF8.GetBytes("index") } },
+        }), HttpStatusCode.OK);
+        Assert.Equal("home-alice-gone (folder not found)", standIn["projectName"]!.GetValue<string>());
+
+        var placed = await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/memory", new
+        {
+            machineId, harnessFolder, project = RegistryUser.GitFolder("/home/alice/gone", RegistryUser.NewCommit()),
+            files = new[] { new { path = "MEMORY.md", content = Encoding.UTF8.GetBytes("index") } },
+        }), HttpStatusCode.OK);
+        Assert.Equal(("unchanged", 1), (placed["files"]![0]!["change"]!.GetValue<string>(), placed["files"]![0]!["version"]!.GetValue<int>()));
+        Assert.DoesNotContain((await user.GetJsonAsync("/v1/memory")).AsArray(), p => p!["projectId"]!.GetValue<Guid>() == standIn["projectId"]!.GetValue<Guid>());
     }
 
     private async Task UseAccessTokensAsync(RegistryUser user)

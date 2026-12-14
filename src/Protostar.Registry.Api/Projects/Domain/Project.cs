@@ -18,6 +18,10 @@ public enum ProjectKeyKind
 
     /// <summary>A folder on one machine the user linked to this project. Wins over every other key.</summary>
     Link,
+
+    /// <summary>A harness's memory folder on one machine whose checkout nobody can place (<c>&lt;machine id&gt;:&lt;harness&gt;:&lt;folder name&gt;</c>), ADR 0008.</summary>
+    /// <remarks>Only a stand-in carries one, and only until a push resolves the folder to its real project.</remarks>
+    HarnessFolder,
 }
 
 /// <summary>A project: the one identity sessions, memory and search share for "the same project", on every machine.</summary>
@@ -90,8 +94,9 @@ public sealed class Project : AggregateRoot
         RaiseDomainEvent(new ProjectReplaced(OwnerId, Id, replacementId));
     }
 
-    /// <summary>Whether every key is a folder key: nothing a git repo or the user attached, so an empty one can go.</summary>
-    public bool StandsOnlyForFolders => _keys.All(k => k.Kind == ProjectKeyKind.Folder);
+    /// <summary>Whether every key is a folder key or a harness folder key: nothing a git repo or the user attached, so an empty one can go.</summary>
+    /// <remarks>A harness folder's stand-in (ADR 0008) counts, so its memory follows it to the project that replaces it.</remarks>
+    public bool StandsOnlyForFolders => _keys.All(k => k.Kind is ProjectKeyKind.Folder or ProjectKeyKind.HarnessFolder);
 
     /// <summary>Whether every key is the folder <paramref name="folderKey"/>'s own (its machine-and-folder key or its link), so the project is that folder's alone.</summary>
     /// <remarks>
@@ -150,7 +155,7 @@ public sealed class ProjectKey
 
     public ProjectKeyKind Kind { get; private set; }
 
-    /// <summary>A commit hash, a normalised remote, or <c>&lt;machine id&gt;:&lt;path&gt;</c>, by <see cref="Kind"/>.</summary>
+    /// <summary>A commit hash, a normalised remote, <c>&lt;machine id&gt;:&lt;path&gt;</c> or <c>&lt;machine id&gt;:&lt;harness&gt;:&lt;folder name&gt;</c>, by <see cref="Kind"/>.</summary>
     public string Key { get; private set; } = default!;
 
     public DateTimeOffset CreatedAt { get; private set; }
