@@ -1,5 +1,6 @@
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Projects;
@@ -99,6 +100,49 @@ public sealed class AgentQueryService
         return new AgentVersionContent(
             agent.Name, agent.ProjectId, found.VersionNumber, found.Description, found.Path.Value, found.ContentHash.Value, found.CreatedAt,
             redacted, content.LongLength, content);
+    }
+
+    /// <summary>
+    /// The history of the caller's agent named <paramref name="name"/>, newest first, or of the agent deleted under that name;
+    /// <c>null</c> when the caller has neither.
+    /// </summary>
+    /// <param name="caller">The caller; only their agents are visible.</param>
+    /// <param name="projectId">The agent's project; <c>null</c> for the personal agent of that name.</param>
+    /// <param name="name">The agent's exact name, or the name it was deleted under.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    /// <remarks>The read <see cref="Skills.SkillQueryService.GetHistoryAsync"/> is for skills; <see cref="VersionHistory"/> says what a history holds.</remarks>
+    public async Task<ItemHistory?> GetHistoryAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
+    {
+        var creatorId = caller.UserId;
+        var agentId = await _db.Agents.AsNoTracking()
+            .Where(a => a.CreatorId == creatorId && a.ProjectId == projectId && a.Name == name)
+            .Select(a => (Guid?)a.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        var tombstones = _db.AgentTombstones.AsNoTracking().Where(t => t.CreatorId == creatorId && t.ProjectId == projectId);
+
+        if (agentId is { } id)
+        {
+            var versions = await _db.AgentVersions.AsNoTracking()
+                .Where(v => v.AgentId == id)
+                .Select(v => new { v.VersionNumber, v.CreatedAt, v.ContentHash, v.PushedFromMachineId })
+                .ToListAsync(cancellationToken);
+            var renamedFrom = await tombstones.Where(t => t.RenamedTo == name)
+                .Select(t => new RemovedName(t.Name, t.LastVersion, t.RemovedAt))
+                .ToListAsync(cancellationToken);
+            var entries = VersionHistory.OfLive(
+                name, versions.Select(v => new PushedVersion(v.VersionNumber, v.CreatedAt, v.ContentHash.Value, v.PushedFromMachineId)), renamedFrom);
+            return new ItemHistory(name, projectId, Deleted: false, entries, await ItemHistory.MachineNamesAsync(_db, creatorId, entries, cancellationToken));
+        }
+
+        var deleted = await tombstones.Where(t => t.Name == name && t.RenamedTo == null)
+            .Select(t => new { t.Name, t.LastVersion, t.RemovedAt, t.Versions })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (deleted is null)
+            return null;
+
+        var kept = VersionHistory.OfDeleted(
+            new RemovedName(deleted.Name, deleted.LastVersion, deleted.RemovedAt), deleted.Versions.Select(v => (v.Number, v.ContentHash)));
+        return new ItemHistory(name, projectId, Deleted: true, kept, new Dictionary<Guid, string>());
     }
 
     /// <summary>One of the caller's agents found by name as an agent asks for it, with its file redacted, or why it was not found.</summary>

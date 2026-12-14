@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Projects;
@@ -125,6 +126,49 @@ public sealed class SkillQueryService
             .ToList();
 
         return new SkillVersionContent(skill.Name, skill.ProjectId, found.VersionNumber, found.Description, found.ContentHash.Value, found.CreatedAt, files, redacted);
+    }
+
+    /// <summary>
+    /// The history of the caller's skill named <paramref name="name"/>, newest first, or of the skill deleted under that name;
+    /// <c>null</c> when the caller has neither.
+    /// </summary>
+    /// <param name="caller">The caller; only their skills are visible.</param>
+    /// <param name="projectId">The skill's project; <c>null</c> for the global skill of that name.</param>
+    /// <param name="name">The skill's exact name, or the name it was deleted under.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    /// <remarks>What a history holds, and what it cannot, is <see cref="VersionHistory"/>'s to say.</remarks>
+    public async Task<ItemHistory?> GetHistoryAsync(RegistryCaller caller, Guid? projectId, string name, CancellationToken cancellationToken)
+    {
+        var creatorId = caller.UserId;
+        var skillId = await _db.Skills.AsNoTracking()
+            .Where(s => s.CreatorId == creatorId && s.ProjectId == projectId && s.Name == name)
+            .Select(s => (Guid?)s.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        var tombstones = _db.SkillTombstones.AsNoTracking().Where(t => t.CreatorId == creatorId && t.ProjectId == projectId);
+
+        if (skillId is { } id)
+        {
+            var versions = await _db.SkillVersions.AsNoTracking()
+                .Where(v => v.SkillId == id)
+                .Select(v => new { v.VersionNumber, v.CreatedAt, v.ContentHash, v.PushedFromMachineId })
+                .ToListAsync(cancellationToken);
+            var renamedFrom = await tombstones.Where(t => t.RenamedTo == name)
+                .Select(t => new RemovedName(t.Name, t.LastVersion, t.RemovedAt))
+                .ToListAsync(cancellationToken);
+            var entries = VersionHistory.OfLive(
+                name, versions.Select(v => new PushedVersion(v.VersionNumber, v.CreatedAt, v.ContentHash.Value, v.PushedFromMachineId)), renamedFrom);
+            return new ItemHistory(name, projectId, Deleted: false, entries, await ItemHistory.MachineNamesAsync(_db, creatorId, entries, cancellationToken));
+        }
+
+        var deleted = await tombstones.Where(t => t.Name == name && t.RenamedTo == null)
+            .Select(t => new { t.Name, t.LastVersion, t.RemovedAt, t.Versions })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (deleted is null)
+            return null;
+
+        var kept = VersionHistory.OfDeleted(
+            new RemovedName(deleted.Name, deleted.LastVersion, deleted.RemovedAt), deleted.Versions.Select(v => (v.Number, v.ContentHash)));
+        return new ItemHistory(name, projectId, Deleted: true, kept, new Dictionary<Guid, string>());
     }
 
     /// <summary>The caller's skills, of every project or of the one <paramref name="project"/> names (its name or id, or text in its name or origin).</summary>

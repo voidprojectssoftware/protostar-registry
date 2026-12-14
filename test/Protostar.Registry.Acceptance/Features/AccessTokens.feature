@@ -46,6 +46,7 @@ Feature: A container signs in with an access token
       | GET    | /v1/agents/{name}/content                    | read      |
       | GET    | /v1/agents/{name}/delete-preview             | read      |
       | POST   | /v1/agents/{name}/rename                     | write     |
+      | GET    | /v1/agents/{name}/versions                   | read      |
       | GET    | /v1/clusters                                 | read      |
       | POST   | /v1/clusters                                 | write     |
       | DELETE | /v1/clusters/{name}                          | write     |
@@ -87,6 +88,7 @@ Feature: A container signs in with an access token
       | GET    | /v1/skills/{name}/delete-preview             | read      |
       | GET    | /v1/skills/{name}/files                      | read      |
       | POST   | /v1/skills/{name}/rename                     | write     |
+      | GET    | /v1/skills/{name}/versions                   | read      |
       | GET    | /v1/snapshots                                | read      |
       | POST   | /v1/snapshots                                | write     |
       | POST   | /v1/snapshots/diff                           | read      |

@@ -126,6 +126,23 @@ public static class SkillEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        group.MapGet("/{name}/versions", GetVersionsAsync)
+            .AllowReadOnlyTokens()
+            .WithName("ListSkillVersions")
+            .WithSummary("List a skill's versions")
+            .WithDescription(
+                "Lists the versions of the caller's skill, newest first, with what each entry did in `change`: `created` (the first " +
+                "version), `edited`, `renamed` (from `from` to `to`; the skill keeps its versions, so `version` is the one current then) or " +
+                "`deleted`. A version has `version`, `at` (its push time), `contentHash` (as the list reports it) and `machine` (`id`, and " +
+                "`name` when it is one of the caller's registered machines; null when the pushing client did not say). Omit `projectId` " +
+                "for the global skill of that name. Every version with `contentAvailable` can be downloaded by its number. For a name deleted " +
+                "and not taken since, `deleted` is true and the history is what the registry kept: the delete, then each version's number " +
+                "and content hash with no time, machine or content. Renames are read from the names remembered in `removed`, so a name " +
+                "another skill has taken since is no longer listed. 404 when the caller has no skill of that name and never deleted one.")
+            .Produces<VersionHistoryResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         group.MapPost("/{name}/rename", RenameAsync)
             .WithName("RenameSkill")
             .WithSummary("Rename a skill")
@@ -272,6 +289,27 @@ public static class SkillEndpoints
             content.PushedAt,
             content.Files.Select(f => new SkillFileResponse(f.Path, f.Size, f.Sha256, f.Content, f.Binary)).ToArray(),
             content.Redacted));
+    }
+
+    /// <summary>Lists the versions of the caller's skill, or of the one deleted under that name.</summary>
+    private static async Task<IResult> GetVersionsAsync(
+        string name,
+        [FromQuery] Guid? projectId,
+        ClaimsPrincipal user,
+        SkillQueryService queries,
+        CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var history = await queries.GetHistoryAsync(caller, projectId, name, cancellationToken);
+        if (history is null)
+        {
+            var skill = projectId is { } p ? $"skill '{name}' in project {p}" : $"global skill '{name}'";
+            return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: $"You have no {skill}.", type: SkillProblemTypes.UnknownSkill);
+        }
+
+        return Results.Ok(VersionHistoryResponse.From(history));
     }
 
     /// <summary>
