@@ -35,12 +35,12 @@ public sealed class RegistryScenario
     private static readonly Uri TestServerAddress = new("https://localhost");
 
     private readonly Dictionary<string, RegistryUser> _users = new(StringComparer.Ordinal);
-    private readonly string _bucket = "acceptance-" + Guid.NewGuid().ToString("N")[..20];
+    private readonly ScenarioObjectStore _objectStore = new();
     private RegistryFactory? _factory;
     private bool _databaseCreated;
 
-    /// <summary>This scenario's bucket on the shared object store.</summary>
-    public string Bucket => _bucket;
+    /// <summary>This scenario's bucket on the shared object store, when the run's provider is <c>s3</c> (<see cref="ScenarioObjectStore"/>).</summary>
+    public string Bucket => _objectStore.Bucket;
 
     /// <summary>This scenario's database on the shared server.</summary>
     public string Database { get; } = "acceptance_" + Guid.NewGuid().ToString("N");
@@ -99,7 +99,7 @@ public sealed class RegistryScenario
     {
         if (!_databaseCreated)
             await CreateDatabaseAsync();
-        _factory = new RegistryFactory(Database, _bucket, services, settings, kestrel);
+        _factory = new RegistryFactory(Database, _objectStore, services, settings, kestrel);
         _factory.StartServer();
     }
 
@@ -297,13 +297,14 @@ public sealed class RegistryScenario
     public RegistryUser User(string login) =>
         _users.TryGetValue(login, out var user) ? user : throw new InvalidOperationException($"{login} has not signed in in this scenario.");
 
-    /// <summary>Stops the registry and drops this scenario's database.</summary>
+    /// <summary>Stops the registry, drops this scenario's database and removes its blob folder, if it had one.</summary>
     public async Task DisposeAsync()
     {
         foreach (var user in _users.Values)
             user.Http.Dispose();
         if (_factory is not null)
             await _factory.DisposeAsync();
+        _objectStore.Remove();
         if (!_databaseCreated)
             return;
 

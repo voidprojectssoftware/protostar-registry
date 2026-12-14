@@ -1,3 +1,4 @@
+@object-store
 Feature: Reading a session never shows a secret's value
   As a developer reading back a session, or an agent reading it for me
   I want the secrets I pasted into it redacted in what I read

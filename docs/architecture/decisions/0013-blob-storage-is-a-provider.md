@@ -93,6 +93,11 @@ test. Native Azure Blob and GCS adapters are written only when someone cannot us
   put as the issue sketched, so `FileSystemBlobStore` stays a plain `IBlobStore` with no database behind it. Taking a
   folder on deliberately (blobs copied in from a bucket or a backup) is the operator command `adopt-object-store-folder`,
   not a setting, so it cannot be left on to wave through the next unmounted volume. Nothing changes for `s3`.
+- *Update (registry#207, 2026-12-14):* besides the contract suite, the acceptance features that touch blobs (tagged
+  `@object-store`: reading and deleting sessions, the orphan sweep, reprocessing) also run in CI with the whole registry
+  on the filesystem provider (`PROTOSTAR_ACCEPTANCE_OBJECT_STORE=filesystem`, job `filesystem-features`), and the
+  filesystem contract class runs on Windows (`filesystem-contract-windows`). Both are jobs beside `build-test`, not
+  steps in it, so they add no wall time.
 - The filesystem adapter's failures are .NET I/O exceptions (`FileNotFoundException` for a missing blob), where S3's
   are AWS SDK ones. No caller branches on either.
 

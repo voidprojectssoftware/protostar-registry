@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Protostar.Registry.Acceptance.Support;
 
-/// <summary>The real registry API, in process, configured as a production deployment against one scenario's database and bucket.</summary>
+/// <summary>The real registry API, in process, configured as a production deployment against one scenario's database and object store.</summary>
 /// <remarks>
 /// <para>
 /// The environment is <c>Production</c>, so the host takes the same path a deployment does: token certificates from PFX
@@ -38,17 +38,17 @@ namespace Protostar.Registry.Acceptance.Support;
 public sealed class RegistryFactory : WebApplicationFactory<Program>
 {
     private readonly string _database;
-    private readonly string _bucket;
+    private readonly ScenarioObjectStore _objectStore;
     private readonly Action<IServiceCollection>? _services;
     private readonly IReadOnlyDictionary<string, string> _settings;
 
     /// <param name="database">The scenario's database.</param>
-    /// <param name="bucket">The scenario's bucket.</param>
+    /// <param name="objectStore">The scenario's bucket or folder, on the run's provider (<see cref="ScenarioObjectStore"/>).</param>
     /// <param name="services">Test-only services a scenario adds to the host, such as a probe tool; <c>null</c> for none.</param>
     /// <param name="settings">Settings a scenario adds or overrides, such as <c>Database:Migrate</c>; <c>null</c> for none.</param>
     /// <param name="kestrel">Run on Kestrel over HTTPS on a loopback port instead of TestServer.</param>
     public RegistryFactory(
-        string database, string bucket, Action<IServiceCollection>? services = null, IReadOnlyDictionary<string, string>? settings = null,
+        string database, ScenarioObjectStore objectStore, Action<IServiceCollection>? services = null, IReadOnlyDictionary<string, string>? settings = null,
         bool kestrel = false)
     {
         if (kestrel)
@@ -58,7 +58,7 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
         }
 
         _database = database;
-        _bucket = bucket;
+        _objectStore = objectStore;
         _services = services;
         _settings = settings ?? new Dictionary<string, string>();
     }
@@ -78,10 +78,8 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
         var certificates = RegistryInfrastructure.Certificates;
         builder.UseEnvironment(Environments.Production);
         builder.UseSetting("ConnectionStrings:registrydb", RegistryInfrastructure.ConnectionString(_database));
-        builder.UseSetting("ObjectStore:ServiceUrl", RegistryInfrastructure.ObjectStoreUrl);
-        builder.UseSetting("ObjectStore:AccessKey", RegistryInfrastructure.AccessKey);
-        builder.UseSetting("ObjectStore:SecretKey", RegistryInfrastructure.SecretKey);
-        builder.UseSetting("ObjectStore:Bucket", _bucket);
+        foreach (var (key, value) in _objectStore.Settings())
+            builder.UseSetting(key, value);
         builder.UseSetting("ObjectStore:OrphanSweepEnabled", "false");
         builder.UseSetting("Reprocessing:Enabled", "false");
         builder.UseSetting("OpenIddict:SigningCertificate:Path", certificates.SigningPath);
