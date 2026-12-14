@@ -110,12 +110,14 @@ The entries, from Claude Code's files:
 | `settings/<top-level key>` | `~/.claude/settings.json` | One entry per top-level key, so `permissions` and `model` are compared and applied on their own. `hooks` and `env` are split further, below. |
 | `settings/env/<NAME>` | the settings `env` block | Name only, always held back (the 2026-12-10 rule, `EDITOR` included). |
 | `hooks/<event>/<matcher>` | the settings `hooks` block | One entry per event and matcher. **Protostar's own hooks are left out,** by the same test `install-hooks` uses to recognise them, so `setup` keeps managing them on each machine. |
-| `mcp/<name>` | the `mcpServers` object of `~/.claude.json` | Nothing else in that file. Every `env` value and every `headers` value is held back. A server that runs `protostar mcp` is left out, since `setup` registers it. |
+| `mcp/<name>` | the `mcpServers` object of `~/.claude.json` | Every `env` value and every `headers` value is held back. A server that runs `protostar mcp` is left out, since `setup` registers it. |
+| `mcp/<project id>/<name>` | `projects.<absolute folder>.mcpServers` of `~/.claude.json` (local scope, added by protostar-cli#229) | Keyed by the folder's registry project (ADR 0002), never its path, which differs between machines; the path is not sent. A folder the registry has no project for, or that is gone, is skipped and listed. Held back as `mcp/<name>`. Apply writes it with `claude mcp add-json --scope local` inside this machine's checkout of the project. |
 | `file/<path>` | under `~/.claude/` | `CLAUDE.md`, `keybindings.json`, every `commands/**/*.md`, every `output-styles/**/*.md`, and any file under `~/.claude/` that a hook command or the status line command names. Text is stored as bytes, with its executable bit. A command naming something outside `~/.claude/` is kept as a command; the file it names is not taken. |
 | `marketplace/<name>` | `~/.claude/plugins/known_marketplaces.json` | The `source` only. `installLocation` and `lastUpdated` are this machine's. A marketplace whose source is a local folder is kept, and flagged on apply. |
 | `plugin/<name>@<marketplace>` | `~/.claude/plugins/installed_plugins.json` | User-scope installs only, with the version for information. `installPath` is this machine's. Which plugins are enabled is already `settings/enabledPlugins`. |
 
-Never taken: the rest of `~/.claude.json`, `.credentials.json`, `settings.local.json`, `skills/` and `agents/` (their
+Never taken: the rest of `~/.claude.json` (of `projects`, only each folder's `mcpServers`), a repo's project-scope
+`.mcp.json` (git has it), `~/.claude/mcp.json` (Claude Code does not read it; see below), `.credentials.json`, `settings.local.json`, `skills/` and `agents/` (their
 own modules), `projects/`, `plugins/cache/`, history, sessions, caches and backups, and project-scope settings in
 repos. Keys sort, so two documents with the same entries are the same bytes and hash the same.
 
@@ -341,6 +343,20 @@ here. A `get_skill` MCP tool, matching `get_agent`, is a small gap worth a story
   rules are small and pure enough to extract without touching tables.
 - **A generic base aggregate for skills, agents and configurations.** Rejected above.
 - **Secrets detected only by the registry.** Rejected: the 2026-12-10 rule is that values are never sent.
+
+## Amendment 2026-12-13: local-scope MCP servers (protostar-cli#229)
+
+Building 4.1 showed that on the owner's machine every MCP server was local scope, under
+`projects.<absolute folder>.mcpServers` in `~/.claude.json`, so a snapshot of the top-level `mcpServers` alone backed up
+none of them. They are now entries `mcp/<project id>/<name>`, the id being the folder's registry project, because a
+project is the one identity the same checkout has on every machine. The CLI asks `POST /v1/projects/resolve` for each folder
+that has such servers and sends nothing if it cannot. The registry needs no change: `mcp/` is already the key prefix of
+`mcp-server` entries, and a server name holds no `/`, so `mcp/<name>` and `mcp/<project id>/<name>` never collide.
+
+`~/.claude/mcp.json` was also seen. Nothing in Claude Code writes or reads it: the installed Claude Code (2.1.341 to
+2.1.346) has no reference to that path, only to `~/.claude.json`, a project's `.mcp.json`, plugin `.mcp.json` files and
+`managed-mcp.json`. On the dev machine it is a file tracked in the owner's dotfiles repo checked out as `~/.claude`, so
+git already carries it between machines. It is not taken.
 
 ## Assumptions
 
