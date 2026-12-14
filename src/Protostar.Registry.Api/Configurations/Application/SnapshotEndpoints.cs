@@ -268,6 +268,9 @@ public static class ConfigurationProblemTypes
     /// <summary>A configuration push was based on a version of a configuration renamed since (409); carries <c>lastVersion</c> and <c>renamedTo</c>.</summary>
     public const string Renamed = "https://protostar.dev/problems/configuration-renamed";
 
+    /// <summary>A machine was named by a name several of the caller's machines with a snapshot have (409); carries <c>snapshots</c> to choose from by id.</summary>
+    public const string AmbiguousMachine = "https://protostar.dev/problems/ambiguous-machine";
+
     /// <summary>A rename named a configuration the caller already has (409).</summary>
     public const string NameTaken = "https://protostar.dev/problems/configuration-name-taken";
 }
