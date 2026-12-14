@@ -21,7 +21,7 @@ public sealed class TranscriptTests
     private static byte[] Lines(params string[] lines) => Encoding.UTF8.GetBytes(string.Concat(lines.Select(l => l + "\n")));
 
     private static TranscriptAppendOutcome Append(Transcript t, int revision, long offset, byte[] content) =>
-        t.Append(revision, offset, content, "blob", content.Length / 2, Machine, LineCountingParser.Instance, Now);
+        t.Append(revision, offset, content, "blob", ChunkEncoding.Zstd, content.Length / 2, Machine, LineCountingParser.Instance, Now);
 
     [Fact]
     public void A_new_transcript_is_empty_at_revision_one()
@@ -379,7 +379,7 @@ public sealed class TranscriptChunkAppendedTests
         var t = NewSession();
         var machine = Guid.NewGuid();
 
-        var chunk = t.Append(1, 0, Chunk, "blob", 10, machine, new ClaudeCodeTranscriptParser(), Now).Chunk!;
+        var chunk = t.Append(1, 0, Chunk, "blob", ChunkEncoding.Zstd, 10, machine, new ClaudeCodeTranscriptParser(), Now).Chunk!;
 
         var raised = Assert.IsType<TranscriptChunkAppended>(Assert.Single(t.DomainEvents));
         Assert.Equal(new TranscriptChunkAppended(t.OwnerId, t.Id, chunk.Id, true, machine, "find parentUuid ordering" + Environment.NewLine), raised);
@@ -389,9 +389,9 @@ public sealed class TranscriptChunkAppendedTests
     public void A_later_chunk_does_not_start_a_revision()
     {
         var t = NewSession();
-        t.Append(1, 0, Chunk, "blob", 10, Guid.NewGuid(), new ClaudeCodeTranscriptParser(), Now);
+        t.Append(1, 0, Chunk, "blob", ChunkEncoding.Zstd, 10, Guid.NewGuid(), new ClaudeCodeTranscriptParser(), Now);
 
-        t.Append(1, Chunk.Length, Chunk, "blob2", 10, Guid.NewGuid(), new ClaudeCodeTranscriptParser(), Now);
+        t.Append(1, Chunk.Length, Chunk, "blob2", ChunkEncoding.Zstd, 10, Guid.NewGuid(), new ClaudeCodeTranscriptParser(), Now);
 
         Assert.False(t.DomainEvents.OfType<TranscriptChunkAppended>().Last().StartsRevision);
     }
@@ -401,7 +401,7 @@ public sealed class TranscriptChunkAppendedTests
     {
         var t = NewSession();
 
-        t.Append(1, 5, Chunk, "blob", 10, Guid.NewGuid(), new ClaudeCodeTranscriptParser(), Now);
+        t.Append(1, 5, Chunk, "blob", ChunkEncoding.Zstd, 10, Guid.NewGuid(), new ClaudeCodeTranscriptParser(), Now);
 
         Assert.Empty(t.DomainEvents);
     }

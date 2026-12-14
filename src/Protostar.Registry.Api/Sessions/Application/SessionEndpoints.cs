@@ -22,7 +22,7 @@ public static class SessionEndpoints
         `offset` 0; earlier revisions are kept.
 
         The body is the raw bytes, at most 16 MiB uncompressed, and must end with a newline so every chunk
-        holds whole lines. Send `Content-Encoding: gzip` to upload it compressed, and `X-Content-SHA256`
+        holds whole lines. Send `Content-Encoding: gzip` or `Content-Encoding: zstd` to upload it compressed, and `X-Content-SHA256`
         (hex SHA-256 of the uncompressed bytes) to have the registry verify it.
 
         A `409` means the chunk was not at the current position, usually because an earlier upload partly
@@ -366,15 +366,14 @@ public static class SessionEndpoints
         [Description("The revision the chunk belongs to: the current one, or the current one + 1 to start over.")] int revision,
         [Description("Where the chunk starts: the current `length`, or 0 when starting a new revision.")] long offset,
         [Description("The registered machine sending the chunk.")] Guid machineId,
-        [FromHeader(Name = "Content-Encoding"), Description("`gzip` when the body is compressed.")] string? contentEncoding,
+        [FromHeader(Name = "Content-Encoding"), Description("`gzip` or `zstd` when the body is compressed; any other encoding is refused.")] string? contentEncoding,
         [FromHeader(Name = "X-Content-SHA256"), Description("Hex SHA-256 of the uncompressed chunk, to verify it arrived intact.")] string? contentSha256,
         HttpRequest request, ClaimsPrincipal user, TranscriptService service, CancellationToken cancellationToken)
     {
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var gzip = string.Equals(contentEncoding, "gzip", StringComparison.OrdinalIgnoreCase);
-        var result = await service.AppendAsync(caller, harness, key, revision, offset, machineId, request.Body, gzip, contentSha256, cancellationToken);
+        var result = await service.AppendAsync(caller, harness, key, revision, offset, machineId, request.Body, contentEncoding, contentSha256, cancellationToken);
         return result.Failure == TranscriptFailure.None ? Results.Ok(TranscriptPositionResponse.From(result.Value!)) : Failure(result);
     }
 
@@ -705,11 +704,15 @@ public sealed record TranscriptPositionProblem(string Title, int Status, int Rev
 /// Where the transcript was last registered from (ADR 0012): the machine's name and operating system then, the CLI and harness
 /// versions. It has no source: <paramref name="SourcePath"/> is the file's. Only the machine id is known for one registered before.
 /// </param>
+/// <param name="StoredBytes">
+/// What the current revision takes in the registry's object store, compressed; beside <paramref name="Length"/>, the raw bytes, it shows
+/// the saving (registry#201).
+/// </param>
 public sealed record TranscriptResponse(
     string Harness, string Key, TranscriptKind Kind, string? ParentKey, string? Title, string? FirstPrompt, Guid? ProjectId,
     string? Project, string? ProjectSubpath, string? WorkingDirectory, string? GitBranch, string? HarnessVersion, Guid MachineId, string? MachineName, string SourcePath,
     DateTimeOffset? StartedAt, DateTimeOffset? LastActivityAt, int UserMessages, int AssistantMessages, int Lines, long Length,
-    int Revision, int SubagentCount, Guid Id, Provenance? Provenance)
+    int Revision, int SubagentCount, Guid Id, Provenance? Provenance, long StoredBytes)
 {
     internal static TranscriptResponse From(TranscriptView view)
     {
@@ -719,7 +722,7 @@ public sealed record TranscriptResponse(
             t.Harness.Value, t.Key.Value, t.Kind, t.ParentKey?.Value, view.Title, view.FirstPrompt, t.ProjectId,
             view.ProjectName, t.ProjectSubpath, s.WorkingDirectory, s.GitBranch, s.HarnessVersion, t.MachineId, view.Machine?.Name, t.SourcePath, s.StartedAt, s.LastActivityAt,
             s.UserMessages, s.AssistantMessages, s.Lines, t.Length, t.Revision, view.SubagentCount, t.Id,
-            Common.Provenance.OrMachine(t.Provenance, t.MachineId));
+            Common.Provenance.OrMachine(t.Provenance, t.MachineId), view.StoredBytes);
     }
 }
 

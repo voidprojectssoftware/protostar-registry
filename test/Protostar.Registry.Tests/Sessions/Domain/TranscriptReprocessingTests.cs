@@ -23,7 +23,7 @@ public sealed class TranscriptReprocessingTests
     private static byte[] Lines(params string[] lines) => Encoding.UTF8.GetBytes(string.Concat(lines.Select(l => l + "\n")));
 
     private static void Append(Transcript t, int revision, long offset, byte[] content) =>
-        Assert.NotNull(t.Append(revision, offset, content, "blob", content.Length / 2, Machine, LineCountingParser.Instance, Now).Chunk);
+        Assert.NotNull(t.Append(revision, offset, content, "blob", ChunkEncoding.Zstd, content.Length / 2, Machine, LineCountingParser.Instance, Now).Chunk);
 
     [Fact]
     public void The_empty_summary_is_at_the_current_parser_version()

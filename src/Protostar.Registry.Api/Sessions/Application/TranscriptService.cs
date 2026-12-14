@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Buffers;
-using System.IO.Compression;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -192,20 +191,22 @@ public sealed class TranscriptService
 
     /// <summary>Appends one chunk to a registered transcript.</summary>
     /// <remarks>
-    /// <c>body</c> is the chunk, gzip-compressed when <c>gzip</c> is true. When <c>expectedSha256</c> is given,
+    /// <c>body</c> is the chunk, compressed as <c>contentEncoding</c> says: <c>gzip</c>, <c>zstd</c>, or none (or <c>identity</c>)
+    /// for raw bytes; any other encoding is refused. Whatever it arrived as, the chunk is stored as zstd
+    /// (<see cref="ChunkCodec"/>), keeping a zstd body's own bytes. When <c>expectedSha256</c> is given,
     /// the uncompressed chunk must hash to it. Only another append moving the position fails it as a mismatch; an
     /// update that leaves the position alone (a rebuilt summary from <see cref="TranscriptReprocessor"/>, a refiling)
     /// is retried against the updated row, so the chunk is never lost to it.
     /// </remarks>
     public async Task<TranscriptResult<Transcript>> AppendAsync(
         RegistryCaller caller, string harnessRaw, string keyRaw, int revision, long offset, Guid machineId,
-        Stream body, bool gzip, string? expectedSha256, CancellationToken cancellationToken)
+        Stream body, string? contentEncoding, string? expectedSha256, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<TranscriptService>();
         activity.Resource(ProtostarAttributes.ResourceKinds.Session).Caller(caller).Machine(machineId);
         try
         {
-            return Record(activity, await AppendCoreAsync(caller, harnessRaw, keyRaw, revision, offset, machineId, body, gzip, expectedSha256, cancellationToken));
+            return Record(activity, await AppendCoreAsync(caller, harnessRaw, keyRaw, revision, offset, machineId, body, contentEncoding, expectedSha256, cancellationToken));
         }
         catch (Exception exception)
         {
@@ -216,11 +217,13 @@ public sealed class TranscriptService
 
     private async Task<TranscriptResult<Transcript>> AppendCoreAsync(
         RegistryCaller caller, string harnessRaw, string keyRaw, int revision, long offset, Guid machineId,
-        Stream body, bool gzip, string? expectedSha256, CancellationToken cancellationToken)
+        Stream body, string? contentEncoding, string? expectedSha256, CancellationToken cancellationToken)
     {
         var ownerId = caller.UserId;
         if (!TryIdentify(harnessRaw, keyRaw, out var harness, out var key, out var invalid))
             return invalid!;
+        if (!TryReadBodyEncoding(contentEncoding, out var bodyEncoding))
+            return TranscriptResult<Transcript>.Invalid("Content-Encoding must be gzip or zstd, or absent for raw bytes.");
 
         var transcript = await FindAsync(ownerId, harness, key, cancellationToken);
         if (transcript is null)
@@ -238,7 +241,7 @@ public sealed class TranscriptService
         byte[] stored;
         try
         {
-            (raw, stored) = await ReadChunkAsync(body, gzip, cancellationToken);
+            (raw, stored) = await ReadChunkAsync(body, bodyEncoding, cancellationToken);
         }
         catch (InvalidDataException ex)
         {
@@ -255,10 +258,10 @@ public sealed class TranscriptService
             return TranscriptResult<Transcript>.Invalid("The chunk does not match its X-Content-SHA256 header; it was corrupted in transit.");
         }
 
-        var blobKey = $"{TranscriptChunk.BlobKeyPrefix}{ownerId:N}/{transcript.Id:N}/r{revision}/{offset:D16}-{Guid.NewGuid():N}.jsonl.gz";
+        var blobKey = $"{TranscriptChunk.BlobKeyPrefix}{ownerId:N}/{transcript.Id:N}/r{revision}/{offset:D16}-{Guid.NewGuid():N}{BlobExtension(ChunkCodec.WriteEncoding)}";
         var now = DateTimeOffset.UtcNow;
         var parser = TranscriptParsers.For(harness);
-        var outcome = transcript.Append(revision, offset, raw, blobKey, stored.Length, machineId, parser, now);
+        var outcome = transcript.Append(revision, offset, raw, blobKey, ChunkCodec.WriteEncoding, stored.Length, machineId, parser, now);
         if (outcome.Expected is not null)
             return TranscriptResult<Transcript>.Mismatch(transcript);
         if (outcome.Error is { } error)
@@ -288,7 +291,7 @@ public sealed class TranscriptService
                     await FindMachineAsync(ownerId, machineId, cancellationToken) is { } reloaded)
                 {
                     (transcript, machine) = (current, reloaded);
-                    outcome = transcript.Append(revision, offset, raw, blobKey, stored.Length, machineId, parser, now);
+                    outcome = transcript.Append(revision, offset, raw, blobKey, ChunkCodec.WriteEncoding, stored.Length, machineId, parser, now);
                     continue;
                 }
 
@@ -939,18 +942,13 @@ public sealed class TranscriptService
     {
         foreach (var chunk in chunks)
         {
-            using var compressed = new MemoryStream(chunk.StoredBytes);
-            await _blobs.CopyToAsync(chunk.BlobKey, compressed, cancellationToken);
-            compressed.Position = 0;
-            await using var gzip = new GZipStream(compressed, CompressionMode.Decompress);
+            using var raw = await ReadStoredChunkAsync(_blobs, chunk, cancellationToken);
             if (!redacted)
             {
-                await gzip.CopyToAsync(destination, cancellationToken);
+                await destination.WriteAsync(raw.GetBuffer().AsMemory(0, (int)raw.Length), cancellationToken);
                 continue;
             }
 
-            using var raw = new MemoryStream();
-            await gzip.CopyToAsync(raw, cancellationToken);
             var output = new ArrayBufferWriter<byte>((int)raw.Length);
             JsonLineRedactor.Redact(raw.GetBuffer().AsSpan(0, (int)raw.Length), output);
             await destination.WriteAsync(output.WrittenMemory, cancellationToken);
@@ -1032,52 +1030,74 @@ public sealed class TranscriptService
             .Where(p => p.OwnerId == ownerId && projectIds.Contains(p.Id))
             .ToDictionaryAsync(p => p.Id, p => p.Name, cancellationToken);
 
+        // What the current revision takes in the object store, beside its raw Length.
+        var transcriptIds = transcripts.Select(t => t.Id).ToList();
+        var storedBytes = await _db.TranscriptChunks.AsNoTracking()
+            .Where(c => transcriptIds.Contains(c.TranscriptId) && _db.Transcripts.Any(t => t.Id == c.TranscriptId && t.Revision == c.Revision))
+            .GroupBy(c => c.TranscriptId)
+            .Select(g => new { TranscriptId = g.Key, Bytes = g.Sum(c => (long)c.StoredBytes) })
+            .ToDictionaryAsync(g => g.TranscriptId, g => g.Bytes, cancellationToken);
+
         return transcripts.Select(t => new TranscriptView(
             t,
             machines.GetValueOrDefault(t.MachineId),
             t.ProjectId is { } project ? projectNames.GetValueOrDefault(project) : null,
-            subagentCounts.FirstOrDefault(c => c.Harness == t.Harness && c.ParentKey == t.Key)?.Count ?? 0)).ToList();
+            subagentCounts.FirstOrDefault(c => c.Harness == t.Harness && c.ParentKey == t.Key)?.Count ?? 0,
+            storedBytes.GetValueOrDefault(t.Id))).ToList();
     }
 
-    // Reads the body into memory, enforcing the chunk cap on the uncompressed size (so a small gzip body cannot
-    // expand without limit), and returns the raw bytes plus the gzip bytes to store.
-    private static async Task<(byte[] Raw, byte[] Stored)> ReadChunkAsync(Stream body, bool gzip, CancellationToken cancellationToken)
+    /// <summary>The uncompressed bytes of <paramref name="chunk"/>, read from the object store and decoded by its encoding.</summary>
+    /// <remarks>What every reader of stored chunks goes through: downloads, session history, reprocessing and search indexing.</remarks>
+    internal static async Task<MemoryStream> ReadStoredChunkAsync(IBlobStore blobs, TranscriptChunk chunk, CancellationToken cancellationToken)
+    {
+        using var stored = new MemoryStream(chunk.StoredBytes);
+        await blobs.CopyToAsync(chunk.BlobKey, stored, cancellationToken);
+        stored.Position = 0;
+        var raw = new MemoryStream(chunk.Length);
+        await ChunkCodec.DecompressAsync(stored, chunk.Encoding, raw, Transcript.MaxChunkBytes, cancellationToken);
+        return raw;
+    }
+
+    // The blob key's extension names the encoding for a person browsing the bucket; readers go by the chunk's column.
+    private static string BlobExtension(ChunkEncoding encoding) => encoding == ChunkEncoding.Zstd ? ".jsonl.zst" : ".jsonl.gz";
+
+    // A body's Content-Encoding: null for raw bytes (no header, or identity), else the codec it was compressed with.
+    private static bool TryReadBodyEncoding(string? contentEncoding, out ChunkEncoding? encoding)
+    {
+        encoding = null;
+        switch (contentEncoding?.Trim().ToLowerInvariant())
+        {
+            case null or "" or "identity":
+                return true;
+            case "gzip":
+                encoding = ChunkEncoding.Gzip;
+                return true;
+            case "zstd":
+                encoding = ChunkEncoding.Zstd;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // Reads the body into memory, enforcing the chunk cap on the uncompressed size (so a small compressed body cannot
+    // expand without limit), and returns the raw bytes plus the zstd bytes to store: a zstd body as it came, anything
+    // else compressed here.
+    private static async Task<(byte[] Raw, byte[] Stored)> ReadChunkAsync(Stream body, ChunkEncoding? encoding, CancellationToken cancellationToken)
     {
         using var received = new MemoryStream();
-        await CopyLimitedAsync(body, received, Transcript.MaxChunkBytes, cancellationToken);
-        if (!gzip)
+        await ChunkCodec.CopyLimitedAsync(body, received, Transcript.MaxChunkBytes, cancellationToken);
+        if (encoding is null)
         {
             var raw = received.ToArray();
-            return (raw, Compress(raw));
+            return (raw, ChunkCodec.Compress(raw));
         }
 
         received.Position = 0;
         using var decompressed = new MemoryStream();
-        await using (var unzip = new GZipStream(received, CompressionMode.Decompress, leaveOpen: true))
-            await CopyLimitedAsync(unzip, decompressed, Transcript.MaxChunkBytes, cancellationToken);
-        return (decompressed.ToArray(), received.ToArray());
-    }
-
-    private static async Task CopyLimitedAsync(Stream source, Stream destination, int limit, CancellationToken cancellationToken)
-    {
-        var buffer = new byte[81920];
-        long total = 0;
-        int read;
-        while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
-        {
-            total += read;
-            if (total > limit)
-                throw new ChunkTooLargeException();
-            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-        }
-    }
-
-    private static byte[] Compress(byte[] raw)
-    {
-        using var output = new MemoryStream();
-        using (var gzip = new GZipStream(output, CompressionLevel.Fastest, leaveOpen: true))
-            gzip.Write(raw);
-        return output.ToArray();
+        await ChunkCodec.DecompressAsync(received, encoding.Value, decompressed, Transcript.MaxChunkBytes, cancellationToken);
+        var content = decompressed.ToArray();
+        return (content, encoding == ChunkCodec.WriteEncoding ? received.ToArray() : ChunkCodec.Compress(content));
     }
 
     private static bool TryIdentify(string harnessRaw, string keyRaw, out HarnessId harness, out TranscriptKey key, out TranscriptResult<Transcript>? invalid)
@@ -1090,8 +1110,6 @@ public sealed class TranscriptService
             invalid = TranscriptResult<Transcript>.Invalid("The transcript key must be 1 to 200 letters, digits, '.', '_' or '-'.");
         return invalid is null;
     }
-
-    private sealed class ChunkTooLargeException : Exception;
 }
 
 /// <summary>What to register a transcript as.</summary>
@@ -1134,10 +1152,11 @@ public sealed record TranscriptQuery(
 /// <param name="Machine">The machine it came from, if still registered.</param>
 /// <param name="ProjectName">Its project's short name, or <c>null</c> while it is not filed under one.</param>
 /// <param name="SubagentCount">Subagent transcripts of a session.</param>
+/// <param name="StoredBytes">What the current revision's chunks take in the object store, compressed.</param>
 /// <remarks>
 /// <see cref="Title"/> and <see cref="FirstPrompt"/> are what every face shows: the summary's text with known secrets redacted.
 /// </remarks>
-public sealed record TranscriptView(Transcript Transcript, Machine? Machine, string? ProjectName, int SubagentCount)
+public sealed record TranscriptView(Transcript Transcript, Machine? Machine, string? ProjectName, int SubagentCount, long StoredBytes)
 {
     /// <summary>The session's title, or its first prompt when it has none, redacted.</summary>
     public string? Title => SecretRedactor.RedactOrNull(Transcript.Summary.Title ?? Transcript.Summary.FirstPrompt);

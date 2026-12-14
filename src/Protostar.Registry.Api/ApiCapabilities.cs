@@ -436,6 +436,18 @@ internal static class ApiCapabilities
     /// </summary>
     public const string ClusterCoverage = "cluster-coverage";
 
+    /// <summary>
+    /// A transcript chunk may be appended with <c>Content-Encoding: zstd</c> as well as <c>gzip</c> (registry#201); the 16 MiB
+    /// bound and <c>X-Content-SHA256</c> apply to the uncompressed bytes as before. Any other encoding is refused with <c>400</c>.
+    /// </summary>
+    public const string ZstdChunkUpload = "zstd-chunk-upload";
+
+    /// <summary>
+    /// Every transcript the registry answers carries <c>storedBytes</c>, what its current revision takes in the object store
+    /// compressed, beside <c>length</c>, its raw size (registry#201).
+    /// </summary>
+    public const string TranscriptStoredBytes = "transcript-stored-bytes";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -476,5 +488,6 @@ internal static class ApiCapabilities
         VersionProvenance,
         RenameRewritesName, NameLookup, CreateTemplates,
         MemoryBaseRelations, ProjectLookup, MetaLimits, MemoryTemplate, ClusterCoverage,
+        ZstdChunkUpload, TranscriptStoredBytes,
     ];
 }
