@@ -28,6 +28,14 @@ jobs:
       - name: Build
         run: dotnet build -c Release
 
+      # A model change needs its migration in the same PR. dotnet-ef comes from .config/dotnet-tools.json, so CI
+      # and builders run the same version.
+      - name: Migrations match the model
+        run: |
+          dotnet tool restore
+          dotnet ef migrations has-pending-model-changes --configuration Release --no-build \
+            --project src/Protostar.Registry.Api --startup-project src/Protostar.Registry.Api
+
       # Every test project in the solution: the unit tests and the acceptance scenarios (test/Protostar.Registry.Acceptance).
       - name: Test
         run: dotnet test -c Release --no-build
@@ -53,6 +61,16 @@ jobs:
           docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="$VERSION" .
           docker buildx build --platform linux/arm64 --build-arg VERSION="$VERSION" \
             --output type=docker,dest=protostar-registry-arm64.tar -t protostar-registry:ci-arm64 .
+
+      # The newest release's image on a fresh database with data in it, then this build on the same database: the
+      # migrations upgrade real data, a token the old image issued still works, and this build refuses a database
+      # with a migration it does not know (scripts/upgrade-test.sh). The amd64 image comes from the build above's cache.
+      - name: Upgrade from the latest release
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker buildx build --platform linux/amd64 --build-arg VERSION="$VERSION" --load -t protostar-registry:ci .
+          timeout 900 scripts/upgrade-test.sh ghcr.io/voidprojectssoftware/protostar-registry:latest protostar-registry:ci "$VERSION"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
+using Protostar.Registry.Api.Projects;
 using Protostar.Registry.Api.Search;
 
 namespace Protostar.Registry.Api.Skills;
@@ -19,8 +20,13 @@ namespace Protostar.Registry.Api.Skills;
 public sealed class SkillQueryService
 {
     private readonly RegistryDbContext _db;
+    private readonly ProjectService _projects;
 
-    public SkillQueryService(RegistryDbContext db) => _db = db;
+    public SkillQueryService(RegistryDbContext db, ProjectService projects)
+    {
+        _db = db;
+        _projects = projects;
+    }
 
     /// <summary>The skills <paramref name="caller"/> has pushed that <paramref name="filter"/> selects, with their current versions, ordered by name.</summary>
     public async Task<IReadOnlyList<SkillSummary>> ListAsync(RegistryCaller caller, SkillListFilter filter, CancellationToken cancellationToken)
@@ -121,6 +127,88 @@ public sealed class SkillQueryService
         return new SkillVersionContent(skill.Name, skill.ProjectId, found.VersionNumber, found.Description, found.ContentHash.Value, found.CreatedAt, files, redacted);
     }
 
+    /// <summary>The caller's skills, of every project or of the one <paramref name="project"/> names (its id, or text in its name).</summary>
+    /// <returns>The skills, or the refusal of <paramref name="project"/> when it names none or several.</returns>
+    public async Task<(IReadOnlyList<SkillSummary> Skills, ProjectFind? Refused)> ListAsync(
+        RegistryCaller caller, string? project, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(project))
+            return (await ListAsync(caller, new SkillListFilter(IncludeProjects: true), cancellationToken), null);
+
+        var found = await _projects.FindAsync(caller, project, cancellationToken);
+        return found.Project is { } match
+            ? (await ListAsync(caller, new SkillListFilter(ProjectId: match.ProjectId), cancellationToken), null)
+            : ([], found);
+    }
+
+    /// <summary>One of the caller's skills found by name as an agent asks for it, or why it was not found.</summary>
+    /// <param name="caller">The caller; only their skills are found.</param>
+    /// <param name="name">The skill's exact name.</param>
+    /// <param name="project">The skill's project: its id, or text in its name; <c>null</c> when the name alone says which skill.</param>
+    /// <param name="global">Only the global skill of that name; not given with <paramref name="project"/>.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    /// <remarks>
+    /// The registry never picks between scopes (ADR 0005): a name that is both a global and a project skill, or in several projects,
+    /// comes back with the candidates. The rule <see cref="Agents.AgentQueryService.FindAsync"/> has for agents.
+    /// </remarks>
+    public async Task<SkillFind> FindAsync(RegistryCaller caller, string? name, string? project, bool global, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return SkillFind.Refused(SkillFindOutcome.Invalid, "name is required: a skill's name from list_skills.");
+        name = name.Trim();
+        project = string.IsNullOrWhiteSpace(project) ? null : project.Trim();
+        if (global && project is not null)
+            return SkillFind.Refused(SkillFindOutcome.Invalid, "Give global or project, not both: global: true is the global skill, project a project's.");
+
+        var named = (await ListAsync(caller, new SkillListFilter(IncludeProjects: true), cancellationToken))
+            .Where(s => string.Equals(s.Name, name, StringComparison.Ordinal)).ToList();
+        var matches = global ? named.Where(s => s.ProjectId is null).ToList()
+            : project is null ? named
+            : Guid.TryParse(project, out var id) ? named.Where(s => s.ProjectId == id).ToList()
+            : named.Where(s => s.ProjectName?.Contains(project, StringComparison.OrdinalIgnoreCase) == true).ToList();
+        if (matches.Count == 0)
+        {
+            var where = global ? " among your global skills" : project is null ? "" : $" in a project matching '{project}'";
+            return SkillFind.Refused(SkillFindOutcome.NotFound, $"You have no skill named '{name}'{where}. Use list_skills to see them.");
+        }
+
+        return matches.Count > 1
+            ? new SkillFind(
+                SkillFindOutcome.Ambiguous,
+                $"More than one of your skills is named '{name}'. Call again with global: true for the global skill, or project set to a project skill's projectId.",
+                null, matches)
+            : new SkillFind(SkillFindOutcome.Found, null, matches[0], []);
+    }
+
+    /// <summary>One version of one of the caller's skills, redacted, as an agent reads it: every file's path and size, and one file's text.</summary>
+    /// <param name="path">The file whose text to return, relative to the skill's root; <c>SKILL.md</c> when <c>null</c> or blank.</param>
+    /// <remarks>Finds the skill as <see cref="FindAsync"/> does.</remarks>
+    public async Task<SkillRead> ReadAsync(
+        RegistryCaller caller, string? name, string? project, bool global, int? version, string? path, CancellationToken cancellationToken)
+    {
+        if (version is < 1)
+            return new SkillRead(SkillFind.Refused(SkillFindOutcome.Invalid, "version must be 1 or more."), null, null);
+        var find = await FindAsync(caller, name, project, global, cancellationToken);
+        if (find.Skill is not { } skill)
+            return new SkillRead(find, null, null);
+
+        var content = await GetContentAsync(caller, skill.ProjectId, skill.Name, version, redacted: true, cancellationToken);
+        if (content is null)
+            return new SkillRead(SkillFind.Refused(SkillFindOutcome.NotFound, $"Your skill '{skill.Name}' has no version {version}."), null, null);
+
+        path = string.IsNullOrWhiteSpace(path) ? SkillManifestPath : path.Trim();
+        var file = content.Files.FirstOrDefault(f => string.Equals(f.Path, path, StringComparison.Ordinal))
+            ?? content.Files.FirstOrDefault(f => string.Equals(f.Path, path, StringComparison.OrdinalIgnoreCase));
+        return file is null
+            ? new SkillRead(
+                SkillFind.Refused(SkillFindOutcome.NotFound, $"Version {content.Version} of '{skill.Name}' has no file {path}. Its files: {string.Join(", ", content.Files.Select(f => f.Path))}."),
+                null, null)
+            : new SkillRead(find, content, file);
+    }
+
+    /// <summary>The path of a skill's manifest, relative to its root.</summary>
+    public const string SkillManifestPath = "SKILL.md";
+
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     // The file with known secrets replaced by markers, its size and hash those of what is returned; a file with none comes
@@ -199,3 +287,33 @@ public sealed record SkillVersionContent(
 /// <param name="Content">The file's bytes, verbatim, or the redacted text as UTF-8; empty for a <paramref name="Binary"/> file in a redacted read.</param>
 /// <param name="Binary">True in a redacted read for a file that is not UTF-8 text, whose content is left out.</param>
 public sealed record SkillFileData(string Path, long Size, string Sha256, byte[] Content, bool Binary = false);
+
+/// <summary>What <see cref="SkillQueryService.FindAsync"/> found.</summary>
+public enum SkillFindOutcome
+{
+    Found,
+
+    /// <summary>An argument was missing, malformed, or contradicted another.</summary>
+    Invalid,
+
+    /// <summary>The caller has no skill of that name (in that scope), or no such version or file.</summary>
+    NotFound,
+
+    /// <summary>The name is a skill in more than one scope; <see cref="SkillFind.Candidates"/> lists them.</summary>
+    Ambiguous,
+}
+
+/// <summary>One of the caller's skills found by name, or why it was not found.</summary>
+/// <param name="Message">For a refusal, why, in words.</param>
+/// <param name="Skill">The skill found, for <see cref="SkillFindOutcome.Found"/>.</param>
+/// <param name="Candidates">For <see cref="SkillFindOutcome.Ambiguous"/>, the skills of that name.</param>
+public sealed record SkillFind(SkillFindOutcome Outcome, string? Message, SkillSummary? Skill, IReadOnlyList<SkillSummary> Candidates)
+{
+    public static SkillFind Refused(SkillFindOutcome outcome, string message) => new(outcome, message, null, []);
+}
+
+/// <summary>A skill version read as an agent reads it: how it was found, its redacted files, and the one file asked for.</summary>
+/// <param name="Find">How the skill was found; a refusal when <paramref name="Content"/> is <c>null</c>.</param>
+/// <param name="Content">The version, its files redacted.</param>
+/// <param name="File">The file asked for, from <paramref name="Content"/>.</param>
+public sealed record SkillRead(SkillFind Find, SkillVersionContent? Content, SkillFileData? File);

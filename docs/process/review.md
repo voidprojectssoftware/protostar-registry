@@ -11,7 +11,9 @@ CI runs these. If they are red, the work is not ready for review.
 - build: `dotnet build protostar-registry.sln`
 - unit tests (domain only, no host or database): `dotnet test test/Protostar.Registry.Tests`
 - acceptance scenarios (the real API over Postgres and RustFS in Docker): `dotnet test test/Protostar.Registry.Acceptance`
-- EF migrations compile with the model (a missing migration shows as a pending model change, which the acceptance migrations scenario fails on)
+- EF migrations match the model: `dotnet ef migrations has-pending-model-changes` (and the acceptance migrations scenario)
+- upgrade: the latest release's image makes a database with data in it, this build's image upgrades it, and refuses a
+  database with a migration it does not know (`scripts/upgrade-test.sh`)
 
 Never ask a reviewer to run these by hand. If a mechanical check is missing,
 adding it is cheaper than reviewing for it forever.

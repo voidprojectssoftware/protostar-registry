@@ -8,6 +8,7 @@ using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Memory;
 using Protostar.Registry.Api.Search;
 using Protostar.Registry.Api.Sessions;
+using Protostar.Registry.Api.Skills;
 
 namespace Protostar.Registry.Api.Mcp;
 
@@ -33,10 +34,13 @@ public static class McpEndpoint
     public const string Policy = "registry-mcp";
 
     private const string Instructions =
-        "Read access to the developer's backed-up coding sessions, agent memory and custom agents, from every project and machine. " +
+        "The developer's backed-up coding sessions, skills, custom agents and agent memory, from every project and machine. " +
         "Use search to find a past session, memory or agent by what it says, get_session to read how the work was done, get_session_skills to " +
         "see the skills it used, get_session_agents to see the custom agents it delegated to and get_agent to read one (by its currentName), " +
-        "list_sessions to browse, and get_memory to read a project's memory. Secrets are redacted.";
+        "list_sessions to browse, and get_memory to read a project's memory. list_skills, get_skill, list_agents and list_memory list and read " +
+        "the rest. Secrets are redacted as [redacted:<type>]. With a token that may write, create_*, edit_* and rename_* change skills, agents " +
+        "and memory as the protostar CLI does: an edit names the version it read and replaces text found in it, and a redacted secret is kept " +
+        "as stored, never overwritten by its marker.";
 
     /// <summary>Registers the MCP server, its tools, the read-only classification, the <c>Origin</c> check and <see cref="Policy"/>.</summary>
     public static IServiceCollection AddRegistryMcp(this IServiceCollection services, IConfiguration configuration)
@@ -51,6 +55,7 @@ public static class McpEndpoint
             .WithTools<SessionTools>()
             .WithTools<MemoryTools>()
             .WithTools<AgentTools>()
+            .WithTools<SkillTools>()
             .WithRequestFilters(filters => filters.AddCallToolFilter(ReadOnlyTokens.Filter));
 
         services.AddOptions<McpOriginOptions>().Bind(configuration.GetSection(McpOriginOptions.Section));

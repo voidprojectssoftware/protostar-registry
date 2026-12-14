@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Console;
 using OpenIddict.Abstractions;
 using Protostar.Registry.Api;
 using Protostar.Registry.Api.Agents;
@@ -19,6 +20,14 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults();
+
+// Database:Migrate: apply (default), validate or off. Read once here; a value it does not take is logged and stops the
+// host right after it is built, before the operator commands or the schema step.
+var migrationModeRead = SchemaMigration.TryReadMode(builder.Configuration, out var migrationMode, out var migrationModeError);
+
+// `migrate --script` writes SQL to stdout, so the migrate commands keep every log line on stderr.
+if (args is ["migrate", ..])
+    builder.Services.Configure<ConsoleLoggerOptions>(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 
 // Postgres + EF Core. Aspire injects the "registrydb" connection string. UseOpenIddict() adds
 // OpenIddict's tables (applications, authorizations, scopes, tokens) to the same context.
@@ -103,9 +112,11 @@ builder.Services.AddScoped<AccessTokenService>();
 builder.Services.AddScoped<SkillPushService>();
 builder.Services.AddScoped<SkillQueryService>();
 builder.Services.AddScoped<SkillChangeService>();
+builder.Services.AddScoped<SkillWriteService>();
 builder.Services.AddScoped<AgentPushService>();
 builder.Services.AddScoped<AgentQueryService>();
 builder.Services.AddScoped<AgentChangeService>();
+builder.Services.AddScoped<AgentWriteService>();
 builder.Services.AddScoped<ClusterService>();
 builder.Services.AddScoped<SnapshotService>();
 builder.Services.AddScoped<ConfigurationDiffService>();
@@ -137,6 +148,7 @@ if (!builder.Environment.IsEnvironment("Testing") &&
 builder.Services.AddScoped<ProjectService>();
 builder.Services.AddScoped<TranscriptProjects>();
 builder.Services.AddScoped<MemoryService>();
+builder.Services.AddScoped<MemoryWriteService>();
 builder.Services.AddScoped<IFolderFilings, TranscriptFolderFilings>();
 builder.Services.AddScoped<IDomainEventHandler<ProjectRemoteAttached>, RefileShallowClones>();
 builder.Services.AddScoped<IDomainEventHandler<FolderLinkChanged>, RefileLinkedFolder>();
@@ -199,6 +211,22 @@ if (builder.Environment.IsDevelopment())
 
 var app = builder.Build();
 
+if (!migrationModeRead)
+{
+    app.Logger.LogCritical("{Error}", migrationModeError);
+    return 1;
+}
+
+// Operator entry point for a deployment that migrates as its own step (a Helm pre-upgrade Job, `docker run --rm`):
+// `migrate` applies pending migrations and exits; `migrate --script` prints the idempotent SQL that would, and changes
+// nothing. Both refuse a database a newer build migrated. They run whatever Database:Migrate says.
+if (args is ["migrate", ..])
+{
+    return args.Contains("--script")
+        ? await SchemaMigration.ScriptCommandAsync(app.Services, Console.Out)
+        : await SchemaMigration.MigrateCommandAsync(app.Services);
+}
+
 // Operator and test entry point: `dotnet Protostar.Registry.Api.dll sweep-orphan-blobs` runs one sweep pass
 // with this host's configuration and exits, without serving HTTP. Deliberately not an endpoint. It runs even
 // when ObjectStore:OrphanSweepEnabled is false, so only point it at a bucket that belongs to this database.
@@ -207,7 +235,7 @@ if (args is ["sweep-orphan-blobs", ..])
     await using var scope = app.Services.CreateAsyncScope();
     var result = await scope.ServiceProvider.GetRequiredService<OrphanChunkBlobSweep>().RunAsync(CancellationToken.None);
     Console.WriteLine($"Listed {result.Listed} chunk blobs, deleted {result.Deleted} orphans.");
-    return;
+    return 0;
 }
 
 // Operator entry point, like sweep-orphan-blobs: `dotnet Protostar.Registry.Api.dll reparse-sessions` runs one
@@ -215,13 +243,13 @@ if (args is ["sweep-orphan-blobs", ..])
 // this is for doing it on demand. `reindex-search` (registry#67) is the same pass under its earlier name.
 if (args is ["reparse-sessions" or "reindex-search", ..])
 {
-    await using (var scope = app.Services.CreateAsyncScope())
-        await scope.ServiceProvider.GetRequiredService<RegistryDbContext>().Database.MigrateAsync();
+    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
+        return 1;
     var (transcripts, search) = await ReprocessingService.RunPassAsync(app.Services, CancellationToken.None);
     Console.WriteLine(
         $"Rebuilt {transcripts.Summaries} transcript summaries and indexed {transcripts.Chunks} transcript chunks ({transcripts.Failed} transcripts failed); " +
         $"indexed {search.MemoryFiles} memory files and {search.Agents} agents; removed {search.Superseded} entries of earlier revisions.");
-    return;
+    return 0;
 }
 
 // First, so everything after it (OpenIddict's HTTPS check, issuer, redirects) sees the public scheme and host.
@@ -235,15 +263,14 @@ app.UseMcpOriginCheck();
 app.UseAuthentication();
 app.UseAuthorization();
 
-// Apply pending migrations before serving, in every environment but the database-free test host. It runs
+// Prepare the schema before serving as Database:Migrate says (apply by default), in every environment but the
+// database-free test host. It runs
 // before app.Run starts the hosted services (the client seeders, the orphan sweep), so they always see the
 // current schema. EF Core takes a database lock for the duration, so two instances starting together do not
-// both migrate; the registry runs as one instance anyway (docs/deploy/production.md).
-if (!app.Environment.IsEnvironment("Testing"))
-{
-    using var scope = app.Services.CreateScope();
-    await scope.ServiceProvider.GetRequiredService<RegistryDbContext>().Database.MigrateAsync();
-}
+// both migrate; the registry runs as one instance anyway (docs/deploy/production.md). A database a newer build
+// migrated is refused, untouched, with a non-zero exit (SchemaMigration).
+if (!app.Environment.IsEnvironment("Testing") && !await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
+    return 1;
 
 if (app.Environment.IsDevelopment())
 {
@@ -294,6 +321,7 @@ app.MapGet("/v1/meta", () => new ApiMeta("protostar-registry", ApiInfo.Version, 
     .Produces<ApiMeta>();
 
 app.Run();
+return 0;
 
 // Exposed for WebApplicationFactory in the integration tests.
 public partial class Program;

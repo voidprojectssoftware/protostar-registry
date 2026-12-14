@@ -61,6 +61,21 @@ public sealed class SkillPushService
         return await PushAsync(caller.UserId, read.Project, fallbackName, uploads, read.BaseVersion, read.PushedFrom, cancellationToken);
     }
 
+    /// <summary>Pushes one skill for <paramref name="caller"/> into one of their projects by id, or as a global skill, from no machine's folder.</summary>
+    /// <param name="caller">Who pushes; the skill's creator. Its machine, when its credential names one, is kept on a new version.</param>
+    /// <param name="projectId">The caller's project, already found; <c>null</c> for a global skill.</param>
+    /// <param name="name">The name to use when the SKILL.md declares none.</param>
+    /// <param name="uploads">The skill's files, relative to its root.</param>
+    /// <param name="baseVersion">The version the content was edited from, 0 for a new skill.</param>
+    /// <param name="cancellationToken">Cancels the push.</param>
+    /// <remarks>
+    /// How the registry's own writes (MCP's create, edit and rename, ADR 0007) push: through the same rules as a CLI push, with
+    /// the project named rather than resolved from a folder's facts.
+    /// </remarks>
+    public Task<SkillPushResult> PushToAsync(
+        RegistryCaller caller, Guid? projectId, string name, IReadOnlyList<SkillFileUpload> uploads, int baseVersion, CancellationToken cancellationToken) =>
+        PushAsync(caller.UserId, null, name, uploads, baseVersion, caller.MachineId, cancellationToken, projectId);
+
     /// <summary>Pushes several global skills at once, grouped by each file's first path segment, which also names its skill.</summary>
     /// <remarks>
     /// Each file's path is <c>&lt;skill directory&gt;/&lt;path within the skill&gt;</c>. One bad skill does not fail the others;
@@ -127,7 +142,8 @@ public sealed class SkillPushService
         IReadOnlyList<SkillFileUpload> uploads,
         int? baseVersion,
         Guid? pushedFrom,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? knownProjectId = null)
     {
         if (uploads.Count == 0)
             return SkillPushResult.Failed(fallbackName, SkillPushError.NoFiles, "The skill upload contained no files.");
@@ -165,7 +181,7 @@ public sealed class SkillPushService
         var resolution = project is null
             ? null
             : await _projects.ResolveAsync(creatorId, ProjectIdentity.From(project.MachineId, project.Facts), cancellationToken);
-        var projectId = resolution?.ProjectId;
+        var projectId = resolution?.ProjectId ?? knownProjectId;
 
         var skill = await _db.Skills
             .Include(s => s.CurrentVersion)

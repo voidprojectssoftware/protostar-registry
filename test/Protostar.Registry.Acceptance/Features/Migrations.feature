@@ -13,3 +13,58 @@ Feature: The registry builds its schema on an empty database
     And the registry logged no errors while starting
     And the model has no changes that lack a migration
     And the registry reports itself healthy
+
+  Rule: an older registry never runs on a schema a newer one made (registry#140)
+
+    EF applies the migrations a build knows and ignores the rest, so an older build would run silently on a schema it
+    does not understand. The registry compares the database's migrations with its own before it migrates.
+
+    Scenario: A database a newer registry migrated is refused and left as it was
+      Given a database the registry has migrated and stored a user in
+      And the database records a migration this build does not know, "29991231000000_FromTheFuture"
+      When the registry starts against it
+      Then the registry refuses to start, naming "29991231000000_FromTheFuture"
+      And the database is exactly as it was before the start
+
+    Scenario: A database behind this build is brought up to date
+      Given a database migrated only to this build's first migration
+      When the registry starts against it
+      Then every migration the registry ships is applied
+      And the registry logged no errors while starting
+      And the registry reports itself healthy
+
+  Rule: Database:Migrate chooses whether the registry migrates on start (registry#141)
+
+    apply (the default) migrates as above. validate starts only when nothing is pending, for a deployment that
+    migrates as its own step. off does not look at the schema, for one that manages it entirely elsewhere.
+
+    Scenario: validate refuses a database that is behind, naming what is pending, and changes nothing
+      Given a database migrated only to this build's first migration
+      When the registry starts against it with Database:Migrate set to "validate"
+      Then the registry refuses to start, naming every migration after the first
+      And the database is exactly as it was before the start
+
+    Scenario: validate starts on a database that is up to date
+      Given a database the registry has migrated and stored a user in
+      When the registry starts against it with Database:Migrate set to "validate"
+      Then the registry reports itself healthy
+
+    Scenario: validate refuses a database a newer registry migrated
+      Given a database the registry has migrated and stored a user in
+      And the database records a migration this build does not know, "29991231000000_FromTheFuture"
+      When the registry starts against it with Database:Migrate set to "validate"
+      Then the registry refuses to start, naming "29991231000000_FromTheFuture"
+      And the database is exactly as it was before the start
+
+    Scenario: off starts without looking at the schema
+      Given a database the registry has migrated and stored a user in
+      And the database records a migration this build does not know, "29991231000000_FromTheFuture"
+      When the registry starts against it with Database:Migrate set to "off"
+      Then the registry reports itself healthy
+      And the database is exactly as it was before the start
+
+    Scenario: A value Database:Migrate does not take stops the registry with one line naming the values
+      Given a database the registry has migrated and stored a user in
+      When the registry starts against it with Database:Migrate set to "sometimes"
+      Then the registry refuses to start, naming "apply, validate or off"
+      And the database is exactly as it was before the start

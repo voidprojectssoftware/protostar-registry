@@ -268,6 +268,9 @@ public static class AgentProblemTypes
 
     /// <summary>A name is both a personal and a project agent, or in several projects, and nothing said which (status <c>409</c>); carries <c>agents</c>.</summary>
     public const string AmbiguousAgent = "https://protostar.dev/problems/ambiguous-agent";
+
+    /// <summary>A create or rename named an agent that exists in that scope (status <c>409</c>).</summary>
+    public const string NameTaken = "https://protostar.dev/problems/agent-name-taken";
 }
 
 /// <summary>The JSON shape returned for a pushed agent.</summary>

@@ -51,8 +51,18 @@ the unit tests when the domain model alone decides it. How the suite runs:
 EF Core migrations:
 
 ```bash
+dotnet tool restore
 dotnet ef migrations add <Name> --project src/Protostar.Registry.Api --startup-project src/Protostar.Registry.Api
 ```
+
+A change to the model needs its migration in the same PR: CI runs `dotnet ef migrations has-pending-model-changes`
+(dotnet-ef pinned in `.config/dotnet-tools.json`; `dotnet tool restore` installs it) and fails when they disagree, then
+upgrades a database the latest release made to this build (`scripts/upgrade-test.sh`).
+
+Never edit, squash or remove a migration that has shipped in a release. Any release must upgrade straight to the
+latest, with no intermediate versions to install first; a migration changed after it shipped would differ from what
+existing databases ran. If that ever has to change, it needs an ADR, and `scripts/registry.sh` must enforce the upgrade
+path.
 
 `dotnet ef migrations remove` connects to the database to check whether a migration was applied; for an
 unapplied migration, delete its two files and `git checkout` the `RegistryDbContextModelSnapshot.cs`

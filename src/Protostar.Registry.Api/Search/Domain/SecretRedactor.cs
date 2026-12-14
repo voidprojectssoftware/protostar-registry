@@ -72,6 +72,112 @@ public static partial class SecretRedactor
         return text;
     }
 
+    /// <summary>Redacts <paramref name="text"/> as <see cref="Redact"/> does, and reports where each marker stands and what it replaced.</summary>
+    /// <remarks>
+    /// <para>
+    /// For writing through a redacted read (ADR 0007): an agent edits the text it was shown, and the edit is applied to the
+    /// stored text, which needs to know which characters of the redacted text stand for a secret and where each one is
+    /// in the stored text. <see cref="RedactedText.Text"/> is always what <see cref="Redact"/> returns.
+    /// </para>
+    /// <para>
+    /// Each character of the text being redacted carries the range of the original it stands for. Patterns run in the same
+    /// order as <see cref="Redact"/>; a later pattern whose match takes in an earlier marker makes one marker standing for
+    /// both, so markers never nest. Slower than <see cref="Redact"/> (an array per pattern that matches), which is fine for
+    /// one file being edited and is why reads do not use it.
+    /// </para>
+    /// </remarks>
+    public static RedactedText RedactWithSpans(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return new RedactedText(text ?? "", []);
+
+        // Per character of the current text: the original range it stands for, and the marker it belongs to (-1 for none).
+        var from = new int[text.Length];
+        var to = new int[text.Length];
+        var marker = new int[text.Length];
+        for (var i = 0; i < text.Length; i++)
+            (from[i], to[i], marker[i]) = (i, i + 1, -1);
+        var current = text;
+        var markers = 0;
+
+        try
+        {
+            foreach (var pattern in _addedForTests is null ? All : [.. All, _addedForTests])
+            {
+                if (!_prefiltersOff && pattern.Prefilter.Skips(current))
+                    continue;
+
+                var cuts = pattern.Regex.Matches(current)
+                    .Select(m => pattern.Group is null ? (Start: m.Index, End: m.Index + m.Length) : (Start: m.Groups[pattern.Group].Index, End: m.Groups[pattern.Group].Index + m.Groups[pattern.Group].Length))
+                    .ToList();
+                if (cuts.Count == 0)
+                    continue;
+
+                var text2 = new System.Text.StringBuilder(current.Length);
+                var from2 = new List<int>(current.Length);
+                var to2 = new List<int>(current.Length);
+                var marker2 = new List<int>(current.Length);
+                var at = 0;
+                foreach (var (start, end) in cuts)
+                {
+                    for (; at < start; at++)
+                    {
+                        text2.Append(current[at]);
+                        from2.Add(from[at]);
+                        to2.Add(to[at]);
+                        marker2.Add(marker[at]);
+                    }
+
+                    // An empty secret group replaces nothing in Redact either; it inserts the marker, standing for no text.
+                    var origin = end > start ? from[start] : start < current.Length ? from[start] : to[current.Length - 1];
+                    var originEnd = end > start ? to[end - 1] : origin;
+                    var id = markers++;
+                    foreach (var c in pattern.Marker)
+                    {
+                        text2.Append(c);
+                        from2.Add(origin);
+                        to2.Add(originEnd);
+                        marker2.Add(id);
+                    }
+
+                    at = end;
+                }
+
+                for (; at < current.Length; at++)
+                {
+                    text2.Append(current[at]);
+                    from2.Add(from[at]);
+                    to2.Add(to[at]);
+                    marker2.Add(marker[at]);
+                }
+
+                current = text2.ToString();
+                (from, to, marker) = (from2.ToArray(), to2.ToArray(), marker2.ToArray());
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return new RedactedText(Unscannable, [new RedactedSpan(0, Unscannable.Length, 0, text.Length)]);
+        }
+
+        var spans = new List<RedactedSpan>();
+        for (var i = 0; i < current.Length;)
+        {
+            if (marker[i] < 0)
+            {
+                i++;
+                continue;
+            }
+
+            var start = i;
+            while (i < current.Length && marker[i] == marker[start])
+                i++;
+            spans.Add(new RedactedSpan(start, i - start, from[start], to[start] - from[start]));
+        }
+
+        return new RedactedText(current, spans);
+    }
+
     /// <summary>The marker that replaces the whole of a text the patterns could not finish scanning.</summary>
     public static string Unscannable { get; } = Marker("unscannable");
 
@@ -344,4 +450,20 @@ public static partial class SecretRedactor
 
     [GeneratedRegex(@"(?i)(?:" + SecretNameWords + @")\z", Options, MatchTimeoutMilliseconds)]
     private static partial Regex SecretName();
+}
+
+/// <summary>Redacted text, and where each marker in it stands and what it replaced (<see cref="SecretRedactor.RedactWithSpans"/>).</summary>
+/// <param name="Text">The redacted text, exactly what <see cref="SecretRedactor.Redact"/> returns.</param>
+/// <param name="Spans">Each marker in <paramref name="Text"/>, in order; empty when nothing was redacted.</param>
+public sealed record RedactedText(string Text, IReadOnlyList<RedactedSpan> Spans);
+
+/// <summary>One marker in a redacted text and the stretch of the original it replaced.</summary>
+/// <param name="Start">Where the marker starts in the redacted text.</param>
+/// <param name="Length">The marker's length.</param>
+/// <param name="OriginalStart">Where what it replaced starts in the original text.</param>
+/// <param name="OriginalLength">How long what it replaced is.</param>
+public sealed record RedactedSpan(int Start, int Length, int OriginalStart, int OriginalLength)
+{
+    /// <summary>Where the marker ends in the redacted text (exclusive).</summary>
+    public int End => Start + Length;
 }

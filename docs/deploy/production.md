@@ -50,6 +50,7 @@ ASP.NET Core maps `__` in a variable name to a configuration section (`ObjectSto
 | Variable | Required | Meaning | Example |
 |---|---|---|---|
 | `ConnectionStrings__registrydb` | yes | Npgsql connection string for Postgres. The database must exist; the registry creates and migrates its tables. Add `GSS Encryption Mode=Disable`: the image has no Kerberos library, and Npgsql logs a load error when it tries GSS without one. | `Host=postgres;Port=5432;Database=registry;Username=registry;Password=...;GSS Encryption Mode=Disable` |
+| `Database__Migrate` | no (default `apply`) | What the registry does about its schema when it starts: `apply` pending migrations, `validate` (start only when none is pending), or `off` (do not look). See [Migrations](#migrations). | `apply` |
 
 ### Object store (S3-compatible, see ADR 0001)
 
@@ -196,7 +197,80 @@ the error, and the container restarts and retries.
 On an empty database the first start logs one `fail` for `relation "__EFMigrationsHistory" does not exist`: that
 is EF Core checking for the table before creating it, not an error.
 
-Back up the database before upgrading to a release whose notes mention a migration; migrations only go forward.
+Before it migrates, the registry compares the database's applied migrations with its own. A database that is behind
+is the normal upgrade. A database with a migration this build does not know was migrated by a newer release: the
+registry logs one `crit` line naming those migrations, changes nothing, and exits with code 1. That stops an older
+image rolled back over a newer schema from running on tables it does not understand; run the newer release again,
+or restore the database backup taken before upgrading to it.
+
+Back up the database before upgrading to a release whose notes mention a migration; migrations only go forward. On a
+home server, `./registry.sh update` backs up first ([Upgrade, back up and restore](../self-hosting/maintain.md)).
+
+### Choosing when it migrates
+
+Migrating on start suits one container and a database it owns. When you run migrations as their own step (a
+Kubernetes Job, a pipeline, or a DBA who reviews schema changes first), set `Database__Migrate`:
+
+| Value | At startup |
+|---|---|
+| `apply` (default) | Applies pending migrations, then serves. |
+| `validate` | Serves only when no migration is pending. Otherwise it logs one `crit` line naming the pending migrations and exits with code 1, changing nothing. |
+| `off` | Does not look at the schema. For a deployment that manages it entirely elsewhere; the newer-schema refusal does not run either. |
+
+`apply` and `validate` both refuse a database a newer release migrated, as above. The image runs the migration on its
+own, with no .NET SDK needed, given the same settings as the registry (at least `ConnectionStrings__registrydb`):
+
+```bash
+docker run --rm --env-file registry.env ghcr.io/voidprojectssoftware/protostar-registry:<tag> migrate
+docker run --rm --env-file registry.env ghcr.io/voidprojectssoftware/protostar-registry:<tag> migrate --script > upgrade.sql
+```
+
+`migrate` applies the pending migrations and exits 0 (also when there are none). `migrate --script` writes the SQL that
+would bring the database up to date to standard output, from the last migration it has, and changes nothing; the
+script is idempotent (each migration checks the history table first), so it is safe to run with `psql -f` after
+review. Log lines go to standard error. Both exit 1 on a database a newer release migrated.
+
+Every shipped migration stays as it was, so any release upgrades straight to the latest: there are no required
+intermediate versions.
+
+### Kubernetes: migrate in a pre-upgrade Job
+
+With Helm, run `migrate` as a hook before the new pods start, and set `validate` on the registry itself so a pod
+never starts on a schema the Job did not finish:
+
+```yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: protostar-registry-migrate
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: ghcr.io/voidprojectssoftware/protostar-registry:{{ .Values.image.tag }}
+          args: ["migrate"]
+          envFrom:
+            - secretRef:
+                name: protostar-registry   # holds ConnectionStrings__registrydb
+```
+
+and on the registry's Deployment:
+
+```yaml
+          env:
+            - name: Database__Migrate
+              value: validate
+```
+
+The hook Job runs the image's entry point with `migrate`, so it applies the migrations and exits; Helm waits for it to
+succeed before upgrading the Deployment. Back up the database before the upgrade, as anywhere else.
 
 ## Data that must persist
 
