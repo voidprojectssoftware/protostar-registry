@@ -140,4 +140,31 @@ public sealed class TranscriptFolderFilings : IFolderFilings
             .Distinct()
             .ToListAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlyList<KnownFolder>> FoldersAsync(Guid ownerId, CancellationToken cancellationToken)
+    {
+        var folders = await _db.Transcripts.AsNoTracking()
+            .Where(t => t.OwnerId == ownerId && t.ProjectFolder != null && t.ProjectId != null)
+            .GroupBy(t => new { t.MachineId, t.ProjectFolder, t.ProjectId })
+            .Select(g => new { g.Key.MachineId, g.Key.ProjectFolder, g.Key.ProjectId, Last = g.Max(t => t.UpdatedAt) })
+            .ToListAsync(cancellationToken);
+        var machines = await _db.Machines.AsNoTracking().Where(m => m.OwnerId == ownerId).ToDictionaryAsync(m => m.Id, m => m.Name, cancellationToken);
+        return folders
+            .Select(f => new KnownFolder(f.MachineId, machines.GetValueOrDefault(f.MachineId, f.MachineId.ToString()), f.ProjectFolder!, f.ProjectId!.Value, f.Last))
+            .ToList();
+    }
+
+    public async Task<ProjectIdentity?> IdentityOfFolderAsync(Guid ownerId, Guid machineId, string folder, CancellationToken cancellationToken)
+    {
+        var latest = await _db.Transcripts.AsNoTracking()
+            .Where(t => t.OwnerId == ownerId && t.MachineId == machineId && t.ProjectFolder == folder)
+            .OrderByDescending(t => t.UpdatedAt)
+            .Select(t => new { t.ProjectFactsJson })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (latest is null)
+            return null;
+        return latest.ProjectFactsJson is { } json
+            ? ProjectIdentity.From(machineId, ProjectFacts.FromJson(json))
+            : ProjectIdentity.FromFolder(machineId, folder);
+    }
 }

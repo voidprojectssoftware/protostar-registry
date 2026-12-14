@@ -119,7 +119,39 @@ public sealed class ClusterService
         }, cancellationToken);
     }
 
+    /// <summary>Adds the items an agent named, each with its kind in words; as <see cref="AddAsync(RegistryCaller, string, IReadOnlyList{ClusterItemRequest?}?, CancellationToken)"/>.</summary>
+    /// <remarks>A kind other than <c>skill</c>, <c>agent</c> or <c>project</c> (any case) is refused before anything is looked up.</remarks>
+    public Task<ClusterResult> AddAsync(RegistryCaller caller, string? name, IReadOnlyList<ClusterItemText?>? items, CancellationToken cancellationToken) =>
+        Named(name, items, out var requests) is { } refused ? Task.FromResult(refused) : AddAsync(caller, name!, requests, cancellationToken);
+
+    /// <summary>Removes the items an agent named, each with its kind in words; as <see cref="RemoveAsync(RegistryCaller, string, IReadOnlyList{ClusterItemRequest?}?, CancellationToken)"/>.</summary>
+    public Task<ClusterResult> RemoveAsync(RegistryCaller caller, string? name, IReadOnlyList<ClusterItemText?>? items, CancellationToken cancellationToken) =>
+        Named(name, items, out var requests) is { } refused ? Task.FromResult(refused) : RemoveAsync(caller, name!, requests, cancellationToken);
+
     private static readonly ClusterResult NoItems = ClusterResult.Fail(ClusterError.Invalid, "Name at least one item, each with a name.");
+
+    // A cluster name and items in words, read as a request; the refusal when the cluster is unnamed or a kind is not one.
+    private static ClusterResult? Named(string? name, IReadOnlyList<ClusterItemText?>? items, out List<ClusterItemRequest?> requests)
+    {
+        requests = [];
+        if (string.IsNullOrWhiteSpace(name))
+            return ClusterResult.Fail(ClusterError.Invalid, "Name the cluster.");
+        foreach (var item in items ?? [])
+        {
+            ClusterItemKind? kind = null;
+            if (!string.IsNullOrWhiteSpace(item?.Kind))
+            {
+                var known = Enum.GetValues<ClusterItemKind>().Where(k => k.ToString().Equals(item.Kind.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+                if (known.Count != 1)
+                    return ClusterResult.Fail(ClusterError.Invalid, $"'{item.Kind}' is not a kind: give skill, agent or project, or leave it out.");
+                kind = known[0];
+            }
+
+            requests.Add(item is null ? null : new ClusterItemRequest(item.Name, kind));
+        }
+
+        return null;
+    }
 
     // A change names at least one item, and every item has a name; otherwise nothing is looked up.
     private static List<ClusterItemReference>? References(IReadOnlyList<ClusterItemRequest?>? requested) =>
@@ -221,6 +253,13 @@ public sealed class ClusterService
         return [.. skills.Concat(agents).Concat(projects).OrderBy(i => i.Kind).ThenBy(i => i.Name, StringComparer.Ordinal).ThenBy(i => i.Id)];
     }
 }
+
+/// <summary>An item as an agent names it to add or remove: a name, and its kind in words.</summary>
+/// <param name="Name">A personal skill's or agent's exact name, or a project's name ignoring case, or its id.</param>
+/// <param name="Kind"><c>skill</c>, <c>agent</c> or <c>project</c> in any case; <c>null</c> when only one item has the name.</param>
+public sealed record ClusterItemText(
+    [property: System.ComponentModel.Description("A personal skill's or agent's exact name, a project's name (any case), or a project's id.")] string? Name,
+    [property: System.ComponentModel.Description("skill, agent or project. Needed only when the name fits more than one item.")] string? Kind = null);
 
 /// <summary>A cluster and its members under their current names.</summary>
 public sealed record ClusterView(Guid Id, string Name, DateTimeOffset CreatedAt, IReadOnlyList<ClusterItem> Members)
