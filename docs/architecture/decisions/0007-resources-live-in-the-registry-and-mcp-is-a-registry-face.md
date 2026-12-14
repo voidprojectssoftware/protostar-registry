@@ -303,7 +303,23 @@ later E10 story moves, so their builders should keep it in one place and not spr
 
 Stories filed with this record, as sub-issues of #120. "Depends on" is the order they must land.
 
-STORY_PLACEHOLDER
+| Story | Issue | What | Depends on |
+|---|---|---|---|
+| 10.1 | #126 | Every rule sits behind an application service; one `RegistryCaller` for endpoints and tools (enabler) | nothing (waits on owner question 1) |
+| 10.2 | #127 | `/mcp` over Streamable HTTP, registry access tokens, read/write classification failing closed, the seven existing read tools ported, `mcp-endpoint` | 10.1 |
+| 10.3 | #128 | Sign in from Claude Code: Protected Resource Metadata, audience-bound OpenIddict tokens, the `protostar-mcp` client, scope step-up | 10.2 |
+| 10.4 | #129 | Skills, agents and memory tools, with edits applied to stored bytes | 10.2 |
+| 10.5 | #130 | Cluster, project and machine tools | 10.2 |
+| 10.6 | protostar-cli#224 | The registry serves the secret patterns; the CLI caches them instead of a copy (changes 4.1) | nothing |
+| 10.7 | #131 | Configuration tools and one registry diff service (replaces 4.10's MCP part) | 10.2, protostar-cli#214 (4.8) |
+| 10.8 | #132 | The registry answers a skill or agent copy's sync state, rewrites `name:` on rename, one name and ambiguity rule, templates (enabler) | 10.1 |
+| 10.9 | #133 | The registry answers memory's base relation, project filters, limits and what a cluster covers (enabler) | 10.1 |
+| 10.10 | protostar-cli#225 | The CLI asks instead of deciding, and deletes its copies of those rules (enabler) | 10.8, 10.9 |
+| 10.11 | #134 | A delete preview for every resource; destructive tools with `confirm` | 10.4, 10.5 (tools wait on owner question 2) |
+| 10.12 | protostar-cli#226 | `protostar mcp` becomes a proxy to `/mcp`; CLI ADR 0001 superseded | 10.3 |
+| 10.13 | #135 | CIMD and a consent page (parked) | 10.3 (waits on owner question 3) |
+
+10.2 to 10.5 give agents parity; 10.8 to 10.10 move the rules; 10.6, 10.7 and 10.11 are where E4 and E8 meet E10.
 
 ## Consequences
 
