@@ -8,12 +8,12 @@ Feature: My agents reach the registry's own MCP endpoint
   A failure is a tool result marked isError whose text is the registry's problem. Each scenario drives /mcp with the
   MCP SDK's own client, signed in with a registry access token (ADR 0006).
 
-  Scenario: An access token sees the read tools and the skills, agents, memory, cluster and project writes
+  Scenario: An access token sees the read tools and the skills, agents, memory, cluster, project and configuration writes
     Given a running registry
     And the user "alice" is signed in
     And alice has created the access token "agent"
     When alice's agent connects to the MCP endpoint with the token "agent"
-    Then the agent sees exactly the tools "search, list_sessions, get_session, get_session_skills, get_session_agents, get_memory, get_agent, list_skills, get_skill, create_skill, edit_skill, rename_skill, list_agents, create_agent, edit_agent, rename_agent, list_memory, create_memory, edit_memory, list_clusters, get_cluster, create_cluster, rename_cluster, add_to_cluster, remove_from_cluster, list_projects, link_project, unlink_project, list_machines, preview_delete_skill, delete_skill, preview_delete_agent, delete_agent, preview_delete_memory, delete_memory, preview_delete_session, delete_session, preview_delete_cluster, delete_cluster"
+    Then the agent sees exactly the tools "search, list_sessions, get_session, get_session_skills, get_session_agents, get_memory, get_agent, list_skills, get_skill, create_skill, edit_skill, rename_skill, list_agents, create_agent, edit_agent, rename_agent, list_memory, create_memory, edit_memory, list_clusters, get_cluster, create_cluster, rename_cluster, add_to_cluster, remove_from_cluster, list_projects, link_project, unlink_project, list_machines, preview_delete_skill, delete_skill, preview_delete_agent, delete_agent, preview_delete_memory, delete_memory, preview_delete_session, delete_session, preview_delete_cluster, delete_cluster, list_config, get_config, diff_config, create_config, edit_config, rename_config, preview_delete_config, delete_config"
 
   # The classification of every tool the endpoint serves, as AccessTokens.feature classifies endpoints. A new tool fails
   # this scenario until it is added here: read (marked readOnlyHint, so a read-only token may call it), write, or destructive
@@ -64,6 +64,14 @@ Feature: My agents reach the registry's own MCP endpoint
       | delete_session         | destructive |
       | preview_delete_cluster | read        |
       | delete_cluster         | destructive |
+      | list_config            | read        |
+      | get_config             | read        |
+      | diff_config            | read        |
+      | create_config          | write       |
+      | edit_config            | write       |
+      | rename_config          | write       |
+      | preview_delete_config  | read        |
+      | delete_config          | destructive |
     And the agent is let in by every "read" tool
     And the agent is refused as read-only by every "write" tool
     And the agent is refused as read-only by every "destructive" tool
