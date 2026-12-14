@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.8.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.7.0...v0.8.0) (2026-12-14)
+
+
+### Features
+
+* **image:** publish the registry image for linux/arm64 as well as linux/amd64 ([#117](https://github.com/voidprojectssoftware/protostar-registry/issues/117)) ([#123](https://github.com/voidprojectssoftware/protostar-registry/issues/123)) ([a40b2fb](https://github.com/voidprojectssoftware/protostar-registry/commit/a40b2fb7e29d0ff068aa62af5c5297b388b26e8e))
+* **memory:** delete a memory file for every machine, keeping or erasing its versions (protostar-cli[#164](https://github.com/voidprojectssoftware/protostar-registry/issues/164)) ([#122](https://github.com/voidprojectssoftware/protostar-registry/issues/122)) ([a8e4c05](https://github.com/voidprojectssoftware/protostar-registry/commit/a8e4c054c365263391a4f6e599ef1e9b8d753eac))
+* **sessions:** delete a session for good, and refuse to take it back (protostar-cli[#166](https://github.com/voidprojectssoftware/protostar-registry/issues/166)) ([#121](https://github.com/voidprojectssoftware/protostar-registry/issues/121)) ([00946d3](https://github.com/voidprojectssoftware/protostar-registry/commit/00946d39b2eeb2b7cbbda924bfc06c33d41f8104))
+
 ## [0.7.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.6.0...v0.7.0) (2026-12-14)
 
 
