@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Projects;
@@ -145,13 +146,21 @@ public sealed class SearchService
         var fileIds = rows.Where(r => r.MemoryFileId is not null).Select(r => r.MemoryFileId!.Value).ToList();
         var files = await _db.MemoryFiles.AsNoTracking()
             .Where(f => f.OwnerId == ownerId && fileIds.Contains(f.Id))
-            .Select(f => new { f.Id, f.ProjectId, f.Path, f.UpdatedAt })
+            .Select(f => new
+            {
+                f.Id, f.ProjectId, f.Path, f.UpdatedAt,
+                Latest = f.Versions.OrderByDescending(v => v.Number).Select(v => new { v.MachineId, v.Provenance }).FirstOrDefault(),
+            })
             .ToDictionaryAsync(f => f.Id, cancellationToken);
 
         var agentIds = rows.Where(r => r.AgentId is not null).Select(r => r.AgentId!.Value).ToList();
         var agents = await _db.Agents.AsNoTracking()
             .Where(a => a.CreatorId == ownerId && agentIds.Contains(a.Id) && a.CurrentVersion != null)
-            .Select(a => new { a.Id, a.Name, a.ProjectId, a.CurrentVersion!.VersionNumber, a.CurrentVersion.Description, a.CurrentVersion.CreatedAt })
+            .Select(a => new
+            {
+                a.Id, a.Name, a.ProjectId, a.CurrentVersion!.VersionNumber, a.CurrentVersion.Description, a.CurrentVersion.CreatedAt,
+                a.CurrentVersion.PushedFromMachineId, a.CurrentVersion.Provenance,
+            })
             .ToDictionaryAsync(a => a.Id, cancellationToken);
 
         var projectIds = transcripts.Values.Where(t => t.ProjectId is not null).Select(t => t.ProjectId!.Value)
@@ -175,21 +184,24 @@ public sealed class SearchService
                     SearchSource.Session, t.Harness.Value, t.Key.Value, t.ParentKey?.Value,
                     SecretRedactor.RedactOrNull(t.Summary.Title ?? t.Summary.FirstPrompt), null,
                     t.ProjectId, t.ProjectId is { } p ? projectNames.GetValueOrDefault(p) : null,
-                    t.MachineId, machineNames.GetValueOrDefault(t.MachineId), t.Summary.LastActivityAt, row.Snippet, row.Rank, null, null, null));
+                    t.MachineId, machineNames.GetValueOrDefault(t.MachineId), t.Summary.LastActivityAt, row.Snippet, row.Rank, null, null, null,
+                    Provenance.OrMachine(t.Provenance, t.MachineId)));
             }
             else if (row.MemoryFileId is { } fileId && files.TryGetValue(fileId, out var f))
             {
                 hits.Add(new SearchHit(
                     SearchSource.Memory, null, null, null, null, f.Path.Value,
                     f.ProjectId, projectNames.GetValueOrDefault(f.ProjectId),
-                    row.MachineId, row.MachineId is { } m ? machineNames.GetValueOrDefault(m) : null, f.UpdatedAt, row.Snippet, row.Rank, null, null, null));
+                    row.MachineId, row.MachineId is { } m ? machineNames.GetValueOrDefault(m) : null, f.UpdatedAt, row.Snippet, row.Rank, null, null, null,
+                    f.Latest is { } latest ? Provenance.OrMachine(latest.Provenance, latest.MachineId) : null));
             }
             else if (row.AgentId is { } agentId && agents.TryGetValue(agentId, out var a))
             {
                 hits.Add(new SearchHit(
                     SearchSource.Agent, null, null, null, null, null,
                     a.ProjectId, a.ProjectId is { } p ? projectNames.GetValueOrDefault(p) : null,
-                    null, null, a.CreatedAt, row.Snippet, row.Rank, a.Name, a.VersionNumber, SecretRedactor.Redact(a.Description)));
+                    null, null, a.CreatedAt, row.Snippet, row.Rank, a.Name, a.VersionNumber, SecretRedactor.Redact(a.Description),
+                    Provenance.OrMachine(a.Provenance, a.PushedFromMachineId)));
             }
         }
 
@@ -224,9 +236,14 @@ public sealed record SearchQuery(string? Text, string? Kind, string? Project, in
 /// <param name="Name">For an agent, its name: read it with <c>GET /v1/agents/{name}/content</c> (with <c>projectId</c> for a project agent).</param>
 /// <param name="Version">For an agent, its current version, the one searched.</param>
 /// <param name="Description">For an agent, its current version's description, redacted.</param>
+/// <param name="Provenance">
+/// Where it came from (ADR 0012): a session's registration, a memory file's latest version, an agent's current version. Only a
+/// machine id for one from before the registry kept this.
+/// </param>
 public sealed record SearchHit(
     SearchSource Kind, string? Harness, string? Key, string? ParentKey, string? Title, string? Path, Guid? ProjectId, string? ProjectName,
-    Guid? MachineId, string? MachineName, DateTimeOffset? Date, string Snippet, double Rank, string? Name, int? Version, string? Description);
+    Guid? MachineId, string? MachineName, DateTimeOffset? Date, string Snippet, double Rank, string? Name, int? Version, string? Description,
+    Provenance? Provenance = null);
 
 /// <summary>Hits, or why the search was refused.</summary>
 public sealed record SearchResult(IReadOnlyList<SearchHit>? Hits, string? Problem)

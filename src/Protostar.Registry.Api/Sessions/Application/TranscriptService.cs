@@ -155,12 +155,13 @@ public sealed class TranscriptService
             ? await _projects.ResolveAsync(ownerId, request.MachineId, facts, facts.WorkingDirectory, cancellationToken)
             : ((ProjectResolution Resolution, ProjectIdentity Identity)?)null;
 
+        var provenance = await PushProvenance.CaptureAsync(_db, caller, request.MachineId, cancellationToken, harness.Value, keepSource: false);
         var now = DateTimeOffset.UtcNow;
         var transcript = await FindAsync(ownerId, harness, key, cancellationToken);
         var created = transcript is null;
         if (transcript is null)
         {
-            transcript = Transcript.Register(ownerId, harness, key, request.Kind, parentKey, request.MachineId, request.SourcePath, request.Metadata?.GetRawText(), now);
+            transcript = Transcript.Register(ownerId, harness, key, request.Kind, parentKey, request.MachineId, request.SourcePath, request.Metadata?.GetRawText(), now, provenance);
             _db.Transcripts.Add(transcript);
         }
         else if (transcript.Kind != request.Kind)
@@ -169,7 +170,7 @@ public sealed class TranscriptService
         }
         else
         {
-            transcript.Describe(request.MachineId, request.SourcePath, request.Metadata?.GetRawText(), now);
+            transcript.Describe(request.MachineId, request.SourcePath, request.Metadata?.GetRawText(), now, provenance);
         }
 
         if (filing is { } filed)

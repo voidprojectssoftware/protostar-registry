@@ -176,6 +176,7 @@ public sealed class Skill : AggregateRoot, IMovesWithFolder
     /// pusher does not say, as clients from before this rule do.
     /// </param>
     /// <param name="pushedFrom">The machine the push came from, kept on a new version as <see cref="SkillVersion.PushedFromMachineId"/>; <c>null</c> when the client does not say.</param>
+    /// <param name="provenance">Where the push came from (ADR 0012), kept on a new version; its machine stands in for <paramref name="pushedFrom"/> when that is <c>null</c>.</param>
     /// <remarks>
     /// Unchanged, stale or the next number is decided by <see cref="VersionLine.Decide"/>, shared with agents. A push
     /// that names a base must be based on the current version, or it would stack an edit made from an
@@ -195,7 +196,8 @@ public sealed class Skill : AggregateRoot, IMovesWithFolder
     /// <paramref name="baseVersion"/> is given and is not the current version.
     /// </exception>
     public SkillVersionPushOutcome PushVersion(
-        Guid pushedBy, SkillManifest manifest, IReadOnlyList<SkillFileContent> files, DateTimeOffset now, int? baseVersion = null, Guid? pushedFrom = null)
+        Guid pushedBy, SkillManifest manifest, IReadOnlyList<SkillFileContent> files, DateTimeOffset now, int? baseVersion = null, Guid? pushedFrom = null,
+        Provenance? provenance = null)
     {
         if (!SkillCreatorPolicy.CanChange(this, pushedBy))
             throw new SkillCreatorViolationException(Id, pushedBy);
@@ -211,7 +213,7 @@ public sealed class Skill : AggregateRoot, IMovesWithFolder
             throw new SkillVersionStaleException(baseVersion!.Value, decision.Number);
 
         var versionNumber = decision.Number;
-        var version = SkillVersion.Create(Id, versionNumber, manifest, files, contentHash, pushedBy, pushedFrom, now);
+        var version = SkillVersion.Create(Id, versionNumber, manifest, files, contentHash, pushedBy, pushedFrom, now, provenance);
 
         _versions.Add(version);
         CurrentVersion = version;

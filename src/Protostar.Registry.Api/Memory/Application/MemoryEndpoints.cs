@@ -264,9 +264,10 @@ public static class MemoryEndpoints
     }
 
     private static async Task<IResult> WriteByIdAsync(
-        [Description("The file's id.")] Guid id, MemoryFileWriteRequest request, ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
+        [Description("The file's id.")] Guid id, MemoryFileWriteRequest request, [FromHeader(Name = ReportedProvenance.Header), Description(ReportedProvenance.HeaderDescription)] string? provenance,
+        ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
     {
-        if (RegistryCaller.From(user) is not { } caller)
+        if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
         return WriteOutcome(await service.WriteByIdAsync(caller, id, request, cancellationToken));
@@ -318,9 +319,10 @@ public static class MemoryEndpoints
 
     private static async Task<IResult> WriteAsync(
         [Description("The project, as `GET /v1/memory` or `POST /v1/projects/resolve` gives it.")] Guid projectId,
-        MemoryWriteRequest request, ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
+        MemoryWriteRequest request, [FromHeader(Name = ReportedProvenance.Header), Description(ReportedProvenance.HeaderDescription)] string? provenance,
+        ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
     {
-        if (RegistryCaller.From(user) is not { } caller)
+        if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
         return WriteOutcome(await service.WriteAsync(caller, projectId, request, cancellationToken));
@@ -378,9 +380,11 @@ public static class MemoryEndpoints
             _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Message),
         };
 
-    private static async Task<IResult> PushAsync(MemoryPushRequest request, ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
+    private static async Task<IResult> PushAsync(
+        MemoryPushRequest request, [FromHeader(Name = ReportedProvenance.Header), Description(ReportedProvenance.HeaderDescription)] string? provenance,
+        ClaimsPrincipal user, MemoryService service, CancellationToken cancellationToken)
     {
-        if (RegistryCaller.From(user) is not { } caller)
+        if (RegistryCaller.From(user, provenance) is not { } caller)
             return Results.Unauthorized();
 
         var result = await service.PushAsync(caller, request, cancellationToken);

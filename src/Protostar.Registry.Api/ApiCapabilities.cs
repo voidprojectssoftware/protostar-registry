@@ -366,6 +366,15 @@ internal static class ApiCapabilities
     /// </summary>
     public const string SnapshotIds = "snapshot-ids";
 
+    /// <summary>
+    /// Every version a push stores records where it came from (ADR 0012): a <c>Protostar-Provenance</c> header on a push is read
+    /// and kept, with the machine's name and operating system at push time, on each skill, agent and memory file version, each
+    /// machine snapshot version and each transcript. Reads carry it as <c>provenance</c>: the version histories, skill and agent
+    /// lists and reads (the current version's), memory file versions and content, snapshots, transcripts and search hits. A version stored
+    /// before has only its machine id there. A push without the header still works and still records the machine's name and system.
+    /// </summary>
+    public const string VersionProvenance = "version-provenance";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -403,5 +412,6 @@ internal static class ApiCapabilities
         AgentIds,
         TranscriptIds,
         SnapshotIds,
+        VersionProvenance,
     ];
 }

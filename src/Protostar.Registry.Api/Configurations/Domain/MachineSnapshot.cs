@@ -63,8 +63,10 @@ public sealed class MachineSnapshot : AggregateRoot
     /// <param name="document">The validated document.</param>
     /// <param name="files">Its files' bytes by entry key, as <see cref="ConfigurationDocument.Parse"/> returned them.</param>
     /// <param name="now">When it is pushed.</param>
+    /// <param name="provenance">Where the push came from (ADR 0012), kept on a new version.</param>
     /// <exception cref="InvalidOperationException"><paramref name="pushedBy"/> is not the owner, or the document is for another harness.</exception>
-    public MachineSnapshotPushOutcome Push(Guid pushedBy, ConfigurationDocument document, IReadOnlyDictionary<string, byte[]> files, DateTimeOffset now)
+    public MachineSnapshotPushOutcome Push(
+        Guid pushedBy, ConfigurationDocument document, IReadOnlyDictionary<string, byte[]> files, DateTimeOffset now, Provenance? provenance = null)
     {
         // A snapshot is always loaded by its owner, so either of these is a programming error, not input.
         if (pushedBy != OwnerId)
@@ -75,7 +77,7 @@ public sealed class MachineSnapshot : AggregateRoot
         if (CurrentDocumentHash == document.Hash)
             return new MachineSnapshotPushOutcome(false, CurrentVersionNumber);
 
-        var version = MachineSnapshotVersion.Create(Id, CurrentVersionNumber + 1, document, files, now);
+        var version = MachineSnapshotVersion.Create(Id, CurrentVersionNumber + 1, document, files, now, provenance);
         _versions.Add(version);
         CurrentVersionNumber = version.VersionNumber;
         CurrentDocumentHash = document.Hash;

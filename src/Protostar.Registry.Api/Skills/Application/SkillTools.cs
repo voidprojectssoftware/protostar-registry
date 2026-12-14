@@ -47,6 +47,7 @@ public sealed class SkillTools
         {
             ["id"] = s.Id, ["name"] = s.Name, ["projectId"] = s.ProjectId, ["project"] = s.ProjectName, ["version"] = s.Version,
             ["description"] = s.Description, ["updatedAt"] = s.UpdatedAt, ["fileCount"] = s.FileCount,
+            ["provenance"] = ToolResult.Provenance(s.Provenance),
         })]));
     }
 

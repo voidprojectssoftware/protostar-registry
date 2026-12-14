@@ -64,7 +64,8 @@ public sealed class SkillPushService
                 return Record(activity, SkillPushResult.Failed(fallbackName, SkillPushError.InvalidFields, NoFiles));
 
             activity.Machine(read.PushedFrom);
-            return Record(activity, await PushAsync(caller.UserId, read.Project, fallbackName, uploads, read.BaseVersion, read.PushedFrom, cancellationToken));
+            var provenance = await PushProvenance.CaptureAsync(_db, caller, read.PushedFrom, cancellationToken);
+            return Record(activity, await PushAsync(caller.UserId, read.Project, fallbackName, uploads, read.BaseVersion, read.PushedFrom, provenance, cancellationToken));
         }
         catch (Exception exception)
         {
@@ -91,7 +92,8 @@ public sealed class SkillPushService
         activity.Resource(ProtostarAttributes.ResourceKinds.Skill, name: name).Caller(caller).Project(projectId).Items(uploads.Count);
         try
         {
-            return Record(activity, await PushAsync(caller.UserId, null, name, uploads, baseVersion, caller.MachineId, cancellationToken, projectId));
+            var provenance = await PushProvenance.CaptureAsync(_db, caller, caller.MachineId, cancellationToken);
+            return Record(activity, await PushAsync(caller.UserId, null, name, uploads, baseVersion, caller.MachineId, provenance, cancellationToken, projectId));
         }
         catch (Exception exception)
         {
@@ -128,10 +130,11 @@ public sealed class SkillPushService
             }
 
             activity.Machine(read.PushedFrom);
+            var provenance = await PushProvenance.CaptureAsync(_db, caller, read.PushedFrom, cancellationToken);
             var skills = GroupBySkillDirectory(uploads);
             var results = new List<SkillPushResult>(skills.Count);
             foreach (var (skillDirectory, skillFiles) in skills)
-                results.Add(await PushAsync(caller.UserId, null, skillDirectory, skillFiles, baseVersion: null, read.PushedFrom, cancellationToken));
+                results.Add(await PushAsync(caller.UserId, null, skillDirectory, skillFiles, baseVersion: null, read.PushedFrom, provenance, cancellationToken));
             activity.Items(results.Count).Outcome(ProtostarOutcome.Ok);
             return new SkillBulkPushResult(null, results);
         }
@@ -193,6 +196,7 @@ public sealed class SkillPushService
     /// <param name="uploads">The skill's files, relative to its root.</param>
     /// <param name="baseVersion">The version the pusher's copy was based on (0 for none); <c>null</c> when it does not say.</param>
     /// <param name="pushedFrom">The machine the push came from, kept on a new version; <c>null</c> when the client does not say.</param>
+    /// <param name="provenance">Where the push came from (ADR 0012), kept on a new version.</param>
     /// <param name="cancellationToken">Cancels the push.</param>
     private async Task<SkillPushResult> PushAsync(
         Guid creatorId,
@@ -201,6 +205,7 @@ public sealed class SkillPushService
         IReadOnlyList<SkillFileUpload> uploads,
         int? baseVersion,
         Guid? pushedFrom,
+        Provenance? provenance,
         CancellationToken cancellationToken,
         Guid? knownProjectId = null)
     {
@@ -262,7 +267,7 @@ public sealed class SkillPushService
         SkillVersionPushOutcome outcome;
         try
         {
-            outcome = skill.PushVersion(creatorId, manifest, files, now, baseVersion, pushedFrom);
+            outcome = skill.PushVersion(creatorId, manifest, files, now, baseVersion, pushedFrom, provenance);
         }
         catch (SkillVersionStaleException exception)
         {

@@ -41,7 +41,8 @@ public sealed record VersionHistoryResponse(string Name, Guid? ProjectId, bool D
             e.MachineId is { } id ? new VersionMachineItem(id, history.MachineNames.GetValueOrDefault(id)) : null,
             e.From,
             e.To,
-            e.ContentKept)).ToArray());
+            e.ContentKept,
+            e.Provenance)).ToArray());
 }
 
 /// <summary>One entry of <see cref="VersionHistoryResponse.Versions"/>.</summary>
@@ -53,8 +54,14 @@ public sealed record VersionHistoryResponse(string Name, Guid? ProjectId, bool D
 /// <param name="From">For <c>renamed</c>, the old name.</param>
 /// <param name="To">For <c>renamed</c>, the new name.</param>
 /// <param name="ContentAvailable">True when the version can be downloaded by its number; false for a deleted item.</param>
+/// <param name="Provenance">
+/// Where a version came from, as recorded when it was pushed (ADR 0012): the machine's name and operating system then, the
+/// CLI and harness versions, the source folder. For a version stored before the registry kept this, only its machine id is
+/// known; <c>null</c> when nothing is, and for <c>renamed</c> and <c>deleted</c>.
+/// </param>
 public sealed record VersionHistoryItem(
-    string Change, int Version, DateTimeOffset? At, string? ContentHash, VersionMachineItem? Machine, string? From, string? To, bool ContentAvailable);
+    string Change, int Version, DateTimeOffset? At, string? ContentHash, VersionMachineItem? Machine, string? From, string? To, bool ContentAvailable,
+    Provenance? Provenance);
 
 /// <summary>A pushing machine in <see cref="VersionHistoryItem"/>: its id, and its name when it is one of the caller's registered machines.</summary>
 public sealed record VersionMachineItem(Guid Id, string? Name);

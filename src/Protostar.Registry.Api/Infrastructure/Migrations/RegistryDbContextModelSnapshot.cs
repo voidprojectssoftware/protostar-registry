@@ -346,6 +346,9 @@ namespace Protostar.Registry.Api.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("Provenance")
+                        .HasColumnType("jsonb");
+
                     b.Property<Guid>("PushedById")
                         .HasColumnType("uuid");
 
@@ -663,6 +666,9 @@ namespace Protostar.Registry.Api.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<string>("Provenance")
+                        .HasColumnType("jsonb");
+
                     b.Property<DateTimeOffset>("PushedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -874,6 +880,9 @@ namespace Protostar.Registry.Api.Migrations
 
                     b.Property<int>("Number")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Provenance")
+                        .HasColumnType("jsonb");
 
                     b.Property<string>("Sha256")
                         .IsRequired()
@@ -1145,6 +1154,9 @@ namespace Protostar.Registry.Api.Migrations
                     b.Property<string>("ProjectSubpath")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("Provenance")
+                        .HasColumnType("jsonb");
 
                     b.Property<int>("Revision")
                         .HasColumnType("integer");
@@ -1433,6 +1445,9 @@ namespace Protostar.Registry.Api.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("MetadataJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Provenance")
                         .HasColumnType("jsonb");
 
                     b.Property<Guid>("PushedById")

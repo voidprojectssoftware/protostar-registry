@@ -138,6 +138,7 @@ public sealed class Agent : AggregateRoot, IMovesWithFolder
     /// <param name="now">When it is pushed.</param>
     /// <param name="baseVersion">The version the pusher's copy was last synced from (0 for none), or <c>null</c> when it does not say.</param>
     /// <param name="pushedFrom">The machine the push came from, kept on a new version as <see cref="AgentVersion.PushedFromMachineId"/>; <c>null</c> when the client does not say.</param>
+    /// <param name="provenance">Where the push came from (ADR 0012), kept on a new version.</param>
     /// <remarks>
     /// The rules are <see cref="Skills.Skill.PushVersion"/>'s. Unchanged means the same bytes: a file moved to another
     /// subfolder with nothing else changed is the same version, so the path recorded is the one it was first pushed with.
@@ -146,7 +147,8 @@ public sealed class Agent : AggregateRoot, IMovesWithFolder
     /// <exception cref="AgentSizeExceededException">The file exceeds <see cref="AgentSizePolicy"/>.</exception>
     /// <exception cref="AgentVersionStaleException"><paramref name="baseVersion"/> is given and is not the current version.</exception>
     public AgentVersionPushOutcome PushVersion(
-        Guid pushedBy, AgentManifest manifest, RelativePath path, byte[] content, DateTimeOffset now, int? baseVersion = null, Guid? pushedFrom = null)
+        Guid pushedBy, AgentManifest manifest, RelativePath path, byte[] content, DateTimeOffset now, int? baseVersion = null, Guid? pushedFrom = null,
+        Provenance? provenance = null)
     {
         EnsureCreator(pushedBy);
 
@@ -161,7 +163,7 @@ public sealed class Agent : AggregateRoot, IMovesWithFolder
             throw new AgentVersionStaleException(baseVersion!.Value, decision.Number);
 
         var versionNumber = decision.Number;
-        var version = AgentVersion.Create(Id, versionNumber, manifest, path, content, contentHash, pushedBy, pushedFrom, now);
+        var version = AgentVersion.Create(Id, versionNumber, manifest, path, content, contentHash, pushedBy, pushedFrom, now, provenance);
 
         _versions.Add(version);
         CurrentVersion = version;

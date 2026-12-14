@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 
@@ -62,6 +63,7 @@ public sealed class SnapshotService
         if (machine is null)
             return SnapshotPushResult.UnknownMachine($"Machine {machineId} is not registered. Register it with PUT /v1/machines/{{machineId}} first.");
 
+        var provenance = await PushProvenance.CaptureAsync(_db, caller, machineId, cancellationToken, parsedDocument.Harness);
         for (var attempt = 1; ; attempt++)
         {
             var now = DateTimeOffset.UtcNow;
@@ -73,7 +75,7 @@ public sealed class SnapshotService
                 _db.MachineSnapshots.Add(snapshot);
             }
 
-            var outcome = snapshot.Push(ownerId, parsedDocument, parsed.Files, now);
+            var outcome = snapshot.Push(ownerId, parsedDocument, parsed.Files, now, provenance);
             if (!outcome.Created)
                 return SnapshotPushResult.Stored(false, machineId, outcome.Version, parsedDocument, snapshot.Id);
 
@@ -126,7 +128,7 @@ public sealed class SnapshotService
                 r.Snapshot.Harness,
                 Version = _db.MachineSnapshotVersions
                     .Where(v => v.SnapshotId == r.Snapshot.Id && v.VersionNumber == r.Snapshot.CurrentVersionNumber)
-                    .Select(v => new { v.VersionNumber, v.DocumentHash, v.EntryCount, v.Size, v.PushedAt })
+                    .Select(v => new { v.VersionNumber, v.DocumentHash, v.EntryCount, v.Size, v.PushedAt, v.Provenance })
                     .First(),
             })
             .ToListAsync(cancellationToken);
@@ -134,7 +136,7 @@ public sealed class SnapshotService
         return rows
             .Select(r => new SnapshotSummary(
                 r.MachineId, r.MachineName, r.OperatingSystem, r.Harness, r.Version.VersionNumber, r.Version.DocumentHash.Value, r.Version.EntryCount,
-                r.Version.Size, r.Version.PushedAt, r.Id))
+                r.Version.Size, r.Version.PushedAt, r.Id, Provenance.OrMachine(r.Version.Provenance, r.MachineId)))
             .OrderBy(s => s.MachineName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(s => s.Harness, StringComparer.Ordinal)
             .ToList();
@@ -359,9 +361,13 @@ public sealed record SnapshotLookup<T>(T? Value, string? Missing)
 }
 
 /// <summary>One snapshot in the caller's list, described by its current version.</summary>
+/// <remarks>
+/// <c>MachineName</c> and <c>OperatingSystem</c> are the machine's now; <c>Provenance</c> is where the current version came
+/// from when it was pushed (ADR 0012).
+/// </remarks>
 public sealed record SnapshotSummary(
     Guid MachineId, string MachineName, string OperatingSystem, string Harness, int Version, string DocumentHash, int Entries, long Size, DateTimeOffset PushedAt,
-    Guid Id);
+    Guid Id, Provenance? Provenance = null);
 
 /// <summary>One stored version of a snapshot: its machine, its document and its files' bytes by entry key.</summary>
 public sealed record StoredSnapshotVersion(

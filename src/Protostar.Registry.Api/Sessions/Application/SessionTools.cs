@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Mcp;
 
 namespace Protostar.Registry.Api.Sessions;
@@ -140,7 +141,7 @@ public sealed class SessionTools
         return ToolResult.Node(new SessionRecord(
             t.Id, t.Harness, t.Key, t.Kind, t.ParentKey, t.Title, t.FirstPrompt, t.ProjectId, t.Project, t.ProjectSubpath, t.WorkingDirectory,
             t.GitBranch, t.MachineId, t.MachineName, t.SourcePath, t.StartedAt, t.LastActivityAt, t.UserMessages, t.AssistantMessages, t.Length,
-            t.SubagentCount));
+            t.SubagentCount, t.Provenance));
     }
 
     // `Id` is the registry's id for the session (ADR 0009) and `Key` the harness's key for it, as in the HTTP API and the CLI's
@@ -148,7 +149,8 @@ public sealed class SessionTools
     private sealed record SessionRecord(
         Guid Id, string Harness, string Key, TranscriptKind Kind, string? ParentKey, string? Title, string? FirstPrompt, Guid? ProjectId,
         string? Project, string? ProjectSubpath, string? WorkingDirectory, string? GitBranch, Guid MachineId, string? MachineName, string SourcePath,
-        DateTimeOffset? StartedAt, DateTimeOffset? LastActivityAt, int UserMessages, int AssistantMessages, long Length, int SubagentCount);
+        DateTimeOffset? StartedAt, DateTimeOffset? LastActivityAt, int UserMessages, int AssistantMessages, long Length, int SubagentCount,
+        Provenance? Provenance);
 
     private static CallToolResult Refusal(SessionLookup lookup) => lookup.Outcome switch
     {
