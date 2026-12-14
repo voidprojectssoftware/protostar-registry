@@ -101,7 +101,8 @@ public static class SchemaMigration
     /// <remarks>
     /// The script is idempotent (each migration guarded by a check of the history table), so it is safe to run on the
     /// database it was made from or one that moved on since. It starts from the last migration the database has, so a
-    /// reviewer reads only what would change; on an empty database it is the whole schema.
+    /// reviewer reads only what would change; on an empty database it is the whole schema, and on an up-to-date one a
+    /// single SQL comment saying so.
     /// </remarks>
     public static async Task<int> ScriptCommandAsync(IServiceProvider services, TextWriter output, CancellationToken cancellationToken = default)
     {
@@ -114,7 +115,8 @@ public static class SchemaMigration
         var script = database.GetService<IMigrator>().GenerateScript(
             fromMigration: applied.Count == 0 ? null : applied[^1],
             options: MigrationsSqlGenerationOptions.Idempotent);
-        await output.WriteAsync(script);
+        // An up-to-date database gives an empty script; say so, so an empty file is not mistaken for a failure.
+        await output.WriteAsync(script.Length > 0 ? script : "-- The database is up to date; there is nothing to apply.\n");
         await output.FlushAsync(cancellationToken);
         return 0;
     }
