@@ -14,7 +14,7 @@
                    "memory-redacted-read", "agents", "agent-content", "session-agents", "agent-search",
                    "agent-tombstone-hashes", "access-tokens", "clusters",
                    "memory-write", "skill-redacted-read", "memory-pulled-copies",
-                   "pushing-machine", "session-delete"]
+                   "pushing-machine", "session-delete", "memory-delete"]
 }
 ```
 

@@ -14,7 +14,7 @@ using Protostar.Registry.Api.Infrastructure;
 namespace Protostar.Registry.Api.Migrations
 {
     [DbContext(typeof(RegistryDbContext))]
-    [Migration("20261214025155_MemoryFileDelete")]
+    [Migration("20261214032220_MemoryFileDelete")]
     partial class MemoryFileDelete
     {
         /// <inheritdoc />
@@ -764,6 +764,27 @@ namespace Protostar.Registry.Api.Migrations
                     b.ToTable("SearchEntries");
                 });
 
+            modelBuilder.Entity("Protostar.Registry.Api.Sessions.DeletedTranscript", b =>
+                {
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Harness")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Key")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("OwnerId", "Harness", "Key");
+
+                    b.ToTable("DeletedTranscripts");
+                });
+
             modelBuilder.Entity("Protostar.Registry.Api.Sessions.Machine", b =>
                 {
                     b.Property<Guid>("OwnerId")
@@ -1359,6 +1380,15 @@ namespace Protostar.Registry.Api.Migrations
                         .WithMany()
                         .HasForeignKey("TranscriptId")
                         .OnDelete(DeleteBehavior.Cascade);
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Sessions.DeletedTranscript", b =>
+                {
+                    b.HasOne("Protostar.Registry.Api.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Protostar.Registry.Api.Sessions.Machine", b =>
