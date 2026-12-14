@@ -524,6 +524,47 @@ public sealed class MemoryService
                 .ToList()));
     }
 
+    /// <summary>The redacted memory of the project <paramref name="project"/> names, or of its one file at <paramref name="path"/>, as an agent reads it.</summary>
+    /// <param name="project">The project's id, or text in its name, matched against the caller's projects that have memory.</param>
+    /// <param name="path">One file's path in the project's memory folder; <c>null</c> or blank for every file.</param>
+    /// <remarks>
+    /// An id matches exactly; anything else is text in the name, ignoring case. When text matches several projects, one whose
+    /// whole name it is wins, so a project whose name another contains stays reachable; otherwise the matches come back to
+    /// choose from. This was the CLI's rule (ADR 0007, story 10.2). <c>.</c> is refused: it means the folder the CLI runs in.
+    /// </remarks>
+    public async Task<MemoryRead> ReadAsync(RegistryCaller caller, string? project, string? path, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(project))
+            return MemoryRead.Refused(MemoryReadOutcome.Invalid, "project is required: a project id or text in its name.");
+        project = project.Trim();
+        if (project == ".")
+            return MemoryRead.Refused(MemoryReadOutcome.Invalid, "project '.' means the folder the CLI runs in, which the registry cannot see: give the project's id or text in its name.");
+
+        var projects = await ListProjectsAsync(caller, cancellationToken);
+        var matches = Guid.TryParse(project, out var id)
+            ? projects.Where(p => p.ProjectId == id).ToList()
+            : projects.Where(p => p.ProjectName.Contains(project, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count > 1)
+        {
+            var exact = matches.Where(p => string.Equals(p.ProjectName, project, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (exact.Count != 1)
+                return new MemoryRead(MemoryReadOutcome.Ambiguous, $"'{project}' matches more than one project with memory. Give its id.", null, matches);
+            matches = exact;
+        }
+        if (matches.Count == 0)
+            return new MemoryRead(MemoryReadOutcome.UnknownProject, $"No project with memory matches '{project}'.", null, projects);
+
+        var found = matches[0];
+        var content = await GetContentAsync(caller, found.ProjectId, string.IsNullOrWhiteSpace(path) ? null : path, null, redacted: true, cancellationToken);
+        return content.Failure switch
+        {
+            MemoryFailure.None => new MemoryRead(MemoryReadOutcome.Found, null, content.Value, []),
+            MemoryFailure.Invalid => MemoryRead.Refused(MemoryReadOutcome.Invalid, content.Message!),
+            // The service names the project by its id; the caller knows it by its name.
+            _ => MemoryRead.Refused(MemoryReadOutcome.UnknownFile, content.Message!.Replace(found.ProjectId.ToString(), found.ProjectName, StringComparison.OrdinalIgnoreCase)),
+        };
+    }
+
     // The content with known secrets replaced by markers, and its hash; content with none comes back as it was.
     private static (byte[] Content, Sha256Hash Sha256) Redact(byte[] content, Sha256Hash sha256)
     {
@@ -664,6 +705,32 @@ public sealed record MemoryFileContent(
 /// <param name="Version">Its number.</param>
 /// <param name="Base">The version its sender had last synced (<see cref="MemoryFileVersion.BaseNumber"/>); <c>null</c> when unknown or none.</param>
 public sealed record MemoryVersionBase(int Version, int? Base);
+
+/// <summary>What <see cref="MemoryService.ReadAsync"/> found.</summary>
+public enum MemoryReadOutcome
+{
+    Found,
+
+    /// <summary>An argument was missing or malformed.</summary>
+    Invalid,
+
+    /// <summary>No project with memory matches; <see cref="MemoryRead.Projects"/> lists every one that has memory.</summary>
+    UnknownProject,
+
+    /// <summary>The project has no memory file at that path.</summary>
+    UnknownFile,
+
+    /// <summary>The text matches several projects and is none's whole name; <see cref="MemoryRead.Projects"/> lists them.</summary>
+    Ambiguous,
+}
+
+/// <summary>A project's redacted memory as an agent reads it, or why it could not be read.</summary>
+/// <param name="Message">For a refusal, why, in words.</param>
+/// <param name="Projects">The projects to choose from, for <see cref="MemoryReadOutcome.UnknownProject"/> and <see cref="MemoryReadOutcome.Ambiguous"/>.</param>
+public sealed record MemoryRead(MemoryReadOutcome Outcome, string? Message, MemoryProjectContent? Content, IReadOnlyList<MemoryProjectSummary> Projects)
+{
+    public static MemoryRead Refused(MemoryReadOutcome outcome, string message) => new(outcome, message, null, []);
+}
 
 /// <summary>Why a memory request was refused.</summary>
 public enum MemoryFailure

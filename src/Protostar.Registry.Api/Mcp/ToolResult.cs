@@ -59,7 +59,8 @@ public static class ToolResult
     /// <summary>A refused argument: problem <see cref="McpProblemTypes.InvalidArgument"/>, status 400.</summary>
     public static CallToolResult Invalid(string title) => Problem(McpProblemTypes.InvalidArgument, title, StatusCodes.Status400BadRequest);
 
-    /// <summary>One page of a long list: the items from the start of <paramref name="items"/> that fit, and the index of the first left out.</summary>
+    /// <summary>One page of a long list: the records that fit, and the index of the first left out.</summary>
+    /// <param name="Items">The records, in order.</param>
     /// <param name="NextOffset">The index the next page starts at, or <c>null</c> when this page reaches the end.</param>
     public sealed record Page(JsonArray Items, int? NextOffset);
 

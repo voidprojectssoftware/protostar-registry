@@ -61,6 +61,10 @@ public sealed class SearchService
         if (query.Text.Length > MaxQueryLength)
             return SearchResult.Invalid($"q may be at most {MaxQueryLength} characters.");
 
+        // `.` is the CLI's word for the folder it runs in, which the registry cannot see; as text it would match any dotted name.
+        if (query.Project?.Trim() == ".")
+            return SearchResult.Invalid("project '.' means the folder the CLI runs in, which the registry cannot see: give the project's id or text in its name.");
+
         Guid[] projects = [];
         if (!string.IsNullOrWhiteSpace(query.Project))
         {
