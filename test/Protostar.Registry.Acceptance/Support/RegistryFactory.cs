@@ -27,11 +27,14 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
 {
     private readonly string _database;
     private readonly string _bucket;
+    private readonly Action<IServiceCollection>? _services;
 
-    public RegistryFactory(string database, string bucket)
+    /// <param name="services">Test-only services a scenario adds to the host, such as a probe tool; <c>null</c> for none.</param>
+    public RegistryFactory(string database, string bucket, Action<IServiceCollection>? services = null)
     {
         _database = database;
         _bucket = bucket;
+        _services = services;
     }
 
     /// <summary>What the registry has logged at Warning and above since it started.</summary>
@@ -62,6 +65,7 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
         {
             services.AddTransient<IStartupFilter, AcceptanceSignIn>();
             services.AddDataProtection().UseEphemeralDataProtectionProvider();
+            _services?.Invoke(services);
         });
     }
 }

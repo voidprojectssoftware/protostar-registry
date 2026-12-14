@@ -47,6 +47,7 @@ Feature: The registry says which features it serves
       | memory-delete            |
       | config-snapshots         |
       | memory-stand-in          |
+      | mcp-endpoint             |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -90,3 +91,4 @@ Feature: The registry says which features it serves
       | memory-delete            |
       | config-snapshots         |
       | memory-stand-in          |
+      | mcp-endpoint             |
