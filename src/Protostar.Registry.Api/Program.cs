@@ -52,13 +52,20 @@ builder.Services.AddOpenIddict()
         options.SetAuthorizationEndpointUris("connect/authorize")
             .SetTokenEndpointUris("connect/token")
             .SetUserInfoEndpointUris("connect/userinfo")
-            .SetEndSessionEndpointUris("connect/logout");
+            .SetEndSessionEndpointUris("connect/logout")
+            // OpenID Connect discovery, and RFC 8414's path too: MCP clients look there first (MCP authorization, 2026-07-28).
+            .SetConfigurationEndpointUris(".well-known/openid-configuration", ".well-known/oauth-authorization-server");
 
         options.AllowAuthorizationCodeFlow()
             .AllowRefreshTokenFlow()
             .RequireProofKeyForCodeExchange();
 
-        options.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.Email, "registry");
+        options.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.Email, RegistryAuthorization.FullScope, RegistryAuthorization.ReadScope);
+
+        // The one resource (RFC 8707) a token can be issued for is the MCP endpoint, whose identifier is the registry's own origin
+        // and so is only known per request. AuthEndpoints checks the resource against it instead of a list fixed at startup.
+        options.DisableResourceValidation()
+            .IgnoreResourcePermissions();
 
         // Configured PFX files in production (they outlive the container, so tokens survive restarts); the
         // per-machine development certificates only in Development when none are configured.
@@ -262,6 +269,9 @@ app.UseMcpOriginCheck();
 
 app.UseAuthentication();
 app.UseAuthorization();
+
+// After authorization, so it knows the caller: a read-only browser sign-in calling a write tool is asked to step up.
+app.UseMcpScopeChallenge();
 
 // Prepare the schema before serving as Database:Migrate says (apply by default), in every environment but the
 // database-free test host. It runs

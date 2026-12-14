@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using ModelContextProtocol.AspNetCore;
+using ModelContextProtocol.AspNetCore.Authentication;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using OpenIddict.Abstractions;
@@ -20,9 +21,9 @@ namespace Protostar.Registry.Api.Mcp;
 /// allows; nothing is added for them.
 /// </para>
 /// <para>
-/// Who may call: a registry access token (ADR 0006) only, in this story. Browser sign-ins and their audience-bound tokens
-/// come with story 10.3 (#128), which adds a second scheme to <see cref="Policy"/>; nothing here assumes the caller is a
-/// CLI or a container. A read-only token may call only the tools marked readable (<see cref="ReadOnlyTokens"/>).
+/// Who may call: a registry access token (ADR 0006), or a browser sign-in's token issued for this endpoint (story 10.3,
+/// <see cref="McpTokenHandler"/>); nothing here assumes the caller is a CLI or a container. A read-only credential may call
+/// only the tools marked readable (<see cref="ReadOnlyTokens"/>).
 /// </para>
 /// </remarks>
 public static class McpEndpoint
@@ -30,7 +31,7 @@ public static class McpEndpoint
     /// <summary>Where the endpoint is served.</summary>
     public const string Path = "/mcp";
 
-    /// <summary>The authorization policy of <see cref="Path"/>: an access token of either scope.</summary>
+    /// <summary>The authorization policy of <see cref="Path"/>: a credential <see cref="McpTokenHandler"/> accepts, with either registry scope.</summary>
     public const string Policy = "registry-mcp";
 
     private const string Instructions =
@@ -60,8 +61,11 @@ public static class McpEndpoint
 
         services.AddOptions<McpOriginOptions>().Bind(configuration.GetSection(McpOriginOptions.Section));
 
+        services.AddAuthentication()
+            .AddScheme<McpAuthenticationOptions, McpTokenHandler>(McpTokenHandler.SchemeName, null, McpTokenHandler.Configure);
+
         services.AddAuthorization(options => options.AddPolicy(Policy, policy => policy
-            .AddAuthenticationSchemes(AccessTokenHandler.SchemeName)
+            .AddAuthenticationSchemes(McpTokenHandler.SchemeName)
             .RequireAuthenticatedUser()
             .RequireAssertion(context =>
                 context.User.HasScope(RegistryAuthorization.FullScope) || context.User.HasScope(RegistryAuthorization.ReadScope))));
@@ -71,6 +75,10 @@ public static class McpEndpoint
     /// <summary>Refuses a foreign <c>Origin</c> on <see cref="Path"/>; goes before authentication, so the answer is 403 whatever the credential.</summary>
     public static IApplicationBuilder UseMcpOriginCheck(this IApplicationBuilder app) =>
         app.UseWhen(context => context.Request.Path.StartsWithSegments(Path), branch => branch.UseMiddleware<McpOriginCheck>());
+
+    /// <summary>Answers a read-only browser sign-in's call to a write tool with <c>403 insufficient_scope</c>; goes after authorization.</summary>
+    public static IApplicationBuilder UseMcpScopeChallenge(this IApplicationBuilder app) =>
+        app.UseWhen(context => context.Request.Path.StartsWithSegments(Path), branch => branch.UseMiddleware<McpScopeChallenge>());
 
     /// <summary>Maps <see cref="Path"/> behind <see cref="Policy"/>.</summary>
     public static IEndpointConventionBuilder MapRegistryMcp(this WebApplication app) =>
@@ -93,8 +101,8 @@ public static class McpEndpoint
 /// </para>
 /// <para>
 /// The check reads the tool the SDK matched from the request body, not the <c>Mcp-Method</c> and <c>Mcp-Name</c> headers,
-/// which clients of revisions before 2026-07-28 do not send. Story 10.3 may add an HTTP-level <c>403 insufficient_scope</c>
-/// for OAuth step-up in front of it; this filter stays the rule.
+/// which clients of revisions before 2026-07-28 do not send. <see cref="McpScopeChallenge"/> answers a read-only browser sign-in
+/// at the HTTP level first, so an OAuth client can step up; this filter stays the rule.
 /// </para>
 /// </remarks>
 public static class ReadOnlyTokens
@@ -178,4 +186,10 @@ public static class McpProblemTypes
 
     /// <summary>A request to the MCP endpoint carried an <c>Origin</c> that is not the registry's (status <c>403</c>).</summary>
     public const string ForeignOrigin = "https://protostar.dev/problems/foreign-origin";
+
+    /// <summary>The request had no credential, or one <c>/mcp</c> does not accept, such as a sign-in not issued for it (status <c>401</c>).</summary>
+    public const string SignInRequired = "https://protostar.dev/problems/mcp-sign-in-required";
+
+    /// <summary>A browser sign-in lacks the scope a call needs; <c>WWW-Authenticate</c> names it (status <c>403</c>).</summary>
+    public const string InsufficientScope = "https://protostar.dev/problems/insufficient-scope";
 }

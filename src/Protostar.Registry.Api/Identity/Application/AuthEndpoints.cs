@@ -31,6 +31,8 @@ public static class AuthEndpoints
         new("state", false, "An opaque value returned unchanged on the redirect, to tie the response to the request."),
         new("code_challenge", true, "The PKCE challenge: base64url(SHA-256(code_verifier))."),
         new("code_challenge_method", true, "Must be `S256`.", "S256"),
+        new("resource", false, "The resource the token is for (RFC 8707). The only one is the MCP endpoint, `<registry>/mcp`; a token " +
+            "issued for it is accepted there and nowhere else. Leave it out for a token for the HTTP API."),
         new("identity_provider", false, "Skip the sign-in chooser and go straight to this provider, for example `github`. " +
             "Specific to this registry."),
     ];
@@ -135,9 +137,13 @@ public static class AuthEndpoints
         context.Features.Get<OpenIddictServerAspNetCoreFeature>()?.Transaction?.Request
             ?? throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
 
-    private static async Task<IResult> AuthorizeAsync(HttpContext context, RegistryDbContext db, AuthProviders providers)
+    private static async Task<IResult> AuthorizeAsync(HttpContext context, RegistryDbContext db, AuthProviders providers, IConfiguration configuration)
     {
         var request = GetServerRequest(context);
+
+        // Checked before the browser is sent to sign in, so a request that cannot succeed fails at once.
+        if (UnknownResource(request.GetResources(), context, configuration) is { } unknown)
+            return unknown;
 
         // The login step is delegated to an external provider and carried back by the cookie. If the
         // user isn't signed in yet, auto-forward to a provider they explicitly named (the identity_provider
@@ -171,6 +177,8 @@ public static class AuthEndpoints
             .SetClaim("github_login", user.Login);
 
         identity.SetScopes(request.GetScopes());
+        // OpenIddict makes the access token's audience from these; it does not copy the request's resource on its own.
+        identity.SetResources(request.GetResources());
         identity.SetDestinations(GetDestinations);
 
         return Results.SignIn(
@@ -209,6 +217,20 @@ public static class AuthEndpoints
                 }));
         }
 
+        // RFC 8707: a token request may name the resource again, but only one the sign-in was for. The token keeps the sign-in's.
+        var granted = result.Principal.GetResources();
+        if (request.GetResources().Except(granted, StringComparer.Ordinal).Any())
+        {
+            return Results.Forbid(
+                authenticationSchemes: [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme],
+                properties: new AuthenticationProperties(new Dictionary<string, string?>
+                {
+                    [OpenIddictServerAspNetCoreConstants.Properties.Error] = Errors.InvalidTarget,
+                    [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] =
+                        "The resource was not part of the sign-in this code or refresh token came from.",
+                }));
+        }
+
         var identity = new ClaimsIdentity(
             result.Principal.Claims,
             authenticationType: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme,
@@ -222,6 +244,19 @@ public static class AuthEndpoints
             new AuthenticationProperties(),
             OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
+
+    // The MCP endpoint is the only resource a token can be issued for (ADR 0007); its identifier is the registry's own origin.
+    private static IResult? UnknownResource(IEnumerable<string> resources, HttpContext context, IConfiguration configuration) =>
+        resources.All(resource => Mcp.McpResource.IsMcp(resource, context.Request, configuration))
+            ? null
+            : Results.Forbid(
+                authenticationSchemes: [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme],
+                properties: new AuthenticationProperties(new Dictionary<string, string?>
+                {
+                    [OpenIddictServerAspNetCoreConstants.Properties.Error] = Errors.InvalidTarget,
+                    [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] =
+                        $"The only resource this registry issues tokens for is {Mcp.McpResource.Of(context.Request, configuration)}.",
+                }));
 
     private static async Task<IResult> UserInfoAsync(HttpContext context, RegistryDbContext db)
     {
