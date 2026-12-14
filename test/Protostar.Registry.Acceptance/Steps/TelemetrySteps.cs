@@ -188,8 +188,8 @@ public sealed class TelemetrySteps
     {
         var span = await SpanAsync(name);
         Assert.Equal(_scenario.Bucket, span["aws.s3.bucket"]);
-        // transcripts/{owner}/{transcript}/r{revision}/{offset}-{chunk}.jsonl.gz: Guids, numbers and fixed words only.
-        Assert.Matches(@"^transcripts/[0-9a-f-]{32,36}/[0-9a-f-]{32,36}/r\d+/\d+-[0-9a-f-]{32,36}\.jsonl\.gz$", span["aws.s3.key"]);
+        // transcripts/{owner}/{transcript}/r{revision}/{offset}-{chunk}.jsonl.zst: Guids, numbers and fixed words only.
+        Assert.Matches(@"^transcripts/[0-9a-f-]{32,36}/[0-9a-f-]{32,36}/r\d+/\d+-[0-9a-f-]{32,36}\.jsonl\.zst$", span["aws.s3.key"]);
     }
 
     [Then("every span the registry made for the request has status Unset")]
