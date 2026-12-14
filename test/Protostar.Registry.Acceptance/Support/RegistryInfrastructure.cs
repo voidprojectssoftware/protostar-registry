@@ -8,7 +8,7 @@ namespace Protostar.Registry.Acceptance.Support;
 /// <summary>The Docker containers and token certificates one test run shares: Postgres 18, RustFS 1.0.5 and an OpenTelemetry Collector.</summary>
 /// <remarks>
 /// <para>
-/// Started once per run (see <see cref="TestRunHooks"/>) because a container start costs seconds and a database or a
+/// Started once per run, before the first feature (see <see cref="TestRunHooks"/>), because a container start costs seconds and a database or a
 /// bucket costs milliseconds: every scenario gets its own database and bucket on these (see
 /// <see cref="RegistryScenario"/>), so sharing the servers does not share state. The images are the ones the AppHost
 /// and the production compose file run.
@@ -35,7 +35,18 @@ public static class RegistryInfrastructure
     /// <summary>The token signing and encryption certificates, as the production host loads them.</summary>
     public static TokenCertificateFiles Certificates { get; private set; } = null!;
 
-    public static async Task StartAsync()
+    private static readonly Lock StartLock = new();
+    private static Task? _started;
+
+    /// <summary>Starts the containers the first time it is called; every later call waits for that same start.</summary>
+    /// <remarks>Features run in parallel, and each calls it before its first scenario.</remarks>
+    public static Task StartAsync()
+    {
+        lock (StartLock)
+            return _started ??= StartContainersAsync();
+    }
+
+    private static async Task StartContainersAsync()
     {
         Certificates = TokenCertificateFiles.Create();
 

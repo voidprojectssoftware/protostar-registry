@@ -86,6 +86,45 @@ jobs:
           path: protostar-registry-arm64.tar
           retention-days: 1
 
+  # The features that put, read, list or delete blobs (tagged @object-store: sessions read and deleted, the orphan
+  # sweep, reprocessing) once more, with the whole registry on the filesystem object store, a temporary folder per
+  # scenario (ScenarioObjectStore, ADR 0013). build-test runs them on S3. Beside build-test rather than in it, so it
+  # adds no wall time.
+  filesystem-features:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0          # MinVer computes the version from history.
+
+      - uses: actions/setup-dotnet@9a946fdbd5fb07b82b2f5a4466058b876ab72bb2 # v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Object store features on the filesystem provider
+        env:
+          PROTOSTAR_ACCEPTANCE_OBJECT_STORE: filesystem
+        run: dotnet test test/Protostar.Registry.Acceptance -c Release --filter "Category=object-store"
+
+  # The filesystem adapter is written for Windows paths (drive letters, backslashes, names Windows cannot hold, a file
+  # held open while it is renamed over or deleted), so its contract runs on Windows too. Only that class: it needs no
+  # Docker, which a Windows runner cannot give the Linux images the rest of the suite runs.
+  filesystem-contract-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@9a946fdbd5fb07b82b2f5a4466058b876ab72bb2 # v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Filesystem object store contract on Windows
+        run: dotnet test test/Protostar.Registry.Acceptance -c Release --filter "FullyQualifiedName~FileSystemBlobStoreContract"
+
   # Runs the arm64 image built above on a real arm64 machine, as the trial stack in
   # docs/self-hosting/try-it-locally.md does (Postgres, RustFS, the registry in Development mode), and checks
   # that it is healthy and reports the version build-test stamped into it.

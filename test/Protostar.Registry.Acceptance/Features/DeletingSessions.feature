@@ -1,3 +1,4 @@
+@object-store
 Feature: A session can be deleted for good
   As a developer who backed up a session holding something that should not be kept
   I want to delete it from the registry, with everything made from it

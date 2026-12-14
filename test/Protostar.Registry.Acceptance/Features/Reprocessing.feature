@@ -1,3 +1,4 @@
+@object-store
 Feature: Fixes to how sessions are read reach existing sessions without upgrading
   As a developer
   I want my existing sessions reprocessed when the registry gets better at reading them

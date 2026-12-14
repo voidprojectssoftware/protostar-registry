@@ -41,6 +41,10 @@ the unit tests when the domain model alone decides it. How the suite runs:
   Testcontainers' Ryuk reaper if the run dies.
 - Every scenario gets its own empty database and bucket, and its own in-process API host
   (`WebApplicationFactory`), so scenarios are independent and run in any order.
+- `PROTOSTAR_ACCEPTANCE_OBJECT_STORE=filesystem` runs the registry on the filesystem object store instead, a temporary
+  folder per scenario (`Support/ScenarioObjectStore.cs`). CI runs the features tagged `@object-store` that way too
+  (job `filesystem-features`), and the filesystem contract class on Windows (`filesystem-contract-windows`). Tag a
+  feature `@object-store` when it puts, reads, lists or deletes blobs.
 - The host runs as `Production`: token certificates from PFX files (generated for the run), migrations at
   startup, no Development sign-in. Users sign in through the CLI's real OAuth flow (`/connect/authorize` with
   PKCE, then `/connect/token`); only the GitHub leg is replaced, by a test-only endpoint that exists in the
