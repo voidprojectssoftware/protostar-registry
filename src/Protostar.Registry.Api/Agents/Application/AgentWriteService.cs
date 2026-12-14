@@ -102,15 +102,16 @@ public sealed class AgentWriteService
     /// <summary>Edits the caller's agent <paramref name="name"/> from version <paramref name="baseVersion"/>.</summary>
     /// <param name="edits">Replacements matched in the redacted view; or <c>null</c> with <paramref name="content"/>.</param>
     /// <param name="content">The file's whole new text, allowed only when nothing in it is redacted; or <c>null</c> with <paramref name="edits"/>.</param>
+    /// <param name="id">The agent's id (ADR 0009), in place of <paramref name="name"/> and its scope; <c>null</c> to find it by name.</param>
     public async Task<ResourceWrite> EditAsync(
-        RegistryCaller caller, string? name, string? project, bool personal, int baseVersion,
+        RegistryCaller caller, string? id, string? name, string? project, bool personal, int baseVersion,
         IReadOnlyList<TextReplacement>? edits, string? content, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<AgentWriteService>();
-        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller);
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, IdOf(id), name: name).Caller(caller);
         try
         {
-            var result = await EditAgentAsync(caller, name, project, personal, baseVersion, edits, content, cancellationToken);
+            var result = await EditAgentAsync(caller, id, name, project, personal, baseVersion, edits, content, cancellationToken);
             Record(activity, result);
             return result;
         }
@@ -122,13 +123,13 @@ public sealed class AgentWriteService
     }
 
     private async Task<ResourceWrite> EditAgentAsync(
-        RegistryCaller caller, string? name, string? project, bool personal, int baseVersion,
+        RegistryCaller caller, string? id, string? name, string? project, bool personal, int baseVersion,
         IReadOnlyList<TextReplacement>? edits, string? content, CancellationToken cancellationToken)
     {
         if ((edits is null) == (content is null))
             return ResourceWrite.Fail(WriteFailure.Invalid, "Give edits (a list of { old_text, new_text }) or content (the whole file), not both and not neither.");
 
-        var find = await _queries.FindAsync(caller, name, project, personal, cancellationToken);
+        var find = await _queries.FindAsync(caller, id, name, project, personal, cancellationToken);
         if (find.Agent is not { } agent)
             return NotFound(find);
         if (baseVersion != agent.Version)
@@ -154,13 +155,13 @@ public sealed class AgentWriteService
 
     /// <summary>Renames the caller's agent <paramref name="name"/> to <paramref name="newName"/>, keeping its versions.</summary>
     public async Task<ResourceWrite> RenameAsync(
-        RegistryCaller caller, string? name, string? project, bool personal, string? newName, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool personal, string? newName, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<AgentWriteService>();
-        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, name: name).Caller(caller);
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, IdOf(id), name: name).Caller(caller);
         try
         {
-            var result = await RenameAgentAsync(caller, name, project, personal, newName, cancellationToken);
+            var result = await RenameAgentAsync(caller, id, name, project, personal, newName, cancellationToken);
             Record(activity, result);
             return result;
         }
@@ -172,11 +173,11 @@ public sealed class AgentWriteService
     }
 
     private async Task<ResourceWrite> RenameAgentAsync(
-        RegistryCaller caller, string? name, string? project, bool personal, string? newName, CancellationToken cancellationToken)
+        RegistryCaller caller, string? id, string? name, string? project, bool personal, string? newName, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(newName))
             return ResourceWrite.Fail(WriteFailure.Invalid, "new_name is required.");
-        var find = await _queries.FindAsync(caller, name, project, personal, cancellationToken);
+        var find = await _queries.FindAsync(caller, id, name, project, personal, cancellationToken);
         if (find.Agent is not { } agent)
             return NotFound(find);
 
@@ -188,7 +189,7 @@ public sealed class AgentWriteService
                 renamed.Message!);
         }
 
-        return ResourceWrite.Ok(new Written(renamed.Name!, agent.ProjectId, agent.ProjectName, agent.Version, renamed.Name == agent.Name ? "unchanged" : "renamed"));
+        return ResourceWrite.Ok(new Written(renamed.Name!, agent.ProjectId, agent.ProjectName, agent.Version, renamed.Name == agent.Name ? "unchanged" : "renamed", agent.Id));
     }
 
     private static string? DeclaredName(string text) => AgentManifestParser.Parse(text).Manifest?.Name;
@@ -212,8 +213,8 @@ public sealed class AgentWriteService
 
     private static ResourceWrite Outcome(AgentPushResult pushed, Guid? projectId, string? projectName, string change) => pushed switch
     {
-        { Status: AgentPushStatus.Created } => ResourceWrite.Ok(new Written(pushed.Name!, projectId, projectName, pushed.Version!.Value, change)),
-        { Status: AgentPushStatus.Unchanged } => ResourceWrite.Ok(new Written(pushed.Name!, projectId, projectName, pushed.Version!.Value, "unchanged")),
+        { Status: AgentPushStatus.Created } => ResourceWrite.Ok(new Written(pushed.Name!, projectId, projectName, pushed.Version!.Value, change, pushed.AgentId)),
+        { Status: AgentPushStatus.Unchanged } => ResourceWrite.Ok(new Written(pushed.Name!, projectId, projectName, pushed.Version!.Value, "unchanged", pushed.AgentId)),
         { Error: AgentPushError.StaleVersion } => new ResourceWrite { Failure = WriteFailure.Stale, CurrentVersion = pushed.CurrentVersion, Message = pushed.Message },
         { Error: AgentPushError.Removed } => new ResourceWrite
         {
@@ -242,4 +243,7 @@ public sealed class AgentWriteService
             _ => ProtostarOutcome.Ok,
         });
     }
+
+    // An id argument as the span's resource id; one that is not a GUID is refused by the lookup, and tagged as nothing.
+    private static Guid? IdOf(string? id) => Guid.TryParse(id, out var parsed) ? parsed : null;
 }

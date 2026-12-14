@@ -80,9 +80,12 @@ public sealed class SessionHistoryService
             caller, new TranscriptListRequest(TranscriptKind.Session, null, machineId, project, since, null, limit, null), cancellationToken);
     }
 
-    /// <summary>The transcript <paramref name="id"/> names: a whole key (a subagent's included), or the start of one session's key.</summary>
+    /// <summary>
+    /// The transcript <paramref name="id"/> names: the registry's id for it (ADR 0009), a whole key (a subagent's included), or the start of
+    /// one session's key.
+    /// </summary>
     /// <remarks>
-    /// A whole key is found directly. Anything else is matched, ignoring case, against the start of the caller's session keys,
+    /// The registry's id is tried first, then a whole key, each found directly. Anything else is matched, ignoring case, against the start of the caller's session keys,
     /// newest first: one match is found, several are <see cref="SessionLookupOutcome.Ambiguous"/> with up to
     /// <see cref="MaxCandidates"/> candidates. A start shorter than <see cref="TranscriptKeyPrefix.MinLength"/> characters is
     /// refused, as the transcript listing's <c>keyPrefix</c> is.
@@ -90,8 +93,13 @@ public sealed class SessionHistoryService
     public async Task<SessionLookup> FindAsync(RegistryCaller caller, string? id, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(id))
-            return SessionLookup.Invalid("id is required: a session id from search or list_sessions.");
+            return SessionLookup.Invalid("id is required: a session's id or key, from list_sessions or search.");
         id = id.Trim();
+
+        // The registry's own id for the transcript (ADR 0009) wins: a Claude Code key is a GUID too, and the id is what every answer gives
+        // as `id`. A GUID that is none of the caller's ids is then read as a key.
+        if (Guid.TryParse(id, out var registryId) && await _transcripts.GetByIdAsync(caller, registryId, cancellationToken) is { Failure: TranscriptFailure.None, Value: var byId })
+            return SessionLookup.Found(byId.View, byId.Subagents);
 
         if (TranscriptKey.TryCreate(id, out var key))
         {

@@ -78,6 +78,10 @@ public sealed class CapabilitySteps
             ["cluster-configurations"] = UseClusterConfigurationsAsync,
             ["memory-follows-link"] = UseMemoryFollowsLinkAsync,
             ["memory-move"] = UseMemoryMoveAsync,
+            ["skill-ids"] = UseSkillIdsAsync,
+            ["agent-ids"] = UseAgentIdsAsync,
+            ["transcript-ids"] = UseTranscriptIdsAsync,
+            ["snapshot-ids"] = UseSnapshotIdsAsync,
         };
     }
 
@@ -585,6 +589,41 @@ public sealed class CapabilitySteps
         var moved = await AssertStatusAsync(user.Http.PostAsJsonAsync($"/v1/memories/{id}/move", new { project = to.ToString() }), HttpStatusCode.OK);
         Assert.Equal((id, to, false), (moved["id"]!.GetValue<Guid>(), moved["projectId"]!.GetValue<Guid>(), moved["merged"]!.GetValue<bool>()));
         Assert.Empty((await user.GetJsonAsync($"/v1/memories?projectId={from}"))["files"]!.AsArray());
+    }
+
+    private static async Task UseSkillIdsAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSkillAsync("by-id"), HttpStatusCode.Created);
+        var id = Assert.Single((await user.GetJsonAsync("/v1/skills"))["skills"]!.AsArray())!["id"]!.GetValue<Guid>();
+        var skill = await user.GetJsonAsync($"/v1/skills/{id}?content=true");
+        Assert.Equal((id, "by-id"), (skill["id"]!.GetValue<Guid>(), skill["name"]!.GetValue<string>()));
+        Assert.Equal(id, skill["content"]!["id"]!.GetValue<Guid>());
+    }
+
+    private static async Task UseAgentIdsAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushAgentAsync("by-id"), HttpStatusCode.Created);
+        var id = Assert.Single((await user.GetJsonAsync("/v1/agents"))["agents"]!.AsArray())!["id"]!.GetValue<Guid>();
+        var agent = await user.GetJsonAsync($"/v1/agents/{id}?content=true");
+        Assert.Equal((id, "by-id"), (agent["id"]!.GetValue<Guid>(), agent["name"]!.GetValue<string>()));
+        Assert.Equal(id, agent["content"]!["id"]!.GetValue<Guid>());
+    }
+
+    private static async Task UseTranscriptIdsAsync(RegistryUser user)
+    {
+        var key = await user.BackUpSessionAsync("hello by id");
+        var id = (await user.GetJsonAsync("/v1/transcripts")).AsArray().Single(t => t!["key"]!.GetValue<string>() == key)!["id"]!.GetValue<Guid>();
+        Assert.Equal((id, key), ((await user.GetJsonAsync($"/v1/transcripts/{id}"))["transcript"]!["id"]!.GetValue<Guid>(), key));
+        Assert.Contains("hello by id", await user.Http.GetStringAsync($"/v1/transcripts/{id}/content"));
+    }
+
+    private static async Task UseSnapshotIdsAsync(RegistryUser user)
+    {
+        var pushed = await AssertStatusAsync(user.PushSnapshotAsync(MachineSnapshotSteps.Document("opus")), HttpStatusCode.Created);
+        var id = pushed["id"]!.GetValue<Guid>();
+        Assert.Equal(id, Assert.Single((await user.GetJsonAsync("/v1/snapshots"))["snapshots"]!.AsArray())!["id"]!.GetValue<Guid>());
+        Assert.Equal(id, (await user.GetJsonAsync($"/v1/snapshots/{id}?content=true"))["content"]!["id"]!.GetValue<Guid>());
+        Assert.Equal(HttpStatusCode.NoContent, (await user.Http.DeleteAsync($"/v1/snapshots/{id}")).StatusCode);
     }
 
     private static async Task UseMemoryStandInAsync(RegistryUser user)

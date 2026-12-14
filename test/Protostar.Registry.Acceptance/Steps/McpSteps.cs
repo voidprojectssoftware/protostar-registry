@@ -39,7 +39,7 @@ public sealed class McpSteps : IAsyncDisposable
     private static readonly string[] UsedAgentFields =
         ["name", "uses", "firstUsedAt", "lastUsedAt", "agentId", "projectId", "version", "versionInferred", "deleted", "currentName"];
 
-    private static readonly string[] AgentFields = ["name", "projectId", "project", "version", "description", "path", "pushedAt", "content", "truncated"];
+    private static readonly string[] AgentFields = ["id", "name", "projectId", "project", "version", "description", "path", "pushedAt", "content", "truncated"];
 
     private static readonly string[] MemoryFileFields = ["id", "path", "version", "machineId", "machineName", "deletedEverywhere", "content", "truncated"];
 
@@ -50,6 +50,7 @@ public sealed class McpSteps : IAsyncDisposable
     private List<(string Tool, string Class)> _classified = [];
     private CallToolResult? _last;
     private string? _session;
+    private Guid _registryId;
     internal Guid ProjectId;
     private readonly List<string> _pages = [];
 
@@ -232,7 +233,9 @@ public sealed class McpSteps : IAsyncDisposable
     {
         var session = Assert.Single((await OkAsync("list_sessions", []))["sessions"]!.AsArray())!.AsObject();
         AssertFields(session, SessionFields, "id", "harness", "key", "kind", "title", "firstPrompt", "machineId", "sourcePath", "lastActivityAt", "subagentCount");
-        Assert.Equal(_session, session["id"]!.GetValue<string>());
+        Assert.Equal(_session, session["key"]!.GetValue<string>());
+        _registryId = session["id"]!.GetValue<Guid>();
+        Assert.NotEqual(_session, _registryId.ToString());
         Assert.Equal("session", session["kind"]!.GetValue<string>());
         Assert.Equal(1, session["subagentCount"]!.GetValue<int>());
     }
@@ -251,6 +254,26 @@ public sealed class McpSteps : IAsyncDisposable
         var call = read["messages"]![2]!.AsObject();
         Assert.Equal(("reviewer", "Review deploy", "toolu_review"), (call["agentType"]!.GetValue<string>(), call["description"]!.GetValue<string>(), call["toolUseId"]!.GetValue<string>()));
         Assert.Null(call["input"]);
+    }
+
+    [Then("get_session by the id list_sessions gave reads the same session")]
+    public async Task ThenGetSessionByRegistryIdReads()
+    {
+        var read = await OkAsync("get_session", new() { ["id"] = _registryId.ToString() });
+        Assert.Equal((_session, _registryId), (read["session"]!["key"]!.GetValue<string>(), read["session"]!["id"]!.GetValue<Guid>()));
+    }
+
+    [Then("a session whose key is another session's id: get_session by that value reads the session whose id it is, and the other by its own id")]
+    public async Task ThenAnIdWinsOverTheSameKey()
+    {
+        var alice = _scenario.User("alice");
+        var first = Assert.Single((await OkAsync("list_sessions", []))["sessions"]!.AsArray())!["id"]!.GetValue<Guid>();
+        await alice.BackUpSessionAsync("my key is the other's id", first.ToString());
+        var byValue = (await OkAsync("get_session", new() { ["id"] = first.ToString() }))["session"]!;
+        Assert.Equal(first, byValue["id"]!.GetValue<Guid>());
+        Assert.NotEqual(first.ToString(), byValue["key"]!.GetValue<string>());
+        var other = (await OkAsync("list_sessions", []))["sessions"]!.AsArray().Single(s => s!["key"]!.GetValue<string>() == first.ToString())!["id"]!.GetValue<Guid>();
+        Assert.Equal(first.ToString(), (await OkAsync("get_session", new() { ["id"] = other.ToString() }))["session"]!["key"]!.GetValue<string>());
     }
 
     [Then("get_session with full nests the subagent's conversation after the call that ran it")]
@@ -274,7 +297,7 @@ public sealed class McpSteps : IAsyncDisposable
     public async Task ThenSessionSkillsAndAgents()
     {
         var skills = await OkAsync("get_session_skills", new() { ["id"] = _session! });
-        Assert.Equal(_session, skills["session"]!["id"]!.GetValue<string>());
+        Assert.Equal(_session, skills["session"]!["key"]!.GetValue<string>());
         var skill = Assert.Single(skills["skills"]!.AsArray())!.AsObject();
         AssertFields(skill, UsedSkillFields, "name", "uses", "versionInferred", "deleted");
         Assert.Equal("deploy-check", skill["name"]!.GetValue<string>());
@@ -302,7 +325,7 @@ public sealed class McpSteps : IAsyncDisposable
     public async Task ThenGetAgentReads(string name)
     {
         var agent = await OkAsync("get_agent", new() { ["name"] = name });
-        AssertFields(agent, AgentFields, "name", "version", "description", "path", "pushedAt", "content");
+        AssertFields(agent, AgentFields, "id", "name", "version", "description", "path", "pushedAt", "content");
         Assert.Equal(name, agent["name"]!.GetValue<string>());
         Assert.StartsWith("---\nname: " + name, agent["content"]!.GetValue<string>());
     }
@@ -317,7 +340,7 @@ public sealed class McpSteps : IAsyncDisposable
 
     [Then("get_session {string} reads the session {string}")]
     public async Task ThenGetSessionReadsTheSession(string id, string key) =>
-        Assert.Equal(key, (await OkAsync("get_session", new() { ["id"] = id }))["session"]!["id"]!.GetValue<string>());
+        Assert.Equal(key, (await OkAsync("get_session", new() { ["id"] = id }))["session"]!["key"]!.GetValue<string>());
 
     [Then("get_session {string} is refused with problem {string}")]
     public async Task ThenGetSessionIsRefused(string id, string problem) =>

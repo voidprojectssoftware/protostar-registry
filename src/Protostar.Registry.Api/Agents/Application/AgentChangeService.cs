@@ -54,6 +54,7 @@ public sealed class AgentChangeService
         var agent = await FindAsync(creatorId, projectId, name, cancellationToken);
         if (agent is null)
             return AgentChangeResult.Fail(AgentChangeError.NotFound, Missing(projectId, name));
+        var renamed = AgentChangeResult.Ok(newName, agent);
 
         var namesInScope = await _db.Agents.AsNoTracking()
             .Where(s => s.CreatorId == creatorId && s.ProjectId == projectId)
@@ -62,7 +63,7 @@ public sealed class AgentChangeService
         try
         {
             if (!agent.Rename(creatorId, newName, namesInScope))
-                return AgentChangeResult.Ok(name);
+                return AgentChangeResult.Ok(name, agent);
         }
         catch (ArgumentException)
         {
@@ -88,7 +89,79 @@ public sealed class AgentChangeService
             return AgentChangeResult.Fail(AgentChangeError.NameTaken, new AgentNameTakenException(newName).Message);
         }
 
-        return AgentChangeResult.Ok(newName);
+        return renamed;
+    }
+
+    /// <summary>Renames the caller's agent with id <paramref name="id"/> to <paramref name="newName"/>, as <see cref="RenameAsync"/> does.</summary>
+    /// <param name="caller">The caller.</param>
+    /// <param name="id">The agent's id (ADR 0009); or, for the route this shares its path with, an agent's name.</param>
+    /// <param name="projectId">For a name only: the agent's project. An id names its agent on its own, so this is <c>null</c> with one.</param>
+    /// <param name="newName">The name it takes.</param>
+    /// <param name="cancellationToken">Cancels the rename.</param>
+    /// <remarks>
+    /// <c>/v1/agents/{id}/rename</c> and <c>/v1/agents/{name}/rename</c> are one path to the router, which sends a value shaped like an id
+    /// here. An agent named like an id keeps working by its name, as it did before ids: a value that is not one of the caller's agent ids
+    /// is taken as a name.
+    /// </remarks>
+    public async Task<AgentChangeResult> RenameByIdAsync(
+        RegistryCaller caller, string id, Guid? projectId, string newName, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AgentChangeService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, IdOf(id)).Caller(caller).Project(projectId);
+        try
+        {
+            var result = await LocateAsync(caller.UserId, id, projectId, cancellationToken) is { } agent
+                ? await RenameAsync(caller, agent.ProjectId, agent.Name, newName, cancellationToken)
+                : await RenameAsync(caller, projectId, id, newName, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    /// <summary>Deletes the caller's agent with id <paramref name="id"/>, as <see cref="DeleteAsync"/> does.</summary>
+    /// <param name="caller">The caller.</param>
+    /// <param name="id">The agent's id (ADR 0009); or, for the route this shares its path with, an agent's name.</param>
+    /// <param name="projectId">For a name only: the agent's project.</param>
+    /// <param name="cancellationToken">Cancels the delete.</param>
+    /// <remarks>As <see cref="RenameByIdAsync"/>: a value that is not one of the caller's agent ids is taken as a name.</remarks>
+    public async Task<AgentChangeResult> DeleteByIdAsync(RegistryCaller caller, string id, Guid? projectId, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AgentChangeService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Agent, IdOf(id)).Caller(caller).Project(projectId);
+        try
+        {
+            var result = await LocateAsync(caller.UserId, id, projectId, cancellationToken) is { } agent
+                ? await DeleteAsync(caller, agent.ProjectId, agent.Name, cancellationToken)
+                : await DeleteAsync(caller, projectId, id, cancellationToken);
+            Record(activity, result);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    // An id argument as the span's resource id. A value that is not a GUID is a name on the shared route, and tagged as nothing here.
+    private static Guid? IdOf(string? id) => Guid.TryParse(id, out var parsed) ? parsed : null;
+
+    // The scope and name of the caller's agent with this id; null for a value that is not one, or that comes with a project, which only a
+    // name does.
+    private async Task<(Guid? ProjectId, string Name)?> LocateAsync(Guid creatorId, string id, Guid? projectId, CancellationToken cancellationToken)
+    {
+        if (projectId is not null || !Guid.TryParse(id, out var agentId))
+            return null;
+        var found = await _db.Agents.AsNoTracking()
+            .Where(a => a.CreatorId == creatorId && a.Id == agentId)
+            .Select(a => new { a.ProjectId, a.Name })
+            .FirstOrDefaultAsync(cancellationToken);
+        return found is null ? null : (found.ProjectId, found.Name);
     }
 
     /// <summary>Deletes the caller's agent <paramref name="name"/> with every version and file it holds.</summary>
@@ -137,7 +210,7 @@ public sealed class AgentChangeService
             return AgentChangeResult.Fail(AgentChangeError.NotFound, Missing(projectId, name));
         }
 
-        return AgentChangeResult.Ok(name);
+        return AgentChangeResult.Ok(name, agent);
     }
 
     // Tags the span with how a rename or delete ended; a rename's new name is the skill's name now.
@@ -186,9 +259,19 @@ public enum AgentChangeError
 }
 
 /// <summary>The outcome of a rename or delete: the agent's name afterwards, or why nothing changed.</summary>
+/// <remarks>On success <see cref="Id"/>, <see cref="OldName"/> and <see cref="ProjectId"/> say which agent it was, however it was named.</remarks>
 public sealed record AgentChangeResult(string? Name, AgentChangeError? Error, string? Message)
 {
-    public static AgentChangeResult Ok(string name) => new(name, null, null);
+    /// <summary>The agent's id (ADR 0009), which a rename keeps.</summary>
+    public Guid? Id { get; init; }
+
+    /// <summary>The agent's name before the change.</summary>
+    public string? OldName { get; init; }
+
+    /// <summary>The agent's project; <c>null</c> for a personal agent.</summary>
+    public Guid? ProjectId { get; init; }
+
+    public static AgentChangeResult Ok(string name, Agent agent) => new(name, null, null) { Id = agent.Id, OldName = agent.Name, ProjectId = agent.ProjectId };
 
     public static AgentChangeResult Fail(AgentChangeError error, string message) => new(null, error, message);
 }

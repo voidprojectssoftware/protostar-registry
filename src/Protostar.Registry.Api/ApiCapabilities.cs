@@ -274,6 +274,20 @@ internal static class ApiCapabilities
     /// it in full, refusing a prefix with problem <c>delete-not-confirmed</c>.
     /// </summary>
     public const string DeletePreview = "delete-preview";
+    /// Every skill has an <c>id</c> that never changes while it exists (ADR 0009): each skill in <c>GET /v1/skills</c>, the download,
+    /// a push and a rename carry it. <c>GET /v1/skills/{id}</c> answers one skill as the list describes it, and with <c>content=true</c> (or
+    /// <c>version</c>, optionally <c>redacted=true</c>) its files too; <c>POST /v1/skills/{id}/rename</c>, <c>GET /v1/skills/{id}/delete-preview</c> and <c>DELETE /v1/skills/{id}</c> rename, preview a delete of
+    /// and delete it as the name routes do (<c>404</c> <c>unknown-skill</c> for an id you have no skill by). A rename and a move to another
+    /// project keep the id; a new skill that takes a removed name gets its own.
+    /// </summary>
+    public const string SkillIds = "skill-ids";
+
+    /// <summary>
+    /// Every custom agent has an <c>id</c>, as <see cref="SkillIds"/> for skills: the list, the download, a push and a rename carry it, and
+    /// <c>GET /v1/agents/{id}</c> (with <c>content=true</c> for its file), <c>POST /v1/agents/{id}/rename</c> and <c>DELETE /v1/agents/{id}</c>
+    /// read, rename and delete one (<c>404</c> <c>unknown-agent</c> for an id you have no agent by).
+    /// </summary>
+    public const string AgentIds = "agent-ids";
 
     /// <summary>
     /// The registry answers how local copies of skills and agents stand against it (registry#132, ADR 0007): <c>POST /v1/sync-state</c> takes
@@ -334,6 +348,24 @@ internal static class ApiCapabilities
     /// </summary>
     public const string MemoryMove = "memory-move";
 
+    /// <summary>
+    /// Every transcript has an <c>id</c> the registry gives it, apart from the harness's key (ADR 0009): each transcript in the list and in a
+    /// transcript's detail, a known transcript in a lookup, a registration's and an append's answer, and the skills and agents answers carry
+    /// it. <c>GET /v1/transcripts/{id}</c>, <c>.../content</c>, <c>.../skills</c>, <c>.../agents</c> and <c>DELETE /v1/transcripts/{id}</c> act
+    /// as the harness-and-key routes do (<c>404</c> <c>unknown-transcript</c> for an id you have no transcript by). A registration from another
+    /// machine and a move of its folder to another project keep it. The MCP session tools and the delete preview give it as <c>id</c>, with the
+    /// harness's key as <c>key</c>, and the session tools take either as <c>id</c>, the registry's id first.
+    /// </summary>
+    public const string TranscriptIds = "transcript-ids";
+
+    /// <summary>
+    /// Every machine snapshot has an <c>id</c> of its own, not its machine's (ADR 0009): the list, a push and a read carry it.
+    /// <c>GET /v1/snapshots/{id}</c> answers one (with <c>content=true</c> its document) and <c>DELETE /v1/snapshots/{id}</c> deletes it; that
+    /// route still takes a machine id as before, with <c>harness</c>, or when the id is none of the caller's snapshots'. A diff side read from
+    /// a stored snapshot names it as <c>snapshotId</c>.
+    /// </summary>
+    public const string SnapshotIds = "snapshot-ids";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -367,5 +399,9 @@ internal static class ApiCapabilities
         ClusterConfigurations,
         MemoryFollowsLink,
         MemoryMove,
+        SkillIds,
+        AgentIds,
+        TranscriptIds,
+        SnapshotIds,
     ];
 }

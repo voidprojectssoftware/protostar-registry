@@ -254,7 +254,7 @@ public sealed class ConfigurationTools
     }
 
     private static JsonObject Side(ConfigurationDiffSideDescription side) => ToolResult.Node(
-        new ConfigurationDiffSideResponse(side.MachineId, side.MachineName, side.OperatingSystem, side.Version, side.Configuration)).AsObject();
+        new ConfigurationDiffSideResponse(side.MachineId, side.MachineName, side.OperatingSystem, side.Version, side.Configuration, side.SnapshotId)).AsObject();
 
     private static CallToolResult TargetRefusal(ConfigurationTarget target) => target.Outcome switch
     {

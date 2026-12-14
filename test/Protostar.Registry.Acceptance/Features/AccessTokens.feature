@@ -43,6 +43,10 @@ Feature: A container signs in with an access token
       | GET    | /v1/agents                                   | read      |
       | POST   | /v1/agents                                   | write     |
       | DELETE | /v1/agents/{name}                            | write     |
+      | GET    | /v1/agents/{id:guid}                         | read      |
+      | GET    | /v1/agents/{id:guid}/delete-preview          | read      |
+      | DELETE | /v1/agents/{id:guid}                         | write     |
+      | POST   | /v1/agents/{id:guid}/rename                  | write     |
       | GET    | /v1/agents/{name}/content                    | read      |
       | GET    | /v1/agents/{name}/delete-preview             | read      |
       | POST   | /v1/agents/{name}/rename                     | write     |
@@ -87,13 +91,18 @@ Feature: A container signs in with an access token
       | POST   | /v1/skills/bulk                              | write     |
       | DELETE | /v1/skills/{name}                            | write     |
       | GET    | /v1/skills/{name}/delete-preview             | read      |
+      | GET    | /v1/skills/{id:guid}                         | read      |
+      | GET    | /v1/skills/{id:guid}/delete-preview          | read      |
+      | DELETE | /v1/skills/{id:guid}                         | write     |
+      | POST   | /v1/skills/{id:guid}/rename                  | write     |
       | GET    | /v1/skills/{name}/files                      | read      |
       | POST   | /v1/skills/{name}/rename                     | write     |
       | GET    | /v1/skills/{name}/versions                   | read      |
       | GET    | /v1/snapshots                                | read      |
       | POST   | /v1/snapshots                                | write     |
       | POST   | /v1/snapshots/diff                           | read      |
-      | DELETE | /v1/snapshots/{machineId:guid}               | write     |
+      | DELETE | /v1/snapshots/{id:guid}                      | write     |
+      | GET    | /v1/snapshots/{id:guid}                      | read      |
       | GET    | /v1/snapshots/{machineId:guid}/content       | read      |
       | POST   | /v1/sync-state                               | read      |
       | GET    | /v1/transcripts                              | read      |
@@ -106,6 +115,12 @@ Feature: A container signs in with an access token
       | GET    | /v1/transcripts/{harness}/{key}/delete-preview | read    |
       | POST   | /v1/transcripts/{harness}/{key}/content      | write     |
       | GET    | /v1/transcripts/{harness}/{key}/skills       | read      |
+      | DELETE | /v1/transcripts/{id:guid}                    | write     |
+      | GET    | /v1/transcripts/{id:guid}                    | read      |
+      | GET    | /v1/transcripts/{id:guid}/agents             | read      |
+      | GET    | /v1/transcripts/{id:guid}/delete-preview     | read      |
+      | GET    | /v1/transcripts/{id:guid}/content            | read      |
+      | GET    | /v1/transcripts/{id:guid}/skills             | read      |
       | POST   | /mcp                                         | tools     |
       | GET    | /v1/meta                                     | public    |
       | ANY    | /health                                      | public    |

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Protostar.Registry.Api.Common;
@@ -20,6 +21,11 @@ public static class AgentEndpoints
 {
     // The one file plus multipart framing.
     private const long UploadMaxBytes = AgentSizePolicy.MaxFileBytes + (64L * 1024);
+
+    // The routes that name one agent by name predate ADR 0009, under which one resource is /v1/<resources>/{id}.
+    private const string ByNameDeprecation =
+        "One agent is addressed by its id (ADR 0009): `GET /v1/agents/{id}` (with `content=true` for its file), " +
+        "`POST /v1/agents/{id}/rename` and `DELETE /v1/agents/{id}`; the list gives every agent's `id`. This route keeps working until a new API major.";
 
     public static void MapAgentEndpoints(this WebApplication app)
     {
@@ -67,7 +73,45 @@ public static class AgentEndpoints
             .Produces<AgentListResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized);
 
+        group.MapGet("/{id:guid}", GetByIdAsync)
+            .AllowReadOnlyTokens()
+            .WithName("GetAgent")
+            .WithSummary("Read one agent by its id")
+            .WithDescription(
+                "One of the caller's agents by its id, described by its current version as the list describes it. With `content=true`, " +
+                "also `content`: the current version's file, as `GET /v1/agents/{name}/content` returns it; with `version`, that " +
+                "version's; with `redacted=true`, redacted. Every agent has an id that never changes while it exists (ADR 0009): a rename " +
+                "and a move to another project (a folder linked or unlinked) keep it. A deleted agent's id finds nothing, and a new agent " +
+                "that takes a removed name gets an id of its own. A `404` with problem `type` " +
+                $"`{AgentProblemTypes.UnknownAgent}` means no agent of yours has that id, or it has no such version.")
+            .Produces<AgentResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        group.MapPost("/{id:guid}/rename", RenameByIdAsync)
+            .WithName("RenameAgentById")
+            .WithSummary("Rename an agent by its id")
+            .WithDescription(
+                "As `POST /v1/agents/{name}/rename`, for the agent the id names, wherever it is: no `projectId`. The agent keeps its id. " +
+                "A value that is not one of your agents' ids is taken as a name, so an agent named like an id is still renamed by its name.")
+            .Produces<AgentRenameResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        group.MapDelete("/{id:guid}", DeleteByIdAsync)
+            .WithName("DeleteAgentById")
+            .WithSummary("Delete an agent by its id")
+            .WithDescription(
+                "As `DELETE /v1/agents/{name}`, for the agent the id names. Returns 204. A value that is not one of your agents' ids is " +
+                "taken as a name, so an agent named like an id is still deleted by its name.")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         group.MapGet("/{name}/content", GetContentAsync)
+            .Deprecated(ByNameDeprecation)
             .AllowReadOnlyTokens()
             .WithName("GetAgentContent")
             .WithSummary("Download an agent version")
@@ -101,6 +145,7 @@ public static class AgentEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         group.MapPost("/{name}/rename", RenameAsync)
+            .Deprecated(ByNameDeprecation)
             .WithName("RenameAgent")
             .WithSummary("Rename an agent")
             .WithDescription(
@@ -114,6 +159,7 @@ public static class AgentEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict);
 
         group.MapDelete("/{name}", DeleteAsync)
+            .Deprecated(ByNameDeprecation)
             .WithName("DeleteAgent")
             .WithSummary("Delete an agent")
             .WithDescription(
@@ -123,7 +169,18 @@ public static class AgentEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        group.MapGet("/{id:guid}/delete-preview", PreviewDeleteByIdAsync)
+            .AllowReadOnlyTokens()
+            .WithName("PreviewDeleteAgentById")
+            .WithSummary("Say what deleting a agent removes, by its id")
+            .WithDescription(
+                "As `GET /v1/agents/{name}/delete-preview`, for the agent the id names, wherever it is: what `DELETE /v1/agents/{id}` " +
+                "would remove, changing nothing. The answer carries the agent's `id`.")
+            .Produces<AgentDeletePreview>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         group.MapGet("/{name}/delete-preview", PreviewDeleteAsync)
+            .Deprecated(ByNameDeprecation)
             .AllowReadOnlyTokens()
             .WithName("PreviewDeleteAgent")
             .WithSummary("Say what deleting an agent removes")
@@ -133,6 +190,22 @@ public static class AgentEndpoints
                 "Omit `projectId` for the personal agent of that name.")
             .Produces<AgentDeletePreview>()
             .ProducesProblem(StatusCodes.Status404NotFound);
+    }
+
+    /// <summary>Says what deleting the caller's agent with this id removes.</summary>
+    private static async Task<IResult> PreviewDeleteByIdAsync(
+        [Description("The agent's id, as the list gives it.")] Guid id,
+        ClaimsPrincipal user,
+        AgentDeleteService deletes,
+        CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var step = await deletes.PreviewAsync(caller, id.ToString(), null, null, false, cancellationToken);
+        return DeletePreviewResults.From(
+            step, find => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: find.Message, type: AgentProblemTypes.UnknownAgent),
+            AgentProblemTypes.UnknownAgent);
     }
 
     /// <summary>Says what deleting the caller's agent removes.</summary>
@@ -146,7 +219,7 @@ public static class AgentEndpoints
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
 
-        var step = await deletes.PreviewAsync(caller, name, projectId?.ToString(), personal: projectId is null, cancellationToken);
+        var step = await deletes.PreviewAsync(caller, null, name, projectId?.ToString(), personal: projectId is null, cancellationToken);
         return DeletePreviewResults.From(
             step, find => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: find.Message, type: AgentProblemTypes.UnknownAgent),
             AgentProblemTypes.UnknownAgent);
@@ -197,7 +270,7 @@ public static class AgentEndpoints
         var removed = await queries.ListRemovedAsync(caller, filter, cancellationToken);
         return Results.Ok(new AgentListResponse(
             agents.Select(a => new AgentListItem(
-                a.Name, a.Description, a.Path, a.Version, a.ContentHash, a.UpdatedAt, a.Size, a.ProjectId, a.ProjectName, a.FirstVersion)).ToArray(),
+                a.Name, a.Description, a.Path, a.Version, a.ContentHash, a.UpdatedAt, a.Size, a.ProjectId, a.ProjectName, a.FirstVersion, a.Id)).ToArray(),
             removed.Select(r => new AgentRemovedItem(
                 r.Name, r.ProjectId, r.LastVersion, r.RenamedTo, r.RemovedAt, r.Versions.Select(v => new AgentRemovedVersionItem(v.Number, v.ContentHash)).ToArray())).ToArray()));
     }
@@ -222,9 +295,7 @@ public static class AgentEndpoints
             return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: $"You have no {what}.", type: AgentProblemTypes.UnknownAgent);
         }
 
-        return Results.Ok(new AgentContentResponse(
-            content.Name, content.ProjectId, content.Version, content.Description, content.Path, content.ContentHash, content.PushedAt,
-            content.Redacted, content.Size, content.Content));
+        return Results.Ok(ContentResponse(content));
     }
 
     private static async Task<IResult> GetVersionsAsync(
@@ -243,6 +314,51 @@ public static class AgentEndpoints
         return Results.Ok(VersionHistoryResponse.From(history));
     }
 
+    private static AgentContentResponse ContentResponse(AgentVersionContent content) => new(
+        content.Name, content.ProjectId, content.Version, content.Description, content.Path, content.ContentHash, content.PushedAt,
+        content.Redacted, content.Size, content.Content, content.Id);
+
+    private static async Task<IResult> GetByIdAsync(
+        [Description("The agent's id, as the list, a push or a rename gives it.")] Guid id,
+        [Description("`true` to include the current version's file.")] bool? content,
+        [Description("This version's file instead; implies `content`.")] int? version,
+        [Description("`true` to redact known secrets from the file.")] bool? redacted,
+        ClaimsPrincipal user,
+        AgentQueryService queries,
+        CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var found = await queries.GetByIdAsync(caller, id, content ?? false, version, redacted ?? false, cancellationToken);
+        return found.Agent is { } agent
+            ? Results.Ok(AgentResponse.From(agent, found.Content is { } file ? ContentResponse(file) : null))
+            : Results.Problem(statusCode: StatusCodes.Status404NotFound, title: found.Missing, type: AgentProblemTypes.UnknownAgent);
+    }
+
+    private static async Task<IResult> RenameByIdAsync(
+        [Description("The agent's id.")] string id, [FromQuery] Guid? projectId, AgentRenameRequest request, ClaimsPrincipal user, AgentChangeService changes,
+        CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await changes.RenameByIdAsync(caller, id, projectId, request.NewName ?? "", cancellationToken);
+        return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
+    }
+
+    private static async Task<IResult> DeleteByIdAsync(
+        [Description("The agent's id.")] string id, [FromQuery] Guid? projectId, ClaimsPrincipal user, AgentChangeService changes, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var result = await changes.DeleteByIdAsync(caller, id, projectId, cancellationToken);
+        return result.Error is null ? Results.NoContent() : ChangeFailure(result);
+    }
+
+    private static AgentRenameResponse RenameResponse(AgentChangeResult result) => new(result.OldName!, result.Name!, result.ProjectId, result.Id!.Value);
+
     private static async Task<IResult> RenameAsync(
         string name, [FromQuery] Guid? projectId, AgentRenameRequest request, ClaimsPrincipal user, AgentChangeService changes, CancellationToken cancellationToken)
     {
@@ -250,7 +366,7 @@ public static class AgentEndpoints
             return Results.Unauthorized();
 
         var result = await changes.RenameAsync(caller, projectId, name, request.NewName ?? "", cancellationToken);
-        return result.Error is null ? Results.Ok(new AgentRenameResponse(name, result.Name!, projectId)) : ChangeFailure(result);
+        return result.Error is null ? Results.Ok(RenameResponse(result)) : ChangeFailure(result);
     }
 
     private static async Task<IResult> DeleteAsync(
@@ -309,7 +425,7 @@ public static class AgentEndpoints
 
     private static AgentPushResponse ToResponse(AgentPushResult result) => new(
         result.Status.ToString().ToLowerInvariant(), result.Name, result.Version, result.AgentId, result.VersionId, result.Path,
-        result.Project?.ProjectId, result.Project?.Name);
+        result.Project?.ProjectId, result.Project?.Name, result.AgentId);
 }
 
 /// <summary>Problem <c>type</c> URIs that identify an agent push refusal; clients branch on these, never on the title.</summary>
@@ -336,17 +452,31 @@ public static class AgentProblemTypes
 }
 
 /// <summary>The JSON shape returned for a pushed agent.</summary>
-/// <remarks><c>ProjectId</c> and <c>ProjectName</c> are null for a personal agent. <c>Path</c> is the current version's.</remarks>
+/// <remarks>
+/// <c>ProjectId</c> and <c>ProjectName</c> are null for a personal agent. <c>Path</c> is the current version's. <c>Id</c> is the agent's id
+/// (ADR 0009), the same as <c>AgentId</c>, which it keeps for older clients.
+/// </remarks>
 public sealed record AgentPushResponse(
-    string Status, string? Name, int? Version, Guid? AgentId, Guid? VersionId, string? Path, Guid? ProjectId, string? ProjectName);
+    string Status, string? Name, int? Version, Guid? AgentId, Guid? VersionId, string? Path, Guid? ProjectId, string? ProjectName, Guid? Id = null);
 
 /// <summary>The JSON shape returned by the list endpoint.</summary>
 public sealed record AgentListResponse(IReadOnlyList<AgentListItem> Agents, IReadOnlyList<AgentRemovedItem> Removed);
 
 /// <summary>One agent in <see cref="AgentListResponse"/>, described by its current version.</summary>
+/// <remarks><c>Id</c> is the agent's id (ADR 0009), which a rename and a move to another project keep.</remarks>
 public sealed record AgentListItem(
     string Name, string Description, string Path, int Version, string ContentHash, DateTimeOffset UpdatedAt, long Size,
-    Guid? ProjectId, string? ProjectName, int FirstVersion);
+    Guid? ProjectId, string? ProjectName, int FirstVersion, Guid Id);
+
+/// <summary>One agent read by its id: as the list describes it, and one version's file when it was asked for.</summary>
+/// <remarks><c>Content</c> is null unless <c>content=true</c> or a <c>version</c> was asked for.</remarks>
+public sealed record AgentResponse(
+    Guid Id, string Name, Guid? ProjectId, string? ProjectName, string Description, string Path, int Version, string ContentHash,
+    DateTimeOffset UpdatedAt, long Size, int FirstVersion, AgentContentResponse? Content)
+{
+    internal static AgentResponse From(AgentSummary a, AgentContentResponse? content) => new(
+        a.Id, a.Name, a.ProjectId, a.ProjectName, a.Description, a.Path, a.Version, a.ContentHash, a.UpdatedAt, a.Size, a.FirstVersion, content);
+}
 
 /// <summary>One name in <see cref="AgentListResponse.Removed"/>: deleted, or renamed to <c>RenamedTo</c>.</summary>
 /// <remarks><c>Versions</c> lists each version's content hash under this name; clients from before it ignore it.</remarks>
@@ -360,10 +490,10 @@ public sealed record AgentRemovedVersionItem(int Version, string ContentHash);
 /// <remarks><c>ProjectId</c> is null for a personal agent. See <see cref="AgentVersionContent"/> for each field.</remarks>
 public sealed record AgentContentResponse(
     string Name, Guid? ProjectId, int Version, string Description, string Path, string ContentHash, DateTimeOffset PushedAt,
-    bool Redacted, long Size, byte[] Content);
+    bool Redacted, long Size, byte[] Content, Guid Id);
 
 /// <summary>The JSON body of a rename.</summary>
 public sealed record AgentRenameRequest(string? NewName);
 
-/// <summary>The JSON shape returned by a rename: the name before and after, and the project.</summary>
-public sealed record AgentRenameResponse(string OldName, string Name, Guid? ProjectId);
+/// <summary>The JSON shape returned by a rename: the name before and after, the project, and the agent's id, which the rename kept.</summary>
+public sealed record AgentRenameResponse(string OldName, string Name, Guid? ProjectId, Guid Id);

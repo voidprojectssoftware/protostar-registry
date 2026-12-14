@@ -101,6 +101,7 @@ Feature: My agents reach the registry's own MCP endpoint
     Then search for "deploy" finds the memory with the fields of the CLI's hits
     And list_sessions lists the session with the fields of the CLI's sessions
     And get_session by the first 8 characters of its id reads the conversation in order
+    And get_session by the id list_sessions gave reads the same session
     And get_session with full nests the subagent's conversation after the call that ran it
     And get_session_skills and get_session_agents name the session and what it used
     And get_memory for "demo" reads "MEMORY.md" with its content
@@ -116,6 +117,14 @@ Feature: My agents reach the registry's own MCP endpoint
     And get_session "abcd2" reads the session "abcd2222-0000-0000-0000-000000000002"
     And get_session "" is refused with problem "invalid-argument"
     And get_session "nothing-like-it" is refused with problem "unknown-transcript"
+
+  Scenario: A session's id wins over another session's key that is the same
+    Given a running registry
+    And the user "alice" is signed in
+    And alice has backed up a session saying "the first"
+    And alice has created the access token "agent"
+    When alice's agent connects to the MCP endpoint with the token "agent"
+    Then a session whose key is another session's id: get_session by that value reads the session whose id it is, and the other by its own id
 
   Scenario: A long session comes in pages that cover it exactly once
     Given a running registry
