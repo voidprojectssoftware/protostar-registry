@@ -44,6 +44,23 @@ public sealed class Machine
         return machine;
     }
 
+    /// <summary>The id of the machine an MCP client signed in with the browser acts as: one per user and OAuth client, always the same.</summary>
+    /// <remarks>
+    /// A browser sign-in for <c>/mcp</c> has no machine of its own to name, unlike the CLI and an access token (ADR 0006), so the
+    /// client stands in for one, as an access token's name does: every Claude Code a user signs in with <c>protostar-mcp</c> is
+    /// one machine, and claude.ai would be another. Derived rather than stored, so a second sign-in, a refresh and a second
+    /// instance of the registry all reach the same machine without a lookup table. An RFC 9562 version 8 id from SHA-256 of the
+    /// owner and the client id; it cannot collide with a client-generated (random, version 4) machine id.
+    /// </remarks>
+    public static Guid IdForClient(Guid ownerId, string clientId)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"mcp-client:{ownerId:N}:{clientId}"));
+        var bytes = hash[..16];
+        bytes[6] = (byte)((bytes[6] & 0x0F) | 0x80);
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
+        return new Guid(bytes, bigEndian: true);
+    }
+
     /// <summary>Refreshes the machine's details, for example after a rename.</summary>
     public void Update(string name, string operatingSystem, DateTimeOffset now)
     {

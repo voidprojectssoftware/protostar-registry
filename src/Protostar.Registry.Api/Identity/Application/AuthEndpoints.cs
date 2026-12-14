@@ -137,7 +137,8 @@ public static class AuthEndpoints
         context.Features.Get<OpenIddictServerAspNetCoreFeature>()?.Transaction?.Request
             ?? throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
 
-    private static async Task<IResult> AuthorizeAsync(HttpContext context, RegistryDbContext db, AuthProviders providers, IConfiguration configuration)
+    private static async Task<IResult> AuthorizeAsync(
+        HttpContext context, RegistryDbContext db, AuthProviders providers, IConfiguration configuration, Sessions.TranscriptService transcripts)
     {
         var request = GetServerRequest(context);
 
@@ -179,6 +180,17 @@ public static class AuthEndpoints
         identity.SetScopes(request.GetScopes());
         // OpenIddict makes the access token's audience from these; it does not copy the request's resource on its own.
         identity.SetResources(request.GetResources());
+
+        // A sign-in for /mcp that may write acts as a machine named after its client, so what it writes (memory versions) is
+        // attributed like a CLI's or an access token's writes. A read-only one registers none, as a read-only access token
+        // does not (ADR 0006): registering is a write.
+        if (!request.GetResources().IsEmpty && request.HasScope(RegistryAuthorization.FullScope) && request.ClientId is { } clientId)
+        {
+            var machineId = Sessions.Machine.IdForClient(user.Id, clientId);
+            var caller = new RegistryCaller(user.Id, null, ReadOnly: false, AccessTokenId: null);
+            await transcripts.RegisterMachineAsync(caller, machineId, clientId, "mcp-client", context.RequestAborted);
+            identity.SetClaim(RegistryCaller.MachineIdClaim, machineId.ToString());
+        }
         identity.SetDestinations(GetDestinations);
 
         return Results.SignIn(
