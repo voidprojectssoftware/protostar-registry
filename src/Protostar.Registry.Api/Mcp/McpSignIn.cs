@@ -101,9 +101,20 @@ public sealed class McpTokenHandler : McpAuthenticationHandler
         if (!result.Succeeded)
             return result.None ? AuthenticateResult.NoResult() : AuthenticateResult.Fail("The token is not valid.");
 
-        return result.Principal.HasAudience(McpResource.Of(Request, _configuration))
-            ? AuthenticateResult.Success(new AuthenticationTicket(result.Principal, Scheme.Name))
-            : AuthenticateResult.Fail("The token was not issued for the MCP endpoint.");
+        if (!result.Principal.HasAudience(McpResource.Of(Request, _configuration)))
+            return AuthenticateResult.Fail("The token was not issued for the MCP endpoint.");
+
+        // An access token is a signed JWT, good until it expires unless something is looked up. The sign-in it came from is: a
+        // client whose consent the user revoked (ClientConsentService) is refused from its next request, not an hour later.
+        if (result.Principal.GetAuthorizationId() is { } authorizationId)
+        {
+            var authorizations = Context.RequestServices.GetRequiredService<IOpenIddictAuthorizationManager>();
+            if (await authorizations.FindByIdAsync(authorizationId, Context.RequestAborted) is not { } authorization ||
+                !await authorizations.HasStatusAsync(authorization, OpenIddictConstants.Statuses.Valid, Context.RequestAborted))
+                return AuthenticateResult.Fail("The sign-in this token came from was revoked.");
+        }
+
+        return AuthenticateResult.Success(new AuthenticationTicket(result.Principal, Scheme.Name));
     }
 
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)

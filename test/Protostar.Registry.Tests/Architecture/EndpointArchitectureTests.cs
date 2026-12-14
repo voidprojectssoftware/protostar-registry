@@ -26,7 +26,7 @@ namespace Protostar.Registry.Tests.Architecture;
 public sealed partial class EndpointArchitectureTests
 {
     // The OAuth server's own endpoints: sign-in protocol plumbing that issues principals rather than serving resources.
-    private static readonly string[] ProtocolEndpoints = ["AuthEndpoints", "LoginPageEndpoints"];
+    private static readonly string[] ProtocolEndpoints = ["AuthEndpoints", "LoginPageEndpoints", "ConsentPageEndpoints"];
 
     private static readonly Assembly Api = typeof(SkillEndpoints).Assembly;
 

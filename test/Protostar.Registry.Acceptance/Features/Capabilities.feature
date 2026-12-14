@@ -50,6 +50,7 @@ Feature: The registry says which features it serves
       | mcp-endpoint             |
       | config-diff              |
       | mcp-browser-sign-in      |
+      | client-consents          |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -96,3 +97,4 @@ Feature: The registry says which features it serves
       | mcp-endpoint             |
       | config-diff              |
       | mcp-browser-sign-in      |
+      | client-consents          |

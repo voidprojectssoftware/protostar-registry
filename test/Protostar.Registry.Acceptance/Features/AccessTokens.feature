@@ -37,6 +37,8 @@ Feature: A container signs in with an access token
       | GET    | /v1/access-tokens                            | signed-in |
       | POST   | /v1/access-tokens                            | signed-in |
       | DELETE | /v1/access-tokens/{id:guid}                  | signed-in |
+      | GET    | /v1/client-consents                          | signed-in |
+      | DELETE | /v1/client-consents/{id}                     | signed-in |
       | GET    | /v1/access-tokens/current                    | read      |
       | GET    | /v1/agents                                   | read      |
       | POST   | /v1/agents                                   | write     |
@@ -96,6 +98,8 @@ Feature: A container signs in with an access token
       | POST   | /connect/userinfo                            | public    |
       | GET    | /login                                       | public    |
       | GET    | /login/challenge                             | public    |
+      | GET    | /client-consents                             | public    |
+      | POST   | /client-consents/{id}/revoke                 | public    |
     And alice's token "viewer" is refused as read-only by every "write" endpoint
     And alice's token "viewer" is let in by every "read" endpoint
     And alice's token "viewer" is let in by every "tools" endpoint

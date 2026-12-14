@@ -236,6 +236,15 @@ internal static class ApiCapabilities
     /// </summary>
     public const string McpBrowserSignIn = "mcp-browser-sign-in";
 
+    /// <summary>
+    /// A client the registry did not seed signs in to <c>/mcp</c> by naming the <c>https</c> URL of its Client ID Metadata Document as
+    /// its <c>client_id</c> (claude.ai does), and the user approves it on a consent page first (#135). The authorization server
+    /// metadata lists <c>client_id_metadata_document_supported: true</c>, <c>token_endpoint_auth_methods_supported: ["none"]</c> and
+    /// <c>code_challenge_methods_supported: ["S256"]</c>. <c>GET /v1/client-consents</c> lists the approved clients and
+    /// <c>DELETE /v1/client-consents/{id}</c> revokes one and its tokens; the page <c>/client-consents</c> does both in a browser.
+    /// </summary>
+    public const string ClientConsents = "client-consents";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -259,5 +268,6 @@ internal static class ApiCapabilities
         McpEndpoint,
         ConfigDiff,
         McpBrowserSignIn,
+        ClientConsents,
     ];
 }
