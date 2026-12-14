@@ -48,7 +48,7 @@ public static class ProjectEndpoints
         projects.MapPost("/link", LinkAsync)
             .WithName("LinkFolder")
             .WithSummary("Link a folder to a project")
-            .WithDescription("Links the folder on this machine to a project, named as for GET: id, name or whole origin. Its sessions move with it, and it resolves to that project until unlinked. Its project skills and agents move too: all of them when the folder had a project of its own, otherwise only those an earlier link or unlink of this folder carried in. 409 when the target already has a skill (or an agent) of the same name; then nothing changes. `movedSkills` and `movedAgents` name what moved.")
+            .WithDescription("Links the folder on this machine to a project, named as for GET: id, name or whole origin. Its sessions move with it, and it resolves to that project until unlinked. Its project skills and agents move too: all of them when the folder had a project of its own, otherwise only those an earlier link or unlink of this folder carried in. 409 when the target already has a skill (or an agent) of the same name; then nothing changes. `movedSkills` and `movedAgents` name what moved. Its memory files move as well (capability `memory-follows-link`): all of them when the folder had a project of its own, otherwise those no other folder holds. A file at a path the target already has, typically `MEMORY.md`, is merged into the target's file, keeping every version of both, and its id then reads the target's file. `movedMemory` and `mergedMemory` list them, each by its id now and its path. An unlink never moves memory back.")
             .Produces<ProjectLinkResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -56,7 +56,7 @@ public static class ProjectEndpoints
         projects.MapPost("/unlink", UnlinkAsync)
             .WithName("UnlinkFolder")
             .WithSummary("Unlink a folder")
-            .WithDescription("Removes the folder's link, so it belongs where it would on its own. A folder that shares a project by a common root commit (a fork) and has no link is given a project of its own instead. Project skills and agents move as on a link, so an unlink undoes what the link moved; 409 on a name clash, and then nothing changes.")
+            .WithDescription("Removes the folder's link, so it belongs where it would on its own. A folder that shares a project by a common root commit (a fork) and has no link is given a project of its own instead. Project skills and agents move as on a link, so an unlink undoes what the link moved; 409 on a name clash, and then nothing changes. Memory files do not move back: the folder's next push files what it holds wherever it then resolves.")
             .Produces<ProjectLinkResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict);
@@ -127,6 +127,8 @@ public static class ProjectEndpoints
         ProjectLinkFailure.SkillNameClash or ProjectLinkFailure.AgentNameClash =>
             Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Error, type: ProjectProblemTypes.NameClash),
         ProjectLinkFailure.Busy => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Error),
+        ProjectLinkFailure.ChangedMeanwhile =>
+            Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Error, type: ProjectProblemTypes.ChangedMeanwhile),
         _ => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Error),
     };
 }
@@ -139,6 +141,8 @@ public static class ProjectProblemTypes
 
     /// <summary>Another of the caller's projects already has the name a rename asked for (409); carries that project's <c>projectId</c> and <c>name</c>.</summary>
     public const string NameTaken = "https://protostar.dev/problems/project-name-taken";
+    /// <summary>Something the folder would bring was created in the destination while the link was made, so nothing changed (409); run it again.</summary>
+    public const string ChangedMeanwhile = "https://protostar.dev/problems/project-changed-meanwhile";
 
     /// <summary>No session was backed up from the folder an agent named on that machine (404); carries the machine's known <c>folders</c>.</summary>
     public const string UnknownFolder = "https://protostar.dev/problems/unknown-folder";
@@ -186,7 +190,16 @@ public sealed record ProjectViewResponse(
 /// <param name="Project">Where the folder belongs now.</param>
 /// <param name="MovedSkills">The names of the project skills that moved with the folder, sorted; empty when none did.</param>
 /// <param name="MovedAgents">The names of the project agents that moved with the folder, sorted; empty when none did.</param>
-public sealed record ProjectLinkResponse(ProjectLinkOutcome Outcome, ProjectViewResponse Project, IReadOnlyList<string> MovedSkills, IReadOnlyList<string> MovedAgents)
+/// <param name="MovedMemory">The memory files that moved with the folder, keeping their ids, by path; empty when none did and always on an unlink.</param>
+/// <param name="MergedMemory">
+/// The memory files merged into the destination's file at the same path, each with that file's id (which the moved file's id now
+/// reads too), by path. The live content is whichever copy changed last; the other machines' next pulls treat the rest as parallel
+/// edits. A merged <c>MEMORY.md</c> index may need tidying by hand.
+/// </param>
+public sealed record ProjectLinkResponse(
+    ProjectLinkOutcome Outcome, ProjectViewResponse Project, IReadOnlyList<string> MovedSkills, IReadOnlyList<string> MovedAgents,
+    IReadOnlyList<MovedMemoryFile> MovedMemory, IReadOnlyList<MovedMemoryFile> MergedMemory)
 {
-    internal static ProjectLinkResponse From(ProjectLinkResult r) => new(r.Outcome, ProjectViewResponse.From(r.View!), r.MovedSkills, r.MovedAgents);
+    internal static ProjectLinkResponse From(ProjectLinkResult r) =>
+        new(r.Outcome, ProjectViewResponse.From(r.View!), r.MovedSkills, r.MovedAgents, r.Memory.Moved, r.Memory.Merged);
 }

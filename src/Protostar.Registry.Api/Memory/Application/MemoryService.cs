@@ -113,7 +113,7 @@ public sealed class MemoryService
         var placed = request.Project is not null && standIn is not null;
         if (placed)
             await _projects.ReplaceStandInAsync(ownerId, standIn!, project.ProjectId, cancellationToken);
-        var sent = files.Zip(paths).Select(p => (Path: p.Second, Content: p.First.Content!, p.First.BaseVersion)).ToList();
+        var sent = files.Zip(paths).Select(p => (Path: p.Second, Content: p.First.Content!, p.First.BaseVersion, SyncedId: p.First.Id)).ToList();
         var gone = paths.Skip(files.Count).ToList();
 
         for (var attempt = 1; ; attempt++)
@@ -499,7 +499,7 @@ public sealed class MemoryService
 
     private async Task<List<MemoryFileOutcome>> ApplyAsync(
         Guid ownerId, Guid projectId, Guid machineId, string folder,
-        IReadOnlyList<(RelativePath Path, byte[] Content, int? BaseVersion)> sent, IReadOnlyList<RelativePath> gone, CancellationToken cancellationToken)
+        IReadOnlyList<(RelativePath Path, byte[] Content, int? BaseVersion, Guid? SyncedId)> sent, IReadOnlyList<RelativePath> gone, CancellationToken cancellationToken)
     {
         var wanted = sent.Select(s => s.Path).Concat(gone).ToList();
         var existing = await _db.MemoryFiles
@@ -510,11 +510,13 @@ public sealed class MemoryService
 
         var now = DateTimeOffset.UtcNow;
         var outcomes = new List<MemoryFileOutcome>(wanted.Count);
-        foreach (var (path, content, baseVersion) in sent)
+        foreach (var (path, content, baseVersion, syncedId) in sent)
         {
             if (!existing.TryGetValue(path.Value, out var file))
                 file = _db.MemoryFiles.Add(MemoryFile.Create(ownerId, projectId, path, now)).Entity;
-            var recorded = file.Record(machineId, folder, content, now, baseVersion);
+            // A base numbered by another file (one merged into this since, or this path's file in the project the folder was in
+            // before a link) names nothing here: its numbers were renumbered or never this file's.
+            var recorded = file.Record(machineId, folder, content, now, syncedId is { } id && id != file.Id ? null : baseVersion);
             outcomes.Add(new MemoryFileOutcome(path.Value, recorded.Change, recorded.Version, file.Id));
         }
 
@@ -970,7 +972,8 @@ public sealed record MemoryHarnessFolder(string? Harness, string? Name);
 /// <param name="Path">Its path within the memory folder, with <c>/</c> separators.</param>
 /// <param name="Content">Its bytes (base64 in JSON).</param>
 /// <param name="BaseVersion">The version this machine last synced for the file, which it edited; absent for a file new on this machine.</param>
-public sealed record MemoryFileUpload(string? Path, byte[]? Content, int? BaseVersion = null);
+/// <param name="Id">The id of the file this machine last synced it as (registry#160); when that is not the file's own id, <paramref name="BaseVersion"/> is ignored, since it is another file's number.</param>
+public sealed record MemoryFileUpload(string? Path, byte[]? Content, int? BaseVersion = null, Guid? Id = null);
 
 /// <summary>A write of one memory file: its new content, and the version it was edited from.</summary>
 /// <param name="MachineId">The registered machine the write was made on.</param>

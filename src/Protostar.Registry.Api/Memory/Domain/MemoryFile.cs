@@ -369,8 +369,16 @@ public sealed class MemoryFile : AggregateRoot
         return erased;
     }
 
-    /// <summary>Files this file under <paramref name="projectId"/>, the project that replaced its stand-in (ADR 0008).</summary>
-    /// <remarks>For a file the replacement has no file at this path for; otherwise <see cref="Absorb"/> it. Versions, numbers and copies stay as they are.</remarks>
+    /// <summary>Whether the checkout in <paramref name="folder"/> on <paramref name="machineId"/> is the only one that ever held the file.</summary>
+    /// <remarks>
+    /// False for a file with no copies (one only ever written), since then no folder can claim it. Deleted copies count: a
+    /// folder that deleted the file still held it, and another folder's deleted copy says the note was that folder's too.
+    /// </remarks>
+    public bool HeldOnlyBy(Guid machineId, string folder) =>
+        _copies.Count > 0 && _copies.All(c => c.MachineId == machineId && c.Folder == folder);
+
+    /// <summary>Files this file under <paramref name="projectId"/>, the project its folder now belongs to: the one that replaced its stand-in (ADR 0008), or the one its folder was linked to.</summary>
+    /// <remarks>For a file the destination has no file at this path for; otherwise <see cref="Absorb"/> it. Versions, numbers and copies stay as they are.</remarks>
     public void MoveTo(Guid projectId, DateTimeOffset now)
     {
         if (projectId == ProjectId)
@@ -380,7 +388,7 @@ public sealed class MemoryFile : AggregateRoot
         RaiseDomainEvent(new MemoryFileChanged(OwnerId, Id));
     }
 
-    /// <summary>Takes in <paramref name="other"/>, the same path's file in a stand-in this file's project replaced, so nothing it held is lost (ADR 0008).</summary>
+    /// <summary>Takes in <paramref name="other"/>, the same path's file of a stand-in this file's project replaced or of a folder linked to it, so nothing it held is lost (ADR 0008).</summary>
     /// <returns>Each of <paramref name="other"/>'s version numbers, with the number its content has in this file now.</returns>
     /// <exception cref="InvalidOperationException">The two files are of different owners or paths, or are one file.</exception>
     /// <remarks>
