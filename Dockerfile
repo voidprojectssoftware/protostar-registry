@@ -34,11 +34,11 @@ RUN dotnet publish src/Protostar.Registry.Api/Protostar.Registry.Api.csproj \
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
-# ASP.NET Core keeps its Data Protection keys (the sign-in cookie and the GitHub sign-in's state) under the
-# user's home. Creating the directory owned by the app user lets a named volume mounted there inherit that
-# ownership, so the keys survive container rebuilds (docs/deploy/production.md). The blob folder is made the same
-# way, for the filesystem object store (ObjectStore__Provider=filesystem, ADR 0013), so a volume mounted there is
-# writable. It is the only RUN in a target platform's stage, so it is the one step a cross-platform build runs under QEMU.
+# Data Protection keys (the sign-in cookie and the GitHub sign-in's state) live in the database since registry#248,
+# so no volume is needed for them. The directory under the user's home is still made, owned by the app user, only so
+# a volume that older instructions mount there keeps working; nothing writes to it. The blob folder is made owned by
+# the app user too, for the filesystem object store (ObjectStore__Provider=filesystem, ADR 0013), so a volume mounted
+# there is writable. It is the only RUN in a target platform's stage, so it is the one step a cross-platform build runs under QEMU.
 RUN mkdir -p /home/app/.aspnet/DataProtection-Keys /var/lib/protostar-registry/blobs \
  && chown -R app:app /home/app/.aspnet /var/lib/protostar-registry
 

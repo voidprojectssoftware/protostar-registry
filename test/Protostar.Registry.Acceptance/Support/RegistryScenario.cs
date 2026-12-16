@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -37,6 +38,7 @@ public sealed class RegistryScenario
     private readonly Dictionary<string, RegistryUser> _users = new(StringComparer.Ordinal);
     private readonly ScenarioObjectStore _objectStore = new();
     private RegistryFactory? _factory;
+    private RegistryFactory? _secondFactory;
     private bool _databaseCreated;
 
     /// <summary>This scenario's bucket on the shared object store, when the run's provider is <c>s3</c> (<see cref="ScenarioObjectStore"/>).</summary>
@@ -103,6 +105,28 @@ public sealed class RegistryScenario
         _factory.StartServer();
     }
 
+    /// <summary>The second registry, over the same database and object store as the first. Throws until <see cref="StartSecondInstance"/> has run.</summary>
+    public RegistryFactory SecondFactory =>
+        _secondFactory ?? throw new InvalidOperationException("No second registry has been started in this scenario.");
+
+    /// <summary>Starts a second registry, on TestServer, over this scenario's database and object store: one more instance of one deployment.</summary>
+    /// <remarks>Started after the first has migrated the database and returned, as a deployment scales out.</remarks>
+    /// <param name="services">Test-only services to add to the second host; <c>null</c> for the registry as it ships.</param>
+    public void StartSecondInstance(Action<Microsoft.Extensions.DependencyInjection.IServiceCollection>? services = null)
+    {
+        _ = Factory;
+        _secondFactory = new RegistryFactory(Database, _objectStore, services);
+        _secondFactory.StartServer();
+    }
+
+    /// <summary>A browser (no automatic redirects) on <paramref name="factory"/>'s TestServer that keeps its cookies in <paramref name="cookies"/>.</summary>
+    /// <remarks>
+    /// Two of these over one <see cref="CookieContainer"/>, one per instance, are one browser whose requests a load balancer
+    /// sends to either instance: both answer at <c>https://localhost</c>, so every cookie one instance sets goes to the other.
+    /// </remarks>
+    public static HttpClient CreateBrowserOn(RegistryFactory factory, CookieContainer cookies) =>
+        factory.CreateDefaultClient(TestServerAddress, new CookieContainerHandler(cookies));
+
     /// <summary>The registry's origin as its clients address it: <c>https://localhost</c> on TestServer, Kestrel's loopback address otherwise.</summary>
     public Uri BaseAddress => Factory.Certificate is null ? TestServerAddress : Factory.KestrelAddress;
 
@@ -130,6 +154,9 @@ public sealed class RegistryScenario
         if (_factory is not null)
             await _factory.DisposeAsync();
         _factory = null;
+        if (_secondFactory is not null)
+            await _secondFactory.DisposeAsync();
+        _secondFactory = null;
     }
 
     /// <summary>Applies only this build's first migration to this scenario's database, without a registry: a database far behind.</summary>
@@ -306,6 +333,8 @@ public sealed class RegistryScenario
             user.Http.Dispose();
         if (_factory is not null)
             await _factory.DisposeAsync();
+        if (_secondFactory is not null)
+            await _secondFactory.DisposeAsync();
         _objectStore.Remove();
         if (!_databaseCreated)
             return;

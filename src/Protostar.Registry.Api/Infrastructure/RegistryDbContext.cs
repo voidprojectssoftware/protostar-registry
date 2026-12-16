@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Protostar.Registry.Api.Agents;
 using Protostar.Registry.Api.Configurations;
@@ -21,14 +22,15 @@ namespace Protostar.Registry.Api.Infrastructure;
 /// (<see cref="MemoryFile"/>, <see cref="MemoryFileVersion"/>, <see cref="MemoryFileCopy"/>), the <see cref="Cluster"/> aggregate
 /// (<see cref="Cluster"/>, <see cref="ClusterMember"/>), the search index's
 /// <see cref="SearchEntry"/> rows, the <see cref="MachineSnapshot"/> aggregate (<see cref="MachineSnapshotVersion"/>, <see cref="ConfigurationFile"/>), the named <see cref="Configuration"/> aggregate
-/// (<see cref="ConfigurationVersion"/>, <see cref="ConfigurationVersionFile"/>) and its <see cref="ConfigurationTombstone"/>s, plus OpenIddict's own tables
+/// (<see cref="ConfigurationVersion"/>, <see cref="ConfigurationVersionFile"/>) and its <see cref="ConfigurationTombstone"/>s, ASP.NET Core's
+/// Data Protection keys (<see cref="DataProtectionKeys"/>), plus OpenIddict's own tables
 /// (applications, authorizations, scopes, tokens), added to the model by the <c>UseOpenIddict()</c> call
 /// configured on the context options. As the infrastructure boundary it applies each feature's
 /// <see cref="IEntityTypeConfiguration{TEntity}"/>. Domain events are dispatched by
 /// <see cref="DbContextDomainEventExtensions.SaveChangesAndDispatchAsync"/> at the call site, since Aspire
 /// pools this context and a pooled context cannot take a scoped dispatcher in its constructor.
 /// </summary>
-public sealed class RegistryDbContext(DbContextOptions<RegistryDbContext> options) : DbContext(options)
+public sealed class RegistryDbContext(DbContextOptions<RegistryDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
     public DbSet<User> Users => Set<User>();
 
@@ -82,6 +84,13 @@ public sealed class RegistryDbContext(DbContextOptions<RegistryDbContext> option
 
     /// <summary>The folder the <c>filesystem</c> object store keeps this database's blobs in, by its marker's id; one row at most.</summary>
     public DbSet<ObjectStoreFolder> ObjectStoreFolders => Set<ObjectStoreFolder>();
+
+    /// <summary>ASP.NET Core's Data Protection key ring, shared by every instance of the registry (ADR 0015).</summary>
+    /// <remarks>
+    /// Written and read only by Data Protection (<c>PersistKeysToDbContext</c> in Program). Each row's XML holds its key
+    /// encrypted with the token encryption certificate outside Development without certificates; nothing else reads it.
+    /// </remarks>
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     /// <summary>Whether the save in progress came from <see cref="SaveChangesRacingAsync"/>.</summary>
     internal bool SavingRacingInsert { get; private set; }
