@@ -94,6 +94,18 @@ public sealed class FileSystemBlobStoreContract : BlobStoreContract
     }
 
     [Fact]
+    public async Task A_put_whose_folder_is_a_blob_fails_and_leaves_the_blob()
+    {
+        await Store.PutAsync("held/f", Bytes("blob"), CancellationToken.None);
+
+        // A file stands where the folder must go: an "already exists" that no retry fixes, so it surfaces.
+        await Assert.ThrowsAsync<IOException>(() => Store.PutAsync("held/f/inside", Bytes("x"), CancellationToken.None));
+
+        Assert.Equal("blob", await ReadAsync("held/f"));
+        Assert.Equal(["held/f"], (await ListAllAsync("held/")).Select(b => b.Key));
+    }
+
+    [Fact]
     public async Task Puts_and_deletes_racing_in_one_folder_lose_no_put()
     {
         var keys = Enumerable.Range(0, 200).Select(i => $"churn/f/{i:D3}").ToList();
