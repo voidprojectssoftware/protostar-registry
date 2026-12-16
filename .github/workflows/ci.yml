@@ -125,6 +125,45 @@ jobs:
       - name: Filesystem object store contract on Windows
         run: dotnet test test/Protostar.Registry.Acceptance -c Release --filter "FullyQualifiedName~FileSystemBlobStoreContract"
 
+  # TEMPORARY (issue #232): runs only the racing put/delete contract many times on each OS to measure its failure
+  # rate. Removed before the PR is marked ready.
+  blob-race-repro:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@9a946fdbd5fb07b82b2f5a4466058b876ab72bb2 # v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build
+        run: dotnet build test/Protostar.Registry.Acceptance -c Release
+
+      - name: Run the racing contract 50 times
+        shell: bash
+        run: |
+          fails=0
+          for i in $(seq 1 50); do
+            if ! dotnet test test/Protostar.Registry.Acceptance -c Release --no-build \
+                --filter "FullyQualifiedName~FileSystemBlobStoreContract.Puts_and_deletes_racing_in_one_folder_lose_no_put" > run.log 2>&1; then
+              fails=$((fails+1))
+              echo "::warning::run $i failed"
+              grep -A3 "Error Message" run.log || tail -40 run.log
+            fi
+            grep -q "Total:     1," run.log || { echo "::error::run $i did not run the test"; tail -40 run.log; exit 2; }
+          done
+          echo "RACE-REPRO os=${{ matrix.os }} shard=${{ matrix.shard }} runs=50 failures=$fails"
+          echo "${{ matrix.os }} shard ${{ matrix.shard }}: $fails of 50 failed" >> "$GITHUB_STEP_SUMMARY"
+          test "$fails" -eq 0
+
   # Runs the arm64 image built above on a real arm64 machine, as the trial stack in
   # docs/self-hosting/try-it-locally.md does (Postgres, RustFS, the registry in Development mode), and checks
   # that it is healthy and reports the version build-test stamped into it.
