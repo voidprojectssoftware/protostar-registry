@@ -52,3 +52,32 @@ Feature: The registry relays a signed-in CLI's telemetry to its own collector
     Then the meta does not list the capability "otlp-relay"
     And a span alice sends is answered 404 with problem "telemetry-relay-off"
     And a log record alice sends is answered 404 with problem "telemetry-relay-off"
+
+  # TelemetryRelay:Mode=inline (registry#252, ADR 0015): the request forwards its export itself and is answered after, since on
+  # AWS Lambda the function freezes once it answers and a background forwarder would not run. The endpoint is the run's
+  # collector, or one on loopback that records each export before it answers, which the collector cannot show.
+
+  Scenario: An inline relay's log record reaches the collector stamped with its sender
+    Given a running registry that relays telemetry to the collector inline
+    And the user "alice" is signed in
+    And alice has registered a machine
+    When alice sends a log record as gzipped OTLP JSON naming that machine
+    Then the relay answered 202
+    And the collector holds that log record under alice's user id and that machine
+
+  Scenario: An inline relay answers only once the endpoint has the export
+    Given an OTLP endpoint that records what it receives before it answers
+    And a running registry that relays telemetry inline to that endpoint
+    And the user "alice" is signed in
+    When alice sends a span
+    Then the relay answered 202
+    And the endpoint already held that span when the relay answered
+    And the endpoint received that span once
+
+  Scenario: An inline relay gives up on an endpoint that does not answer, and still answers 202
+    Given an OTLP endpoint that never answers
+    And a running registry that relays telemetry inline to that endpoint, giving up on a forward after 1 second
+    And the user "alice" is signed in
+    When alice sends a span
+    Then the relay answered 202 after at least 1 second and well within 10
+    And the endpoint received that span once
