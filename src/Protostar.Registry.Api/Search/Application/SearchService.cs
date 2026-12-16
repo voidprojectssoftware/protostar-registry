@@ -31,14 +31,11 @@ public sealed class SearchService
     /// <summary>The most hits one search returns.</summary>
     public const int MaxLimit = 100;
 
-    /// <summary>Marks the start of a match in a snippet.</summary>
+    /// <summary>Marks the start of a match in a snippet (<see cref="SnippetMarkup.MatchStart"/>).</summary>
     public const string MatchStart = "«";
 
-    /// <summary>Marks the end of a match in a snippet.</summary>
+    /// <summary>Marks the end of a match in a snippet (<see cref="SnippetMarkup.MatchEnd"/>).</summary>
     public const string MatchEnd = "»";
-
-    private const string HeadlineOptions = "StartSel=" + MatchStart + ", StopSel=" + MatchEnd +
-        ", MaxWords=30, MinWords=12, ShortWord=2, MaxFragments=2, FragmentDelimiter=\" ... \"";
 
     private readonly RegistryDbContext _db;
     private readonly ProjectService _projects;
@@ -144,10 +141,12 @@ public sealed class SearchService
 
         // DISTINCT ON keeps each source's best entry; the outer query orders and limits before ts_headline runs, so
         // snippets are cut for the returned hits only.
-        var rows = await _db.Database.SqlQuery<SearchRow>(
+        // ts_headline is given the text escaped as SnippetMarkup.Escape does, and its headline is decoded after
+        // (registry#203), so text such as <branch> survives it and a match marker cannot collide with the text.
+        var rows = (await _db.Database.SqlQuery<SearchRow>(
             $"""
             SELECT b."Source", b."TranscriptId", b."MemoryFileId", b."MemoryFileVersionId", b."AgentId", b."MachineId", b."Rank",
-                   ts_headline('english', b."Text", websearch_to_tsquery('english', {text}), {HeadlineOptions}) AS "Snippet"
+                   ts_headline('english', replace(replace(replace(b."Text", '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), websearch_to_tsquery('english', {text}), {SnippetMarkup.Options}) AS "Snippet"
             FROM (
                 SELECT best.*, COALESCE(t."Summary_LastActivityAt", mv."CreatedAt", v."CreatedAt") AS "Date"
                 FROM (
@@ -171,7 +170,7 @@ public sealed class SearchService
                 LIMIT {limit}
             ) b
             ORDER BY b."Rank" DESC, b."Date" DESC NULLS LAST
-            """).ToListAsync(cancellationToken);
+            """).ToListAsync(cancellationToken)).Select(r => r with { Snippet = SnippetMarkup.Decode(r.Snippet) }).ToList();
 
         return SearchResult.Ok(await ToHitsAsync(ownerId, rows, cancellationToken));
     }
