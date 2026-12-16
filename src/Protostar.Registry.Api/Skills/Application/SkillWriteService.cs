@@ -253,7 +253,7 @@ public sealed class SkillWriteService
     private static string Scope(string name, string? projectName) =>
         projectName is null ? $"The global skill '{name}'" : $"The skill '{name}' of project {projectName}";
 
-    private static ResourceWrite NotFound(SkillFind find) => new()
+    private static ResourceWrite NotFound(SkillFind find) => find.Project is { } project ? ResourceWrite.NoProject(project) : new()
     {
         Failure = find.Outcome switch { SkillFindOutcome.Invalid => WriteFailure.Invalid, SkillFindOutcome.Ambiguous => WriteFailure.Ambiguous, _ => WriteFailure.NotFound },
         Message = find.Message,

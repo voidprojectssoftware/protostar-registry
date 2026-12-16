@@ -131,13 +131,15 @@ public static class SkillEndpoints
             .WithSummary("Find one skill by name, refusing a name that means more than one")
             .WithDescription(
                 "Which of the caller's skills `name` means, by the registry's one rule for skills and agents (registry#181), the rule the MCP " +
-                "tools use. The name matches exactly. `global=true` considers the global skill of that name, `project` (a project's id, or text " +
-                "in its name) that project's skill, both together just those two, and neither every skill of that name. Exactly one: `200` " +
+                "tools use. The name matches exactly. `global=true` considers the global skill of that name, `project` (a project, named as " +
+                "`POST /v1/projects/lookup` takes it) that project's skill, both together just those two, and neither every skill of that name. Exactly one: `200` " +
                 "with the skill as `GET /v1/skills/{id}` describes it. More than one: `409` with problem `type` " +
                 $"`{SkillProblemTypes.AmbiguousSkill}` and `candidates`, each `{{id, name, projectId, project, version}}`; the registry never " +
                 $"picks one (ADR 0005), so ask again by id. None: `404` with `type` `{SkillProblemTypes.UnknownSkill}` and `candidates`, the " +
                 "skills of that name in the scopes not asked (empty when there are none). The MCP tools refuse with the same `type` and " +
-                "`candidates`. Capability `name-lookup`.")
+                "`candidates`. A `project` that names none of the caller's projects is `404` `unknown-project`, one that matches several and " +
+                "names none `409` `ambiguous-project`, each with `candidates` `{id, name, origin}` as the project lookup refuses (registry#200). " +
+                "Capabilities `name-lookup` and `name-lookup-project-rule`.")
             .Produces<SkillResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -335,7 +337,7 @@ public static class SkillEndpoints
     /// <summary>Finds the one skill a name means, or refuses with the candidates.</summary>
     private static async Task<IResult> LookupAsync(
         [Description("The skill's exact name.")] string? name,
-        [Description("A project's id, or text in its name: consider that project's skill.")] string? project,
+        [Description("A project's name or id, or text in its name or origin, by the project rule of `POST /v1/projects/lookup`: consider that project's skill.")] string? project,
         [Description("`true` to consider the global skill of that name.")] bool? global,
         ClaimsPrincipal user,
         SkillQueryService queries,
@@ -349,6 +351,7 @@ public static class SkillEndpoints
         {
             SkillFindOutcome.Found => Results.Ok(SkillResponse.From(find.Skill!, null)),
             SkillFindOutcome.Invalid => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: find.Message),
+            SkillFindOutcome.UnknownProject or SkillFindOutcome.AmbiguousProject => ProjectProblems.From(find.Project!),
             SkillFindOutcome.Ambiguous => Results.Problem(
                 statusCode: StatusCodes.Status409Conflict, title: find.Message, type: SkillProblemTypes.AmbiguousSkill,
                 extensions: new Dictionary<string, object?> { ["candidates"] = NameCandidate.Json(find.NameCandidates) }),

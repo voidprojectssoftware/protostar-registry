@@ -5,6 +5,7 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Mcp;
+using Protostar.Registry.Api.Projects;
 
 namespace Protostar.Registry.Api.Agents;
 
@@ -15,7 +16,8 @@ public sealed class AgentTools
     private const string ScopeHelp =
         "Name the agent by id (from list_agents), or by name; when the name is both a personal and a project agent, pass personal: true for " +
         "the personal one, or project for a project one, or both to consider just those two. A name in more than one of the scopes asked is refused " +
-        "with candidates, each with its id; the registry never picks one.";
+        "with candidates, each with its id; the registry never picks one. A project names one project by the rule of every project argument; text that names none, or several, is refused " +
+        "with unknown-project or ambiguous-project and the projects as candidates.";
 
     private const string IdHelp = "The agent's id, as list_agents shows it. It names one agent on its own: not given with name, project or personal.";
 
@@ -116,7 +118,7 @@ public sealed class AgentTools
         return read.Outcome switch
         {
             AgentReadOutcome.Found => ToolResult.Ok(Record(read.Content!, read.ProjectName)),
-            _ => Refusal(read.Outcome, read.Message!, read.Candidates),
+            _ => Refusal(read.Outcome, read.Message!, read.Candidates, read.Project),
         };
     }
 
@@ -127,7 +129,7 @@ public sealed class AgentTools
     public async Task<CallToolResult> PreviewDeleteAgentAsync(
         RequestContext<CallToolRequestParams> context,
         [Description("The agent's name, as list_agents shows it. Not given with id.")] string? name = null,
-        [Description("The agent's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("The agent's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
         [Description("True for the personal agent of that name. With project too, both are considered. Defaults to false.")] bool personal = false,
         [Description(IdHelp)] string? id = null,
         CancellationToken cancellationToken = default) =>
@@ -143,7 +145,7 @@ public sealed class AgentTools
         RequestContext<CallToolRequestParams> context,
         [Description("The agent's full name, exactly as preview_delete_agent's confirm gives it: the name, or for a project's agent its project's " +
             "name, '/', and the name. A prefix or any other value is refused.")] string confirm,
-        [Description("The agent's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("The agent's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
         [Description("True for the personal agent of that name. With project too, both are considered. Defaults to false.")] bool personal = false,
         [Description("The agent's name, as list_agents shows it. Not given with id.")] string? name = null,
         [Description(IdHelp + " The confirm is still its full name.")] string? id = null,
@@ -151,13 +153,14 @@ public sealed class AgentTools
         DeleteResult.Deleted(
             await _deletes.DeleteAsync(McpEndpoint.Caller(context), id, name, project, personal, confirm, cancellationToken), FindRefusal, AgentProblemTypes.UnknownAgent);
 
-    private static CallToolResult FindRefusal(AgentFind find) => Refusal(find.Outcome, find.Message!, find.Candidates);
+    private static CallToolResult FindRefusal(AgentFind find) => Refusal(find.Outcome, find.Message!, find.Candidates, find.Project);
 
     // The refusal of a name or id that found no one agent: candidates in the shape GET /v1/agents/lookup refuses with (registry#181);
     // agents is the same list with each candidate's get_agent arguments, kept for agents that read it.
-    private static CallToolResult Refusal(AgentReadOutcome outcome, string message, IReadOnlyList<AgentSummary> candidates) => outcome switch
+    private static CallToolResult Refusal(AgentReadOutcome outcome, string message, IReadOnlyList<AgentSummary> candidates, ProjectFind? project) => outcome switch
     {
         AgentReadOutcome.Invalid => ToolResult.Invalid(message),
+        AgentReadOutcome.UnknownProject or AgentReadOutcome.AmbiguousProject => WriteResult.ProjectRefusal(project!),
         AgentReadOutcome.Ambiguous => ToolResult.Problem(
             AgentProblemTypes.AmbiguousAgent, message, StatusCodes.Status409Conflict,
             new JsonObject

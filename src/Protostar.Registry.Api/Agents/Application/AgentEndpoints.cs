@@ -87,13 +87,15 @@ public static class AgentEndpoints
             .WithSummary("Find one agent by name, refusing a name that means more than one")
             .WithDescription(
                 "Which of the caller's agents `name` means, by the registry's one rule for skills and agents (registry#181), the rule the MCP " +
-                "tools use. The name matches exactly. `personal=true` considers the personal agent of that name, `project` (a project's id, or " +
-                "text in its name) that project's agent, both together just those two, and neither every agent of that name. Exactly one: " +
+                "tools use. The name matches exactly. `personal=true` considers the personal agent of that name, `project` (a project, named as " +
+                "`POST /v1/projects/lookup` takes it) that project's agent, both together just those two, and neither every agent of that name. Exactly one: " +
                 "`200` with the agent as `GET /v1/agents/{id}` describes it. More than one: `409` with problem `type` " +
                 $"`{AgentProblemTypes.AmbiguousAgent}` and `candidates`, each `{{id, name, projectId, project, version}}`; the registry never " +
                 $"picks one (ADR 0005), so ask again by id. None: `404` with `type` `{AgentProblemTypes.UnknownAgent}` and `candidates`, the " +
                 "agents of that name in the scopes not asked (empty when there are none). The MCP tools refuse with the same `type` and " +
-                "`candidates`. Capability `name-lookup`.")
+                "`candidates`. A `project` that names none of the caller's projects is `404` `unknown-project`, one that matches several and " +
+                "names none `409` `ambiguous-project`, each with `candidates` `{id, name, origin}` as the project lookup refuses (registry#200). " +
+                "Capabilities `name-lookup` and `name-lookup-project-rule`.")
             .Produces<AgentResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -432,7 +434,7 @@ public static class AgentEndpoints
     /// <summary>Finds the one agent a name means, or refuses with the candidates.</summary>
     private static async Task<IResult> LookupAsync(
         [Description("The agent's exact name.")] string? name,
-        [Description("A project's id, or text in its name: consider that project's agent.")] string? project,
+        [Description("A project's name or id, or text in its name or origin, by the project rule of `POST /v1/projects/lookup`: consider that project's agent.")] string? project,
         [Description("`true` to consider the personal agent of that name.")] bool? personal,
         ClaimsPrincipal user,
         AgentQueryService queries,
@@ -446,6 +448,7 @@ public static class AgentEndpoints
         {
             AgentReadOutcome.Found => Results.Ok(AgentResponse.From(find.Agent!, null)),
             AgentReadOutcome.Invalid => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: find.Message),
+            AgentReadOutcome.UnknownProject or AgentReadOutcome.AmbiguousProject => ProjectProblems.From(find.Project!),
             AgentReadOutcome.Ambiguous => Results.Problem(
                 statusCode: StatusCodes.Status409Conflict, title: find.Message, type: AgentProblemTypes.AmbiguousAgent,
                 extensions: new Dictionary<string, object?> { ["candidates"] = NameCandidate.Json(find.NameCandidates) }),

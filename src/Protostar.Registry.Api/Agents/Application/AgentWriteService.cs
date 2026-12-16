@@ -206,7 +206,7 @@ public sealed class AgentWriteService
     private static string Scope(string name, string? projectName) =>
         projectName is null ? $"Your personal agent '{name}'" : $"The agent '{name}' of project {projectName}";
 
-    private static ResourceWrite NotFound(AgentFind find) => new()
+    private static ResourceWrite NotFound(AgentFind find) => find.Project is { } project ? ResourceWrite.NoProject(project) : new()
     {
         Failure = find.Outcome switch { AgentReadOutcome.Invalid => WriteFailure.Invalid, AgentReadOutcome.Ambiguous => WriteFailure.Ambiguous, _ => WriteFailure.NotFound },
         Message = find.Message,

@@ -32,7 +32,7 @@ public sealed class AgentDeleteService
     /// <param name="caller">The caller.</param>
     /// <param name="id">The agent's id (ADR 0009), which names it on its own; <c>null</c> to find it by name.</param>
     /// <param name="name">The agent's name.</param>
-    /// <param name="project">Its project's id or text in its name; <c>null</c> to look in every scope.</param>
+    /// <param name="project">Its project: its name or id, or text in its name or origin; <c>null</c> to look in every scope.</param>
     /// <param name="personal">Only the personal agent of that name.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     public async Task<DeleteStep<AgentFind, AgentDeletePreview>> PreviewAsync(

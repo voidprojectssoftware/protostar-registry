@@ -15,7 +15,8 @@ public sealed class SkillTools
     private const string ScopeHelp =
         "Name the skill by id (from list_skills), or by name; when the name is both a global and a project skill, pass global: true for the " +
         "global one, or project for a project one, or both to consider just those two. A name in more than one of the scopes asked is refused with " +
-        "candidates, each with its id; the registry never picks one.";
+        "candidates, each with its id; the registry never picks one. A project names one project by the rule of every project argument; text that names none, or several, is refused " +
+        "with unknown-project or ambiguous-project and the projects as candidates.";
 
     private const string IdHelp = "The skill's id, as list_skills shows it. It names one skill on its own: not given with name, project or global.";
 
@@ -143,7 +144,7 @@ public sealed class SkillTools
     public async Task<CallToolResult> PreviewDeleteSkillAsync(
         RequestContext<CallToolRequestParams> context,
         [Description("The skill's name, as list_skills shows it. Not given with id.")] string? name = null,
-        [Description("The skill's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("The skill's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
         [Description("True for the global skill of that name. With project too, both are considered. Defaults to false.")] bool global = false,
         [Description(IdHelp)] string? id = null,
         CancellationToken cancellationToken = default) =>
@@ -159,7 +160,7 @@ public sealed class SkillTools
         RequestContext<CallToolRequestParams> context,
         [Description("The skill's full name, exactly as preview_delete_skill's confirm gives it: the name, or for a project's skill its project's " +
             "name, '/', and the name. A prefix or any other value is refused.")] string confirm,
-        [Description("The skill's project: its id, or text in its name. Needed only when the name is in several scopes.")] string? project = null,
+        [Description("The skill's project: its name or id, or text in its name or origin. Needed only when the name is in several scopes.")] string? project = null,
         [Description("True for the global skill of that name. With project too, both are considered. Defaults to false.")] bool global = false,
         [Description("The skill's name, as list_skills shows it. Not given with id.")] string? name = null,
         [Description(IdHelp + " The confirm is still its full name.")] string? id = null,
@@ -172,6 +173,7 @@ public sealed class SkillTools
     private static CallToolResult FindRefusal(SkillFind find) => find.Outcome switch
     {
         SkillFindOutcome.Invalid => ToolResult.Invalid(find.Message!),
+        SkillFindOutcome.UnknownProject or SkillFindOutcome.AmbiguousProject => WriteResult.ProjectRefusal(find.Project!),
         SkillFindOutcome.Ambiguous => ToolResult.Problem(
             SkillProblemTypes.AmbiguousSkill, find.Message!, StatusCodes.Status409Conflict,
             new JsonObject { ["candidates"] = NameCandidate.Json(find.NameCandidates), ["skills"] = NameCandidate.Json(find.NameCandidates) }),

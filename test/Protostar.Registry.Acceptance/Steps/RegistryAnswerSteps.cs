@@ -21,6 +21,7 @@ public sealed class RegistryAnswerSteps
     private readonly Dictionary<string, Guid> _projects = [];
     private readonly Dictionary<string, JsonObject> _folders = [];
     private readonly Dictionary<string, List<string>> _sessions = [];
+    private readonly Dictionary<(string Kind, string Project), Guid> _items = [];
     private HttpResponseMessage? _response;
     private JsonNode? _body;
 
@@ -235,6 +236,87 @@ public sealed class RegistryAnswerSteps
         Assert.Equal(
             projects.Split(", ").SelectMany(p => _sessions[p]).Order(),
             _body!.AsArray().Select(s => s!["key"]!.GetValue<string>()).Order());
+
+    // ---- a skill or agent lookup's project ----
+
+    [Given("alice has pushed a skill and an agent named {string} in each of {string}")]
+    public async Task GivenASkillAndAnAgentInEach(string name, string projects)
+    {
+        foreach (var project in projects.Split(", "))
+        {
+            var skill = await Alice.PushSkillAsync(name, baseVersion: 0, project: Folder(project));
+            var agent = await Alice.PushAgentAsync(name, baseVersion: 0, project: Folder(project));
+            foreach (var (kind, response) in new[] { ("skill", skill), ("agent", agent) })
+            {
+                var body = await ReadAsync(response);
+                Assert.True(response.StatusCode == HttpStatusCode.Created, $"The {kind} push answered {(int)response.StatusCode}: {body}");
+                Assert.Equal(_projects[project], body["projectId"]!.GetValue<Guid>());
+                _items[(kind, project)] = body[$"{kind}Id"]!.GetValue<Guid>();
+            }
+        }
+    }
+
+    private async Task<(HttpResponseMessage Response, JsonNode Body)> LookUpItemAsync(string kind, string name, string project)
+    {
+        var response = await Alice.Http.GetAsync($"/v1/{kind}s/lookup?name={Uri.EscapeDataString(name)}&project={Uri.EscapeDataString(project)}");
+        return (response, await ReadAsync(response));
+    }
+
+    private async Task ThenTheItemIsFoundAsync(string kind, string name, string text, string project)
+    {
+        var (response, body) = await LookUpItemAsync(kind, name, text);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"The {kind} lookup answered {(int)response.StatusCode}: {body}");
+        Assert.Equal((_items[(kind, project)], _projects[project], project), (
+            body["id"]!.GetValue<Guid>(), body["projectId"]!.GetValue<Guid>(), body["projectName"]!.GetValue<string>()));
+    }
+
+    [Then("looking up the {word} {string} in the project {string} finds the one of {string}")]
+    public Task ThenTheLookupFinds(string kind, string name, string text, string project) => ThenTheItemIsFoundAsync(kind, name, text, project);
+
+    [Then("looking up the {word} {string} in the id of {string} finds the one of {string}")]
+    public Task ThenTheLookupByIdFinds(string kind, string name, string named, string project) =>
+        ThenTheItemIsFoundAsync(kind, name, _projects[named].ToString(), project);
+
+    [Then("looking up the {word} {string} in the project {string} is refused with {int} {string} and the candidates {string}")]
+    public async Task ThenTheLookupIsRefusedWithCandidates(string kind, string name, string text, int status, string type, string candidates)
+    {
+        var (response, body) = await LookUpItemAsync(kind, name, text);
+        Assert.True((int)response.StatusCode == status, $"The {kind} lookup answered {(int)response.StatusCode}: {body}");
+        Assert.Equal(Problems + type, body["type"]!.GetValue<string>());
+        AssertCandidates(candidates, body["candidates"]!.AsArray(), ordered: type == "unknown-project");
+    }
+
+    [Then("looking up the {word} {string} in the project {string} is refused with {int} {string}")]
+    public async Task ThenTheLookupIsRefused(string kind, string name, string text, int status, string type)
+    {
+        var (response, body) = await LookUpItemAsync(kind, name, text);
+        Assert.True((int)response.StatusCode == status, $"The {kind} lookup answered {(int)response.StatusCode}: {body}");
+        Assert.Equal(Problems + type, body["type"]!.GetValue<string>());
+    }
+
+    private async Task<(CallToolResult Result, JsonNode Body)> CallForItemAsync(string tool, string name, string project)
+    {
+        var result = await Client.CallToolAsync(tool, new Dictionary<string, object?> { ["name"] = name, ["project"] = project });
+        return (result, RegistryMcp.Json(result));
+    }
+
+    [Then("the tool {string} for {string} in the project {string} reads the one of {string}")]
+    public async Task ThenTheToolReads(string tool, string name, string text, string project)
+    {
+        var (result, body) = await CallForItemAsync(tool, name, text);
+        Assert.True(result.IsError != true, $"{tool} answered {body}");
+        var kind = tool.EndsWith("_skill", StringComparison.Ordinal) ? "skill" : "agent";
+        Assert.Equal((_items[(kind, project)], _projects[project]), (body["id"]!.GetValue<Guid>(), body["projectId"]!.GetValue<Guid>()));
+    }
+
+    [Then("the tool {string} for {string} in the project {string} refuses with {string} and the candidates {string}")]
+    public async Task ThenTheToolRefusesTheProject(string tool, string name, string text, string type, string candidates)
+    {
+        var (result, body) = await CallForItemAsync(tool, name, text);
+        Assert.True(result.IsError == true, $"{tool} answered {body}");
+        Assert.Equal(Problems + type, body["type"]!.GetValue<string>());
+        AssertCandidates(candidates, body["candidates"]!.AsArray(), ordered: type == "unknown-project");
+    }
 
     // ---- the memory template ----
 

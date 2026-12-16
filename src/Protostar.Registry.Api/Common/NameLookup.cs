@@ -4,15 +4,21 @@ namespace Protostar.Registry.Api.Common;
 
 /// <summary>Which scopes a name is looked up in: the unscoped item (a global skill or personal agent), a project's, both, or every one.</summary>
 /// <param name="Unscoped">Consider the global skill or personal agent of that name.</param>
-/// <param name="Project">Consider the items of the project this names: its id, or text in its name (any case); <c>null</c> for none.</param>
-/// <remarks>Neither given means every scope: the person named no scope, so every item of that name is a candidate.</remarks>
-public sealed record NameScope(bool Unscoped, string? Project)
+/// <param name="ProjectId">Consider the items of this project; <c>null</c> for none.</param>
+/// <remarks>
+/// <para>Neither given means every scope: the person named no scope, so every item of that name is a candidate.</para>
+/// <para>
+/// A typed <c>project</c> argument is resolved to the one project it names first, by the project rule every project argument
+/// follows (<c>ProjectReference</c>, registry#133, registry#200), so a name lookup never matches project text on its own.
+/// </para>
+/// </remarks>
+public sealed record NameScope(bool Unscoped, Guid? ProjectId)
 {
     /// <summary>Every scope.</summary>
     public static NameScope Any { get; } = new(false, null);
 
     /// <summary>Whether no scope was named, so every item of the name is considered.</summary>
-    public bool IsAny => !Unscoped && Project is null;
+    public bool IsAny => !Unscoped && ProjectId is null;
 }
 
 /// <summary>How a name lookup ended.</summary>
@@ -58,11 +64,9 @@ public static class NameLookup
     /// <param name="named">The caller's items with exactly that name, in every scope.</param>
     /// <param name="scope">The scopes asked.</param>
     /// <param name="projectIdOf">An item's project id; <c>null</c> for the unscoped item.</param>
-    /// <param name="projectNameOf">An item's project name; <c>null</c> for the unscoped item.</param>
-    public static NameLookupResult<T> Decide<T>(
-        IReadOnlyList<T> named, NameScope scope, Func<T, Guid?> projectIdOf, Func<T, string?> projectNameOf) where T : class
+    public static NameLookupResult<T> Decide<T>(IReadOnlyList<T> named, NameScope scope, Func<T, Guid?> projectIdOf) where T : class
     {
-        var asked = named.Where(item => InScope(scope, projectIdOf(item), projectNameOf(item))).ToList();
+        var asked = named.Where(item => InScope(scope, projectIdOf(item))).ToList();
         return asked.Count switch
         {
             1 => new NameLookupResult<T>(NameLookupOutcome.Found, asked[0], []),
@@ -72,18 +76,8 @@ public static class NameLookup
     }
 
     // Whether an item in this project (null: the unscoped item) is in one of the scopes asked.
-    private static bool InScope(NameScope scope, Guid? projectId, string? projectName)
-    {
-        if (scope.IsAny)
-            return true;
-        if (projectId is null)
-            return scope.Unscoped;
-        if (scope.Project is not { } project)
-            return false;
-        return Guid.TryParse(project, out var id)
-            ? projectId == id
-            : projectName?.Contains(project, StringComparison.OrdinalIgnoreCase) == true;
-    }
+    private static bool InScope(NameScope scope, Guid? projectId) =>
+        scope.IsAny || (projectId is null ? scope.Unscoped : projectId == scope.ProjectId);
 }
 
 /// <summary>One item a name could mean, as a refusal lists it: the same shape over HTTP and MCP.</summary>
