@@ -304,7 +304,7 @@ public sealed class AgentQueryService
             return AgentRead.Refused(AgentReadOutcome.Invalid, "version must be 1 or more.");
         var find = await FindAsync(caller, id, name, project, personal, cancellationToken);
         if (find.Agent is not { } agent)
-            return new AgentRead(find.Outcome, find.Message, null, null, find.Candidates);
+            return new AgentRead(find.Outcome, find.Message, null, null, find.Candidates) { Project = find.Project };
 
         var content = await GetContentAsync(caller, agent.ProjectId, agent.Name, version, redacted: true, cancellationToken);
         return content is null
@@ -362,10 +362,18 @@ public sealed class AgentQueryService
             return AgentFind.Refused(AgentReadOutcome.Invalid, "id or name is required: an agent's id or name from list_agents, or its name from search with kind agent.");
         name = name.Trim();
         project = string.IsNullOrWhiteSpace(project) ? null : project.Trim();
+        Guid? projectId = null;
+        if (project is not null)
+        {
+            var found = await _projects.FindAsync(caller, project, cancellationToken);
+            if (found.Project is not { } match)
+                return AgentFind.NoProject(found);
+            projectId = match.ProjectId;
+        }
 
         var named = (await ListAsync(caller, new AgentListFilter(IncludeProjects: true), cancellationToken))
             .Where(a => string.Equals(a.Name, name, StringComparison.Ordinal)).ToList();
-        var lookup = NameLookup.Decide(named, new NameScope(personal, project), a => a.ProjectId, a => a.ProjectName);
+        var lookup = NameLookup.Decide(named, new NameScope(personal, projectId), a => a.ProjectId);
         return lookup.Outcome switch
         {
             NameLookupOutcome.Found => new AgentFind(AgentReadOutcome.Found, null, lookup.Item, []),
@@ -499,6 +507,12 @@ public enum AgentReadOutcome
 
     /// <summary>The name matches agents in more than one scope; <see cref="AgentRead.Candidates"/> lists them.</summary>
     Ambiguous,
+
+    /// <summary>The project argument names none of the caller's projects; <see cref="AgentFind.Project"/> holds the projects to choose from.</summary>
+    UnknownProject,
+
+    /// <summary>The project argument matches several projects and names none; <see cref="AgentFind.Project"/> holds them.</summary>
+    AmbiguousProject,
 }
 
 /// <summary>One agent's redacted file as an agent reads it, or why it could not be read.</summary>
@@ -508,6 +522,9 @@ public enum AgentReadOutcome
 public sealed record AgentRead(
     AgentReadOutcome Outcome, string? Message, AgentVersionContent? Content, string? ProjectName, IReadOnlyList<AgentSummary> Candidates)
 {
+    /// <summary>For <see cref="AgentReadOutcome.UnknownProject"/> and <see cref="AgentReadOutcome.AmbiguousProject"/>, the project argument's refusal.</summary>
+    public ProjectFind? Project { get; init; }
+
     public static AgentRead Refused(AgentReadOutcome outcome, string message) => new(outcome, message, null, null, []);
 }
 
@@ -576,6 +593,19 @@ public sealed record AgentRemoval(
 /// </param>
 public sealed record AgentFind(AgentReadOutcome Outcome, string? Message, AgentSummary? Agent, IReadOnlyList<AgentSummary> Candidates)
 {
+    /// <summary>For <see cref="AgentReadOutcome.UnknownProject"/> and <see cref="AgentReadOutcome.AmbiguousProject"/>, the project argument's refusal.</summary>
+    public ProjectFind? Project { get; init; }
+
+    /// <summary>The refusal of a project argument that named no one project (<see cref="ProjectService.FindAsync"/>).</summary>
+    public static AgentFind NoProject(ProjectFind project) => new(
+        project.Outcome switch
+        {
+            ProjectFindOutcome.Ambiguous => AgentReadOutcome.AmbiguousProject,
+            ProjectFindOutcome.Unknown => AgentReadOutcome.UnknownProject,
+            _ => AgentReadOutcome.Invalid,
+        },
+        project.Message, null, []) { Project = project };
+
     /// <summary><see cref="Candidates"/> as a refusal lists them, over HTTP and MCP alike.</summary>
     public IEnumerable<NameCandidate> NameCandidates => AgentCandidates.Of(Candidates);
 

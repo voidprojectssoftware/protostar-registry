@@ -97,6 +97,7 @@ public sealed class CapabilitySteps
             ["session-ended-endpoint"] = UseSessionEndedEndpointAsync,
             ["version-events"] = UseVersionEventsAsync,
             ["mcp-machine"] = UseMcpMachineAsync,
+            ["name-lookup-project-rule"] = UseNameLookupProjectRuleAsync,
         };
     }
 
@@ -746,6 +747,16 @@ public sealed class CapabilitySteps
         await AssertStatusAsync(user.Http.PostAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}/ended", null), HttpStatusCode.NoContent);
         await AssertStatusAsync(user.Http.PostAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}/ended", null), HttpStatusCode.NoContent);
         await AssertStatusAsync(user.Http.PostAsync($"/v1/transcripts/{RegistryUser.Harness}/{Guid.NewGuid()}/ended", null), HttpStatusCode.NotFound);
+    }
+
+    private static async Task UseNameLookupProjectRuleAsync(RegistryUser user)
+    {
+        await AssertStatusAsync(user.PushSkillAsync("probe", project: RegistryUser.PlainFolder("/home/alice/src/probed")), HttpStatusCode.Created);
+        var found = await AssertStatusAsync(user.Http.GetAsync("/v1/skills/lookup?name=probe&project=PROBED"), HttpStatusCode.OK);
+        Assert.Equal("probed", found["projectName"]!.GetValue<string>());
+        var refused = await AssertStatusAsync(user.Http.GetAsync("/v1/skills/lookup?name=probe&project=elsewhere"), HttpStatusCode.NotFound);
+        Assert.Equal("https://protostar.dev/problems/unknown-project", refused["type"]!.GetValue<string>());
+        Assert.Equal("probed", Assert.Single(refused["candidates"]!.AsArray())!["name"]!.GetValue<string>());
     }
 
     private static async Task UseVersionEventsAsync(RegistryUser user)

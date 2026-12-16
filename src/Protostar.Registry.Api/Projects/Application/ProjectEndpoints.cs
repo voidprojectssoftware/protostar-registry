@@ -252,3 +252,24 @@ public sealed record ProjectCandidateResponse(Guid Id, string Name, string Origi
 {
     public static ProjectCandidateResponse From(ProjectCandidate candidate) => new(candidate.Id, candidate.Name, candidate.Origin);
 }
+
+/// <summary>The HTTP refusal of a project argument that named no one project, as <c>POST /v1/projects/lookup</c> refuses it.</summary>
+public static class ProjectProblems
+{
+    /// <summary><c>409</c> <c>ambiguous-project</c> or <c>404</c> <c>unknown-project</c> with <c>candidates</c> of <c>{id, name, origin}</c>; <c>400</c> otherwise.</summary>
+    public static IResult From(ProjectFind find)
+    {
+        var candidates = new Dictionary<string, object?>
+        {
+            ["candidates"] = find.Choices.Select(p => new ProjectCandidateResponse(p.ProjectId, p.Name, p.Origin)).ToArray(),
+        };
+        return find.Outcome switch
+        {
+            ProjectFindOutcome.Ambiguous => Results.Problem(
+                statusCode: StatusCodes.Status409Conflict, title: find.Message, type: MemoryProblemTypes.AmbiguousProject, extensions: candidates),
+            ProjectFindOutcome.Unknown => Results.Problem(
+                statusCode: StatusCodes.Status404NotFound, title: find.Message, type: MemoryProblemTypes.UnknownProject, extensions: candidates),
+            _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: find.Message),
+        };
+    }
+}

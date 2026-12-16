@@ -480,6 +480,15 @@ internal static class ApiCapabilities
     /// </summary>
     public const string McpMachine = "mcp-machine";
 
+    /// <summary>
+    /// <c>GET /v1/skills/lookup</c> and <c>GET /v1/agents/lookup</c> (and every MCP tool that finds a skill or agent by name) resolve their
+    /// <c>project</c> by the project rule of <c>POST /v1/projects/lookup</c> (registry#200): an id, a whole short name, then text in a
+    /// name or origin. Text that names none of the caller's projects is <c>404</c> <c>unknown-project</c>, text several share and none
+    /// is named by is <c>409</c> <c>ambiguous-project</c>, each with <c>candidates</c> of <c>{id, name, origin}</c>. Before, the scope
+    /// was every project with the text in its name.
+    /// </summary>
+    public const string NameLookupProjectRule = "name-lookup-project-rule";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -521,6 +530,6 @@ internal static class ApiCapabilities
         RenameRewritesName, NameLookup, CreateTemplates,
         MemoryBaseRelations, ProjectLookup, MetaLimits, MemoryTemplate, ClusterCoverage,
         ZstdChunkUpload, TranscriptStoredBytes, SessionEndedSignal, SessionEndedEndpoint,
-        VersionEvents, McpMachine,
+        VersionEvents, McpMachine, NameLookupProjectRule,
     ];
 }

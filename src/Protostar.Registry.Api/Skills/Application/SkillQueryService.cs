@@ -380,10 +380,18 @@ public sealed class SkillQueryService
             return SkillFind.Refused(SkillFindOutcome.Invalid, "id or name is required: a skill's id or name from list_skills.");
         name = name.Trim();
         project = string.IsNullOrWhiteSpace(project) ? null : project.Trim();
+        Guid? projectId = null;
+        if (project is not null)
+        {
+            var found = await _projects.FindAsync(caller, project, cancellationToken);
+            if (found.Project is not { } match)
+                return SkillFind.NoProject(found);
+            projectId = match.ProjectId;
+        }
 
         var named = (await ListAsync(caller, new SkillListFilter(IncludeProjects: true), cancellationToken))
             .Where(s => string.Equals(s.Name, name, StringComparison.Ordinal)).ToList();
-        var lookup = NameLookup.Decide(named, new NameScope(global, project), s => s.ProjectId, s => s.ProjectName);
+        var lookup = NameLookup.Decide(named, new NameScope(global, projectId), s => s.ProjectId);
         return lookup.Outcome switch
         {
             NameLookupOutcome.Found => new SkillFind(SkillFindOutcome.Found, null, lookup.Item, []),
@@ -599,6 +607,12 @@ public enum SkillFindOutcome
 
     /// <summary>The name is a skill in more than one scope; <see cref="SkillFind.Candidates"/> lists them.</summary>
     Ambiguous,
+
+    /// <summary>The project argument names none of the caller's projects; <see cref="SkillFind.Project"/> holds the projects to choose from.</summary>
+    UnknownProject,
+
+    /// <summary>The project argument matches several projects and names none; <see cref="SkillFind.Project"/> holds them.</summary>
+    AmbiguousProject,
 }
 
 /// <summary>One of the caller's skills found by name, or why it was not found.</summary>
@@ -610,6 +624,19 @@ public enum SkillFindOutcome
 /// </param>
 public sealed record SkillFind(SkillFindOutcome Outcome, string? Message, SkillSummary? Skill, IReadOnlyList<SkillSummary> Candidates)
 {
+    /// <summary>For <see cref="SkillFindOutcome.UnknownProject"/> and <see cref="SkillFindOutcome.AmbiguousProject"/>, the project argument's refusal.</summary>
+    public ProjectFind? Project { get; init; }
+
+    /// <summary>The refusal of a project argument that named no one project (<see cref="ProjectService.FindAsync"/>).</summary>
+    public static SkillFind NoProject(ProjectFind project) => new(
+        project.Outcome switch
+        {
+            ProjectFindOutcome.Ambiguous => SkillFindOutcome.AmbiguousProject,
+            ProjectFindOutcome.Unknown => SkillFindOutcome.UnknownProject,
+            _ => SkillFindOutcome.Invalid,
+        },
+        project.Message, null, []) { Project = project };
+
     /// <summary><see cref="Candidates"/> as a refusal lists them, over HTTP and MCP alike.</summary>
     public IEnumerable<NameCandidate> NameCandidates => Candidates.Select(s => new NameCandidate(s.Id, s.Name, s.ProjectId, s.ProjectName, s.Version));
 
