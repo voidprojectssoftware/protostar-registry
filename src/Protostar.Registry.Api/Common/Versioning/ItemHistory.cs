@@ -8,7 +8,10 @@ namespace Protostar.Registry.Api.Common;
 /// The item's id (ADR 0009). For a deleted item, the id it had, as its tombstone kept it; <c>null</c> for one deleted before
 /// tombstones kept it.
 /// </param>
-/// <param name="Name">The name asked for: the item's name now, or the name it was deleted under.</param>
+/// <param name="Name">
+/// The item's name now, or the name it was deleted under. Asked for by an old name of an item renamed and then deleted, it is the
+/// name the item was deleted under, so the history says what the old name became (registry#226).
+/// </param>
 /// <param name="ProjectId">Its project; <c>null</c> for a global skill or personal agent.</param>
 /// <param name="Deleted">True when no item has the name and it was deleted under it, so the entries are what its tombstone kept.</param>
 /// <param name="Entries">The history, newest first (<see cref="VersionHistory"/>).</param>
