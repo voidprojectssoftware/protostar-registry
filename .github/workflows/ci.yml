@@ -156,7 +156,7 @@ jobs:
                 --filter "FullyQualifiedName~FileSystemBlobStoreContract.Puts_and_deletes_racing_in_one_folder_lose_no_put" > run.log 2>&1; then
               fails=$((fails+1))
               echo "::warning::run $i failed"
-              grep -A3 "Error Message" run.log || tail -40 run.log
+              grep -A12 "Error Message" run.log || tail -40 run.log
             fi
             grep -q "Total:     1," run.log || { echo "::error::run $i did not run the test"; tail -40 run.log; exit 2; }
           done
