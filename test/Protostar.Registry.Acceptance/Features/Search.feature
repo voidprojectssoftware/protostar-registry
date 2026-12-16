@@ -41,3 +41,28 @@ Feature: Search finds what was said, never a secret's value
     And alice searches for '"aurora borealis"'
     Then the search finds her memory
     And the hit is dated when that version was written, not when the pull was recorded
+
+  # registry#203: ts_headline reads <branch> as an HTML tag and dropped it. The snippet keeps the text verbatim, and
+  # marks matches between « and » as before; a « or » in the text itself is shown as ‹ or ›, so it is never a marker.
+  Scenario: A snippet keeps placeholders in angle brackets verbatim
+    Given alice has backed up a session saying "first run git checkout <branch> and then implement List<T> for the parser"
+    When alice searches for "checkout"
+    Then the search finds her session
+    And the snippet shows "git «checkout» <branch> and"
+    And the snippet shows "List<T> for"
+    And the snippet marks 1 match
+
+  Scenario: A snippet keeps tags and entities in the text verbatim
+    Given alice has backed up a memory saying "wrap the warning in <b>bold</b> and write &lt; for a less-than & so on every page of the guide"
+    When alice searches for "bold"
+    Then the search finds her memory
+    And the snippet shows "<b>«bold»</b>"
+    And the snippet shows "write &lt; for a less-than & so on every page"
+    And the snippet marks 1 match
+
+  Scenario: Match markers in the text itself are not read as matches
+    Given alice has backed up a session saying "in the release notes the «pinned» note says » and « are quotes in French for the release"
+    When alice searches for "pinned"
+    Then the search finds her session
+    And the snippet shows "notes the ‹«pinned»› note says › and ‹ are quotes"
+    And the snippet marks 1 match
