@@ -478,10 +478,15 @@ content. On a registry shared with other people, their telemetry reaches your ba
 | Setting | Default | Meaning |
 |---|---|---|
 | `TelemetryRelay__Enabled` | `true` | `false` turns the relay off while the registry still exports its own telemetry. |
+| `TelemetryRelay__Mode` | `queue` | `queue` answers a request once its export is queued, and a background forwarder sends it. `inline` forwards within the request and answers after it (at most `ForwardTimeout` later), for a host that freezes between requests, such as AWS Lambda (ADR 0015). Inline answers with the same statuses: `202` whether the export was forwarded or dropped, and never `503`, since nothing is queued. |
 | `TelemetryRelay__MaxRequestBytes` | `1048576` | The largest request, as sent and uncompressed; larger is `413`. |
 | `TelemetryRelay__RequestsPerMinute` | `600` | Requests a minute from one access token or signed-in user; more is `429` with `Retry-After`. |
-| `TelemetryRelay__QueueCapacity` | `64` | Exports waiting to be forwarded. While it is full, more are answered `503` and dropped, never held. |
+| `TelemetryRelay__QueueCapacity` | `64` | Exports waiting to be forwarded (queue mode). While it is full, more are answered `503` and dropped, never held. |
 | `TelemetryRelay__ForwardTimeout` | `00:00:10` | How long one forward may take before it is dropped. |
+
+The per-caller rate is counted in memory, so it is per instance. With several instances behind a load balancer a
+caller gets that many requests a minute from each, and on AWS Lambda, where each instance serves one request at a time,
+it does not bound a caller at all: the function's reserved concurrency is the real cap.
 
 Drops are counted on the metric `protostar.telemetry_relay.dropped` (by `protostar.telemetry.signal` and
 `protostar.telemetry.drop_reason`), and a forward the collector refuses or does not answer logs a Warning.

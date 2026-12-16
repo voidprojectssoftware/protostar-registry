@@ -23,10 +23,28 @@ public enum OtlpSignal
 /// <param name="Body">The export request, uncompressed, with the caller's resource attributes stamped.</param>
 public sealed record TelemetryExport(OtlpSignal Signal, string ContentType, byte[] Body);
 
+/// <summary>When the relay forwards an export it accepted: <c>TelemetryRelay:Mode</c>.</summary>
+public enum TelemetryRelayMode
+{
+    /// <summary>The default: the request queues the export and is answered at once; a background forwarder sends it.</summary>
+    Queue,
+
+    /// <summary>The request forwards the export itself and is answered after, for a host that freezes between requests (AWS Lambda, ADR 0015).</summary>
+    Inline,
+}
+
 /// <summary>The settings of the telemetry relay (registry#175), section <c>TelemetryRelay</c>.</summary>
 public sealed class TelemetryRelayOptions
 {
     public const string Section = "TelemetryRelay";
+
+    /// <summary>When an accepted export is forwarded: <c>queue</c> (the default) or <c>inline</c> (registry#252).</summary>
+    /// <remarks>
+    /// Inline holds the request for the forward, at most <see cref="ForwardTimeout"/>, and answers with the same statuses as queue
+    /// mode: <c>202</c> once the export was forwarded, or dropped and counted because the endpoint refused it or did not answer.
+    /// <see cref="QueueCapacity"/> does not apply, so inline never answers <c>503</c>.
+    /// </remarks>
+    public TelemetryRelayMode Mode { get; set; } = TelemetryRelayMode.Queue;
 
     /// <summary>Whether the relay is offered when the registry has an OTLP/HTTP endpoint; <c>false</c> turns it off.</summary>
     public bool Enabled { get; set; } = true;
@@ -54,8 +72,13 @@ public sealed class TelemetryRelayOptions
 /// path is <c>/v1/traces</c> or <c>/v1/logs</c> after the endpoint, and <c>OTEL_EXPORTER_OTLP_HEADERS</c> go with every forward.
 /// </para>
 /// <para>
-/// A slow or absent collector never holds a request: the endpoint only queues, the queue is bounded, and a full queue drops what
-/// arrives (counted on <c>protostar.telemetry_relay.dropped</c>) instead of waiting.
+/// In queue mode a slow or absent collector never holds a request: the endpoint only queues, the queue is bounded, and a full queue
+/// drops what arrives (counted on <c>protostar.telemetry_relay.dropped</c>) instead of waiting. In inline mode the request forwards
+/// and so waits for the collector, at most <see cref="TelemetryRelayOptions.ForwardTimeout"/>.
+/// </para>
+/// <para>
+/// The per-caller rate limit is held in memory, so it is per instance: on AWS Lambda, where an instance serves one request at a
+/// time and many run at once, it does not bound a caller, and the function's reserved concurrency is the real cap (ADR 0015).
 /// </para>
 /// </remarks>
 public sealed class TelemetryRelay : IDisposable
@@ -87,6 +110,7 @@ public sealed class TelemetryRelay : IDisposable
         }
 
         Headers = ParseHeaders(configuration[HeadersVariable]);
+        Mode = settings.Mode;
         MaxRequestBytes = settings.MaxRequestBytes;
         _queue = Channel.CreateBounded<TelemetryExport>(new BoundedChannelOptions(settings.QueueCapacity)
         {
@@ -104,6 +128,9 @@ public sealed class TelemetryRelay : IDisposable
 
     /// <summary>Whether the relay carries any signal, so <c>/v1/meta</c> lists <c>otlp-relay</c>.</summary>
     public bool Offered => _traces is not null || _logs is not null;
+
+    /// <summary>When an accepted export is forwarded.</summary>
+    public TelemetryRelayMode Mode { get; }
 
     /// <summary>The largest request, as sent and uncompressed.</summary>
     public int MaxRequestBytes { get; }

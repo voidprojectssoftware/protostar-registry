@@ -16,8 +16,11 @@ namespace Protostar.Registry.Api.Telemetry;
 /// </para>
 /// <para>
 /// Checks run cheapest first: is the signal relayed, may this caller send, the caller's rate, the media type and encoding, the size
-/// as sent and uncompressed, the machine, the shape. The request is answered as soon as its export is queued; the queue never
-/// waits, so a slow collector costs a <c>503</c>, never a held request.
+/// as sent and uncompressed, the machine, the shape. In queue mode the request is answered as soon as its export is queued; the
+/// queue never waits, so a slow collector costs a <c>503</c>, never a held request. In inline mode (registry#252) the request
+/// forwards the export itself, untraced and bounded by <c>ForwardTimeout</c>, and is answered after, with the same statuses: an
+/// export the endpoint refused or did not answer is dropped and counted, as the background forwarder does, and still answered
+/// <c>202</c>.
 /// </para>
 /// </remarks>
 public sealed class TelemetryRelayService
@@ -26,11 +29,13 @@ public sealed class TelemetryRelayService
     private const string Json = "application/json";
 
     private readonly TelemetryRelay _relay;
+    private readonly TelemetryRelayUpstream _upstream;
     private readonly RegistryDbContext _db;
 
-    public TelemetryRelayService(TelemetryRelay relay, RegistryDbContext db)
+    public TelemetryRelayService(TelemetryRelay relay, TelemetryRelayUpstream upstream, RegistryDbContext db)
     {
         _relay = relay;
+        _upstream = upstream;
         _db = db;
     }
 
@@ -116,8 +121,20 @@ public sealed class TelemetryRelayService
             return Refuse(TelemetryRelayFailure.Invalid, $"The body is not an OTLP {TelemetryRelay.SignalName(request.Signal)} export request in {contentType}.");
         activity.Items(resources);
 
-        if (resources > 0 && !_relay.TryEnqueue(new TelemetryExport(request.Signal, contentType, stamped)))
-            return Refuse(TelemetryRelayFailure.QueueFull, "The relay's queue is full and this export was dropped; try again shortly.", TimeSpan.FromSeconds(5));
+        if (resources > 0)
+        {
+            var export = new TelemetryExport(request.Signal, contentType, stamped);
+            if (_relay.Mode == TelemetryRelayMode.Inline)
+            {
+                // The caller is answered 202 either way, so a dropped forward is an attribute here, not an Error; its log line has the exception.
+                if (await _upstream.ForwardAsync(export, null, cancellationToken) is { } dropped)
+                    activity?.SetTag(ProtostarAttributes.TelemetryDropReason, dropped);
+            }
+            else if (!_relay.TryEnqueue(export))
+            {
+                return Refuse(TelemetryRelayFailure.QueueFull, "The relay's queue is full and this export was dropped; try again shortly.", TimeSpan.FromSeconds(5));
+            }
+        }
 
         activity.Outcome(ProtostarOutcome.Ok);
         return new TelemetryRelayResult(TelemetryRelayFailure.None, null, contentType, null);

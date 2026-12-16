@@ -1,48 +1,36 @@
-using System.Diagnostics;
-using System.Net.Http.Headers;
 using Microsoft.Extensions.Options;
-using OpenTelemetry;
 using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Telemetry;
 
-/// <summary>Sends what the relay queued to the registry's OTLP endpoint, one export at a time, in the background.</summary>
+/// <summary>Sends what the relay queued to the registry's OTLP endpoint, one export at a time, in the background (queue mode).</summary>
 /// <remarks>
 /// <para>
 /// Each forward is a pass of its own (<c>TelemetryRelayForwarder.Pass</c>), a root span carrying the signal, the size and the outcome
 /// only, never the payload. It is not the parent of the forwarded spans, which keep the trace and span ids their sender gave them.
+/// The send itself is <see cref="TelemetryRelayUpstream"/>'s: untraced, bounded by <see cref="TelemetryRelayOptions.ForwardTimeout"/>,
+/// and an export the endpoint refuses or does not answer is dropped and counted, since the relay already answered it <c>202</c>.
 /// </para>
 /// <para>
-/// The forward itself makes no HTTP client span and sends no <c>traceparent</c>: instrumentation is suppressed around it, as the
-/// OTLP exporter suppresses its own, and the handler propagates nothing. Its own <see cref="HttpClient"/>, not the factory's, so the
-/// default resilience pipeline cannot retry an export (and send it twice) or hold the queue for longer than
-/// <see cref="TelemetryRelayOptions.ForwardTimeout"/>. An export the endpoint refuses or does not answer is dropped and counted;
-/// OTLP clients already retry what they were told to, and the relay answered this one <c>202</c>.
+/// In inline mode (<see cref="TelemetryRelayMode.Inline"/>) nothing is queued and this does not run: the request forwards itself.
 /// </para>
 /// </remarks>
 public sealed class TelemetryRelayForwarder : BackgroundService
 {
     private readonly TelemetryRelay _relay;
-    private readonly ILogger<TelemetryRelayForwarder> _logger;
-    private readonly HttpClient _http;
+    private readonly TelemetryRelayUpstream _upstream;
+    private readonly TelemetryRelayMode _mode;
 
-    public TelemetryRelayForwarder(TelemetryRelay relay, IOptions<TelemetryRelayOptions> options, ILogger<TelemetryRelayForwarder> logger)
+    public TelemetryRelayForwarder(TelemetryRelay relay, TelemetryRelayUpstream upstream, IOptions<TelemetryRelayOptions> options)
     {
         _relay = relay;
-        _logger = logger;
-        _http = new HttpClient(new SocketsHttpHandler
-        {
-            ActivityHeadersPropagator = DistributedContextPropagator.CreateNoOutputPropagator(),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-        })
-        {
-            Timeout = options.Value.ForwardTimeout,
-        };
+        _upstream = upstream;
+        _mode = options.Value.Mode;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!_relay.Offered)
+        if (!_relay.Offered || _mode != TelemetryRelayMode.Queue)
             return;
 
         try
@@ -59,57 +47,14 @@ public sealed class TelemetryRelayForwarder : BackgroundService
     private async Task ForwardAsync(TelemetryExport export, CancellationToken stoppingToken)
     {
         using var activity = ProtostarTelemetry.StartPass<TelemetryRelayForwarder>();
-        var signal = TelemetryRelay.SignalName(export.Signal);
-        activity.Resource(ProtostarAttributes.ResourceKinds.Telemetry).Signal(signal).Bytes(export.Body.Length);
-        if (_relay.UpstreamFor(export.Signal) is not { } upstream)
+        activity.Resource(ProtostarAttributes.ResourceKinds.Telemetry).Signal(TelemetryRelay.SignalName(export.Signal)).Bytes(export.Body.Length);
+        if (!_relay.Offers(export.Signal))
             return;
 
-        try
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Post, upstream) { Content = new ByteArrayContent(export.Body) };
-            request.Content.Headers.ContentType = new MediaTypeHeaderValue(export.ContentType);
-            foreach (var (name, value) in _relay.Headers)
-                request.Headers.TryAddWithoutValidation(name, value);
-
-            using var response = await SendAsync(request, stoppingToken);
-            if (response.IsSuccessStatusCode)
-            {
-                activity.Outcome(ProtostarOutcome.Ok);
-                return;
-            }
-
-            activity.Refused("upstream-refused");
-            TelemetryRelay.Dropped(export.Signal, "upstream-refused");
-            _logger.ForwardRefused(signal, (int)response.StatusCode, export.Body.Length);
-        }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException && !stoppingToken.IsCancellationRequested)
-        {
-            ProtostarTelemetry.RecordFailure(activity, exception);
-            TelemetryRelay.Dropped(export.Signal, "upstream-failed");
-            _logger.ForwardFailed(signal, export.Body.Length, exception);
-        }
+        var dropped = await _upstream.ForwardAsync(export, activity, stoppingToken);
+        if (dropped is null)
+            activity.Outcome(ProtostarOutcome.Ok);
+        else if (dropped == "upstream-refused")
+            activity.Refused(dropped);
     }
-
-    // Only the send is suppressed: the log lines and the pass span around it are the registry's own.
-    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stoppingToken)
-    {
-        using var suppressed = SuppressInstrumentationScope.Begin();
-        return await _http.SendAsync(request, stoppingToken);
-    }
-
-    public override void Dispose()
-    {
-        _http.Dispose();
-        base.Dispose();
-    }
-}
-
-/// <summary>The telemetry relay's log lines, source-generated (ADR 0011): signals, statuses and sizes, never the payload.</summary>
-internal static partial class TelemetryLog
-{
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The OTLP endpoint refused relayed {Signal} with {StatusCode} ({Bytes} bytes); the export was dropped.")]
-    public static partial void ForwardRefused(this ILogger logger, string signal, int statusCode, int bytes);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Relayed {Signal} did not reach the OTLP endpoint ({Bytes} bytes); the export was dropped.")]
-    public static partial void ForwardFailed(this ILogger logger, string signal, int bytes, Exception exception);
 }
