@@ -41,6 +41,13 @@ public static partial class SecretRedactor
     /// <summary>The type names a marker can carry, in the order the patterns run.</summary>
     public static IReadOnlyList<string> Types { get; } = All.Select(p => p.Type).ToList();
 
+    /// <summary>The patterns as data, in the order they run: what a client holds values back with before upload (ADR 0007).</summary>
+    /// <remarks>
+    /// Running these in order, each replacing what it matches (or only its secret group) with its marker, gives exactly what
+    /// <see cref="Redact"/> gives; the unit tests check that on every sample they redact.
+    /// </remarks>
+    public static SecretPatternSet Served { get; } = SecretPatternSet.Of(All.Select(p => (p.Type, p.Regex, p.Group)), TimeSpan.FromMilliseconds(MatchTimeoutMilliseconds));
+
     /// <summary>Returns <paramref name="text"/> with every known secret replaced by <c>[redacted:&lt;type&gt;]</c>.</summary>
     /// <remarks>
     /// Text with no secrets comes back unchanged (the same instance). Redacting already redacted text changes nothing.

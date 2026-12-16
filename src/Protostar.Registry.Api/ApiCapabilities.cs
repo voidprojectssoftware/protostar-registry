@@ -489,6 +489,15 @@ internal static class ApiCapabilities
     /// </summary>
     public const string NameLookupProjectRule = "name-lookup-project-rule";
 
+    /// <summary>
+    /// <c>GET /v1/secret-patterns</c> serves the secret patterns as data (protostar-cli#224, ADR 0007): <c>version</c>,
+    /// <c>matchTimeoutMilliseconds</c> and <c>patterns</c>, in the order they run, each <c>type</c>, <c>regex</c> (.NET),
+    /// <c>options</c> (<c>RegexOptions</c> names) and <c>secretGroup</c> (null for the whole match). They are the patterns the
+    /// registry redacts reads with and checks every incoming configuration with, so a client that holds back what they match
+    /// is never refused <c>configuration-secret</c>. <c>version</c> changes whenever a pattern does. Read-only tokens may ask.
+    /// </summary>
+    public const string SecretPatterns = "secret-patterns";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -531,5 +540,6 @@ internal static class ApiCapabilities
         MemoryBaseRelations, ProjectLookup, MetaLimits, MemoryTemplate, ClusterCoverage,
         ZstdChunkUpload, TranscriptStoredBytes, SessionEndedSignal, SessionEndedEndpoint,
         VersionEvents, McpMachine, NameLookupProjectRule,
+        SecretPatterns,
     ];
 }

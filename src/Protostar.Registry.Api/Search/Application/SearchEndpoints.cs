@@ -47,6 +47,33 @@ public static class SearchEndpoints
             .Produces<SearchHit[]>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .WithResponseDescription(StatusCodes.Status400BadRequest, $"`q` is missing, empty or over {SearchService.MaxQueryLength} characters, or `kind` is not `session`, `memory` or `agent`.");
+
+        app.MapGet("/v1/secret-patterns", SecretPatterns)
+            .RequireAuthorization(SkillEndpoints.Policy)
+            .WithTags(ApiTags.Search)
+            .AllowReadOnlyTokens()
+            .WithName("GetSecretPatterns")
+            .WithSummary("The patterns a client holds secret values back with")
+            .WithDescription(
+                "The secret patterns the registry redacts reads with and checks every incoming configuration with, as data, so a " +
+                "client holds values back before upload with the registry's own rules (ADR 0007, protostar-cli#224). `patterns` run " +
+                "in order; each is a .NET regular expression (`regex`) with its `RegexOptions` by name (`options`), and replaces what " +
+                "it matches, or only its `secretGroup` when that is not null, with `[redacted:<type>]` before the next runs. " +
+                "`matchTimeoutMilliseconds` bounds one pattern on one text; text that runs out of time counts as a secret of type " +
+                "`unscannable`. `version` changes whenever any pattern does, and only then. Capability `secret-patterns`.")
+            .Produces<SecretPatternsResponse>()
+            .ProducesProblem(StatusCodes.Status401Unauthorized);
+    }
+
+    private static IResult SecretPatterns(ClaimsPrincipal user, SecretPatternService service)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+
+        var set = service.List(caller);
+        return Results.Ok(new SecretPatternsResponse(
+            set.Version, set.MatchTimeoutMilliseconds,
+            [.. set.Patterns.Select(p => new SecretPatternResponse(p.Type, p.Regex, p.Options, p.SecretGroup))]));
     }
 
     private static async Task<IResult> SearchAsync(
@@ -65,3 +92,16 @@ public static class SearchEndpoints
             : Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Problem);
     }
 }
+
+/// <summary>The answer of <c>GET /v1/secret-patterns</c>.</summary>
+/// <param name="Version">Names this set of patterns; it changes whenever any pattern does.</param>
+/// <param name="MatchTimeoutMilliseconds">The longest one pattern may spend on one text before the text counts as unscannable.</param>
+/// <param name="Patterns">The patterns, in the order they run.</param>
+public sealed record SecretPatternsResponse(string Version, int MatchTimeoutMilliseconds, IReadOnlyList<SecretPatternResponse> Patterns);
+
+/// <summary>One secret pattern.</summary>
+/// <param name="Type">The type its marker names, as in <c>[redacted:github-token]</c>.</param>
+/// <param name="Regex">The .NET regular expression.</param>
+/// <param name="Options">Its <c>RegexOptions</c>, by their .NET names.</param>
+/// <param name="SecretGroup">The named group that is the secret; null when the whole match is.</param>
+public sealed record SecretPatternResponse(string Type, string Regex, IReadOnlyList<string> Options, string? SecretGroup);

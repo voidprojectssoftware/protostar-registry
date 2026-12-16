@@ -3,7 +3,7 @@ using System.Buffers;
 
 namespace Protostar.Registry.Tests.Search.Domain;
 
-/// <summary>Redacts the way the registry does, and asserts the result is what it would be with no prefilters.</summary>
+/// <summary>Redacts the way the registry does, and asserts the result is what it would be with no prefilters, and with the served patterns.</summary>
 /// <remarks>
 /// <see cref="SecretRedactor"/> skips a slow pattern on text holding none of its declared literals. A literal missing
 /// from a list would silently skip a secret, so every sample the redactor tests use goes through here: the corpus is
@@ -22,6 +22,8 @@ internal static class PrefilterCheck
         var filtered = SecretRedactor.Redact(text);
         Assert.True(full == filtered, $"The prefilters changed the output for: {text}\nwithout: {full}\nwith:    {filtered}");
         AssertSpans(text, filtered);
+        var served = ServedPatterns.Redact(text);
+        Assert.True(served == filtered, $"The served patterns differ from the redactor for: {text}\nredactor: {filtered}\nserved:   {served}");
         return filtered;
     }
 

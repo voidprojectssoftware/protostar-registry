@@ -92,6 +92,7 @@ Feature: A container signs in with an access token
       | POST   | /v1/projects/resolve                         | read      |
       | POST   | /v1/projects/unlink                          | write     |
       | GET    | /v1/search                                   | read      |
+      | GET    | /v1/secret-patterns                          | read      |
       | GET    | /v1/skills                                   | read      |
       | POST   | /v1/skills                                   | write     |
       | POST   | /v1/skills/bulk                              | write     |

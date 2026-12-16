@@ -46,6 +46,8 @@ Feature: Every resource the API returns carries its id
       | ProjectRenameResponse          | envelope: the rename's outcome and the project, which carries its id                             |
       | ProjectSuggestion              | a suggestion naming a project by projectId                                                       |
       | ProjectViewResponse            | a folder's view: the project the folder resolves to, named by projectId                          |
+      | SecretPatternResponse          | one secret pattern, named by its type, inside the served set                                     |
+      | SecretPatternsResponse         | the secret patterns the registry holds values back with, named by their version; stored nowhere  |
       | SkillBulkPushResponse          | envelope: one answer per skill pushed, each with its id                                          |
       | SkillFileResponse              | a file inside a skill version, named by its path                                                 |
       | SkillListResponse              | envelope: the skills and the removed names                                                       |
