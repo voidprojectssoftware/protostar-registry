@@ -56,6 +56,10 @@ naming one of your machines (the ids `list_machines` gives), writes as that mach
 `400` with problem `unknown-machine`. A connector that sends no such header, such as claude.ai, writes as the machine named
 after it, as above.
 
+The `protostar` CLI signs in for `/mcp` too (`protostar auth login`), and `protostar mcp` names its machine in that header.
+The machine named `protostar-cli` that its sign-in stands in for is left out of the machine list while nothing was written
+as it, so a computer set up with the CLI is listed once. It appears once an older CLI, which names no machine, writes as it.
+
 ## Use an access token
 
 [Create an access token](./containers.md#1-create-a-token) on a machine that is signed in (`--read-only` for one that can

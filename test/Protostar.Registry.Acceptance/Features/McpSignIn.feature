@@ -94,14 +94,35 @@ Feature: Signing in to the MCP endpoint with the browser
       And version 1 of "notes/deploy.md" in "demo" was written by the machine "alice-laptop"
       And version 1 of "notes/deploy.md" in "demo" records the machine "alice-laptop" in its provenance
 
+    # An older CLI sends no Protostar-Machine header, so the CLI's sign-in keeps its machine, registered at sign-in. While
+    # nothing was written as it, it is not listed: the computer it signed in from is (registry#220). Once something was, it
+    # is, so the version's machine can be found. A third-party client's machine is a connected app and is always listed.
     Scenario: A sign-in that names no machine writes as its client, as before
       Given a running registry
       And the user "alice" is signed in
       And alice has backed up memory "MEMORY.md" in the project "demo" saying "remember the deploy key rotation"
       And "alice" has signed in to the MCP endpoint for protostar-cli with the scope "registry"
+      Then alice has no machine named "protostar-cli"
       When the sign-in creates the memory file "notes/deploy.md" in "demo" saying "rotate keys on Fridays"
       Then the call is answered 200
+      And alice's machines include one named "protostar-cli"
       And version 1 of "notes/deploy.md" in "demo" was written by the machine "protostar-cli"
+
+    Scenario: After setup, the CLI's own sign-in is not listed as another machine
+      Given a running registry
+      And the user "alice" is signed in
+      And alice has backed up memory "MEMORY.md" in the project "demo" saying "remember the deploy key rotation"
+      And "alice" has signed in to the MCP endpoint for protostar-cli with the scope "registry"
+      Then alice has 1 machine, named "alice-laptop"
+      And list_machines for the sign-in lists 1 machine, named "alice-laptop"
+
+    Scenario: A third-party client's sign-in is listed even before it writes anything
+      Given a running registry
+      And the user "alice" is signed in
+      And alice has backed up memory "MEMORY.md" in the project "demo" saying "remember the deploy key rotation"
+      And "alice" has signed in to the MCP endpoint for protostar-mcp with the scope "registry"
+      Then alice's machines include one named "protostar-mcp"
+      And alice has 2 machines
 
     Scenario: A sign-in naming a machine that is not one of its user's is refused and writes nothing
       Given a running registry
