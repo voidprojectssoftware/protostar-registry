@@ -49,15 +49,26 @@ public sealed class MachineTests
     }
 
     [Fact]
-    public void An_update_with_an_earlier_clock_reading_keeps_the_new_details_but_not_the_earlier_time()
+    public void A_rename_changes_the_details_but_does_not_mark_the_machine_seen()
     {
         var machine = NewMachine();
 
-        machine.Update("renamed", "Windows", Now.AddSeconds(-1));
+        machine.Update("renamed", "Windows");
 
         Assert.Equal("renamed", machine.Name);
         Assert.Equal("windows", machine.OperatingSystem);
         Assert.Equal(Now, machine.LastSeenAt);
+    }
+
+    [Fact]
+    public void A_sighting_after_a_rename_still_moves_last_seen_forward()
+    {
+        var machine = NewMachine();
+        machine.Update("renamed", "linux");
+
+        machine.Seen(Now.AddMinutes(5));
+
+        Assert.Equal(Now.AddMinutes(5), machine.LastSeenAt);
     }
 
     [Fact]
