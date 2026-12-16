@@ -154,7 +154,31 @@ public static class Extensions
             });
 
         builder.AddOpenTelemetryExporters();
+        builder.AddRequestTelemetryFlush();
 
+        return builder;
+    }
+
+    /// <summary>With <c>Telemetry:FlushEachRequest</c> on, flushes every provider at the end of each request (<see cref="RequestTelemetryFlush"/>).</summary>
+    /// <remarks>
+    /// After <see cref="AddOpenTelemetryExporters{TBuilder}"/>, so the flushing processor comes after the exporters' and a request's
+    /// server span is in the batch before it is flushed. Refused at startup when <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> is not on
+    /// loopback: a flush per request is for a collector next to the process (the Lambda extension), never one across the internet.
+    /// </remarks>
+    private static TBuilder AddRequestTelemetryFlush<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
+    {
+        if (!RequestTelemetryFlush.IsOn(builder.Configuration))
+            return builder;
+        var endpoint = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
+        if (!string.IsNullOrWhiteSpace(endpoint) && !RequestTelemetryFlush.IsLoopback(endpoint))
+            throw new InvalidOperationException(
+                $"{RequestTelemetryFlush.Setting} flushes at the end of every request, so it needs a collector on loopback " +
+                "(such as the Lambda extension); OTEL_EXPORTER_OTLP_ENDPOINT is not on this machine.");
+
+        builder.Services.AddSingleton<RequestTelemetryFlush>();
+        builder.Services.ConfigureOpenTelemetryTracerProvider((services, tracing) =>
+            tracing.AddProcessor(new ServerSpanFlushProcessor(services.GetRequiredService<RequestTelemetryFlush>())));
+        builder.Services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, RequestTelemetryFlushStartupFilter>();
         return builder;
     }
 
