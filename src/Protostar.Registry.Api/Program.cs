@@ -361,6 +361,9 @@ app.UseAuthorization();
 // After authorization, so it knows the caller: a read-only browser sign-in calling a write tool is asked to step up.
 app.UseMcpScopeChallenge();
 
+// Then a request may name its machine (Protostar-Machine), so its writes are that machine's and not its sign-in client's (registry#206).
+app.UseMcpMachine();
+
 // Prepare the schema before serving as Database:Migrate says (apply by default), in every environment but the
 // database-free test host. It runs
 // before app.Run starts the hosted services (the client seeders, the orphan sweep), so they always see the

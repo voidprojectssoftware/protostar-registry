@@ -81,6 +81,48 @@ Feature: Signing in to the MCP endpoint with the browser
       Given "alice" has signed in to the MCP endpoint for protostar-mcp with the scope "registry"
       Then alice still has one machine named "protostar-mcp"
 
+    # The protostar CLI's proxy (protostar mcp) signs in with the browser too, but it has a machine of its own: it names it in
+    # the Protostar-Machine header, as its HTTP API calls name it in their body, and its writes are that machine's (registry#206).
+    # A connector without a machine (claude.ai) sends none and keeps writing as its client.
+    Scenario: The CLI's sign-in names its machine, and its writes are that machine's
+      Given a running registry
+      And the user "alice" is signed in
+      And alice has backed up memory "MEMORY.md" in the project "demo" saying "remember the deploy key rotation"
+      And "alice" has signed in to the MCP endpoint for protostar-cli with the scope "registry"
+      When the sign-in, naming alice's machine "alice-laptop", creates the memory file "notes/deploy.md" in "demo" saying "rotate keys on Fridays"
+      Then the call is answered 200
+      And version 1 of "notes/deploy.md" in "demo" was written by the machine "alice-laptop"
+      And version 1 of "notes/deploy.md" in "demo" records the machine "alice-laptop" in its provenance
+
+    Scenario: A sign-in that names no machine writes as its client, as before
+      Given a running registry
+      And the user "alice" is signed in
+      And alice has backed up memory "MEMORY.md" in the project "demo" saying "remember the deploy key rotation"
+      And "alice" has signed in to the MCP endpoint for protostar-cli with the scope "registry"
+      When the sign-in creates the memory file "notes/deploy.md" in "demo" saying "rotate keys on Fridays"
+      Then the call is answered 200
+      And version 1 of "notes/deploy.md" in "demo" was written by the machine "protostar-cli"
+
+    Scenario: A sign-in naming a machine that is not one of its user's is refused and writes nothing
+      Given a running registry
+      And the user "alice" is signed in
+      And the user "bob" is signed in
+      And bob has backed up memory "MEMORY.md" in the project "other" saying "his own notes"
+      And alice has backed up memory "MEMORY.md" in the project "demo" saying "remember the deploy key rotation"
+      And "alice" has signed in to the MCP endpoint for protostar-cli with the scope "registry"
+      When the sign-in, naming bob's machine "bob-laptop", creates the memory file "notes/deploy.md" in "demo" saying "rotate keys on Fridays"
+      Then it is answered 400 with problem "unknown-machine"
+      And alice's memory in "demo" has no file "notes/deploy.md"
+
+    Scenario: An access token writes as its own machine over /mcp
+      Given a running registry
+      And the user "alice" is signed in
+      And alice has backed up memory "MEMORY.md" in the project "demo" saying "remember the deploy key rotation"
+      And alice has created the access token "ci"
+      When the access token "ci" creates the memory file "notes/deploy.md" in "demo" saying "rotate keys on Fridays"
+      Then the call is answered 200
+      And version 1 of "notes/deploy.md" in "demo" was written by the machine of the access token "ci"
+
     Scenario: A read-only sign-in registers no machine
       Given a running registry
       And the user "alice" is signed in

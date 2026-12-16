@@ -51,6 +51,11 @@ it uses.
 What a read-write sign-in writes, such as a memory file, is listed as written by a machine named `protostar-mcp`: all the
 Claude Codes you sign in this way count as that one machine, as containers sharing one access token do.
 
+A client that knows which machine it runs on can say so: a request carrying the header `Protostar-Machine: <machine id>`,
+naming one of your machines (the ids `list_machines` gives), writes as that machine instead. A request naming a machine that is not one of yours is answered
+`400` with problem `unknown-machine`. A connector that sends no such header, such as claude.ai, writes as the machine named
+after it, as above.
+
 ## Use an access token
 
 [Create an access token](./containers.md#1-create-a-token) on a machine that is signed in (`--read-only` for one that can

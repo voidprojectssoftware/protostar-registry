@@ -228,6 +228,12 @@ The registry is both the authorization server and the resource server. It follow
   (`Machine.IdForClient`, an RFC 9562 version 8 id from the user and client id) goes into the token as `machine_id`, as an
   access token carries its own. Every Claude Code a user signs in with `protostar-mcp` is one machine, as containers sharing
   an access token are; claude.ai becomes its own once 10.13 gives it a client. A read-only sign-in registers none (ADR 0006).
+  A request may name one of its user's registered machines instead, in the `Protostar-Machine` header (registry#206): the
+  CLI's `protostar mcp` proxy signs in with the browser but has a machine of its own, which its HTTP API calls already name
+  in their body, so its writes are that machine's and not `protostar-cli`'s. As ADR 0006 has it, the user may name any of
+  their machines; a value that is not one of them is answered `400 unknown-machine`. A connector with no machine (claude.ai)
+  sends none and writes as its client. A header was chosen over a machine claim requested at authorize because the CLI
+  registers its machine lazily, possibly after sign-in, and a claim would fix one machine into every refreshed token.
 - **No token passthrough.** The registry never forwards a token: tools call services in process.
 
 ### Clients the registry did not seed: metadata documents and the consent page (story 10.13)
