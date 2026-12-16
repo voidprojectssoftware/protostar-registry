@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.WebUtilities;
+using ModelContextProtocol.Client;
 using Protostar.Registry.Acceptance.Support;
 using Reqnroll;
 using Xunit;
@@ -219,6 +220,29 @@ public sealed class McpSignInSteps
         var file = listing["files"]!.AsArray().Single(f => f!["path"]!.GetValue<string>() == path)!;
         var written = file["versions"]!.AsArray().Single(v => v!["version"]!.GetValue<int>() == version)!;
         Assert.Equal(machine, written["machineId"]!.GetValue<Guid>());
+    }
+
+    [Then("{word} has {int} machine(s)")]
+    public async Task ThenMachineCount(string login, int count) =>
+        Assert.Equal(count, (await _scenario.User(login).GetJsonAsync("/v1/machines")).AsArray().Count);
+
+    [Then("{word} has {int} machine, named {string}")]
+    public async Task ThenOnlyMachine(string login, int count, string name)
+    {
+        var machines = (await _scenario.User(login).GetJsonAsync("/v1/machines")).AsArray();
+        Assert.Equal(count, machines.Count);
+        Assert.Equal(name, machines[0]!["name"]!.GetValue<string>());
+    }
+
+    [Then("list_machines for the sign-in lists {int} machine, named {string}")]
+    public async Task ThenSignInListsMachines(int count, string name)
+    {
+        await using var client = await RegistryMcp.ConnectAsync(_scenario, _signIn!);
+        var result = await client.CallToolAsync("list_machines", new Dictionary<string, object?>());
+        Assert.True(result.IsError is not true, "list_machines failed.");
+        var machines = RegistryMcp.Json(result)["machines"]!.AsArray();
+        Assert.Equal(count, machines.Count);
+        Assert.Equal(name, machines[0]!["name"]!.GetValue<string>());
     }
 
     private async Task<List<JsonNode>> MachinesNamedAsync(string login, string name) =>
