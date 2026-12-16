@@ -80,6 +80,7 @@ Feature: The registry says which features it serves
       | session-ended-endpoint   |
       | version-events           |
       | mcp-machine              |
+      | name-lookup-project-rule |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -156,3 +157,4 @@ Feature: The registry says which features it serves
       | session-ended-endpoint   |
       | version-events           |
       | mcp-machine              |
+      | name-lookup-project-rule |

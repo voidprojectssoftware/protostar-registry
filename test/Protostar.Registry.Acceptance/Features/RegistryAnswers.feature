@@ -72,6 +72,41 @@ Feature: The registry answers what clients used to work out from its data
       When alice lists her sessions over HTTP with the project filter "we"
       Then the list holds the sessions of "web, website, webapi"
 
+  Rule: a skill or agent lookup's project is the project the project rule names, over HTTP and MCP alike
+
+    registry#200: the scope used to be every project with the text in its name. Now the text names one project as
+    POST /v1/projects/lookup decides, or the lookup is refused with that lookup's type and candidates.
+
+    Scenario Outline: Looking up a <kind> by name in a project named exactly, by text, by shared text and by no project's text
+      Given alice has projects "web", "website" and "webapi", with memory in "web" and "website" and sessions in all three
+      And alice has pushed a skill and an agent named "deploy" in each of "web, website"
+      Then looking up the <kind> "deploy" in the project "web" finds the one of "web"
+      And looking up the <kind> "deploy" in the project "SITE" finds the one of "website"
+      And looking up the <kind> "deploy" in the id of "website" finds the one of "website"
+      And looking up the <kind> "deploy" in the project "we" is refused with 409 "ambiguous-project" and the candidates "web, website, webapi"
+      And looking up the <kind> "deploy" in the project "nothing" is refused with 404 "unknown-project" and the candidates "web, webapi, website"
+      And looking up the <kind> "deploy" in the project "webapi" is refused with 404 "unknown-<kind>"
+
+      Examples:
+        | kind  |
+        | skill |
+        | agent |
+
+    Scenario Outline: The MCP tool <tool> resolves its project by the same rule and refuses with the same candidates
+      Given alice has projects "web", "website" and "webapi", with memory in "web" and "website" and sessions in all three
+      And alice has pushed a skill and an agent named "deploy" in each of "web, website"
+      When alice's agent connects to the MCP endpoint with the token "agent"
+      Then the tool "<tool>" for "deploy" in the project "web" reads the one of "web"
+      And the tool "<tool>" for "deploy" in the project "SITE" reads the one of "website"
+      And the tool "<tool>" for "deploy" in the project "we" refuses with "ambiguous-project" and the candidates "web, website, webapi"
+      And the tool "<tool>" for "deploy" in the project "nothing" refuses with "unknown-project" and the candidates "web, webapi, website"
+      And the tool "<preview>" for "deploy" in the project "we" refuses with "ambiguous-project" and the candidates "web, website, webapi"
+
+      Examples:
+        | tool      | preview              |
+        | get_skill | preview_delete_skill |
+        | get_agent | preview_delete_agent |
+
   Rule: the registry advertises the limits a client sizes its requests by
 
     Scenario: The meta carries the registry's own limits
