@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.14.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.13.0...v0.14.0) (2026-12-16)
+
+
+### Features
+
+* **api:** blob storage is a provider, with a filesystem adapter beside S3 ([#202](https://github.com/voidprojectssoftware/protostar-registry/issues/202)) ([#205](https://github.com/voidprojectssoftware/protostar-registry/issues/205)) ([10c9590](https://github.com/voidprojectssoftware/protostar-registry/commit/10c95905dddae65a9d66e64787afd9c824bcfcec))
+* **api:** filesystem object store refuses a folder that is not the one it wrote to ([#211](https://github.com/voidprojectssoftware/protostar-registry/issues/211)) ([#213](https://github.com/voidprojectssoftware/protostar-registry/issues/213)) ([8989662](https://github.com/voidprojectssoftware/protostar-registry/commit/89896629de87b8fa0c09b55117ef4b59d383ec8d))
+* **api:** history is one entry per version, and several dev users in Development ([#215](https://github.com/voidprojectssoftware/protostar-registry/issues/215)) ([#219](https://github.com/voidprojectssoftware/protostar-registry/issues/219)) ([90400c0](https://github.com/voidprojectssoftware/protostar-registry/commit/90400c006323ec8160eba797d4f76384e14b33ba))
+* **api:** registry answers for memory relations, project lookup, limits, memory template and cluster coverage ([#133](https://github.com/voidprojectssoftware/protostar-registry/issues/133)) ([#199](https://github.com/voidprojectssoftware/protostar-registry/issues/199)) ([7b5c516](https://github.com/voidprojectssoftware/protostar-registry/commit/7b5c516068bac88308fb528eba19e91d7b6540d7))
+* **api:** serve the secret patterns at GET /v1/secret-patterns, capability secret-patterns (protostar-cli[#224](https://github.com/voidprojectssoftware/protostar-registry/issues/224)) ([#231](https://github.com/voidprojectssoftware/protostar-registry/issues/231)) ([d2781b2](https://github.com/voidprojectssoftware/protostar-registry/commit/d2781b2d83c5edb7a7be40d6b89afd1f3200fad5))
+* **mcp:** a request to /mcp may name its machine in Protostar-Machine ([#206](https://github.com/voidprojectssoftware/protostar-registry/issues/206)) ([#228](https://github.com/voidprojectssoftware/protostar-registry/issues/228)) ([cbee3d6](https://github.com/voidprojectssoftware/protostar-registry/commit/cbee3d6ab22c777bec9d61bb3aac4723c4538049))
+* **sessions:** a session that ends with nothing new to send says so on its own, and is compacted at once ([#221](https://github.com/voidprojectssoftware/protostar-registry/issues/221)) ([#222](https://github.com/voidprojectssoftware/protostar-registry/issues/222)) ([8d48cf8](https://github.com/voidprojectssoftware/protostar-registry/commit/8d48cf810773c20c4702e3f2434cfbbb431181ef))
+* **sessions:** compact a transcript's small chunks into zstd blobs when its session ends or grows ([#201](https://github.com/voidprojectssoftware/protostar-registry/issues/201)) ([#210](https://github.com/voidprojectssoftware/protostar-registry/issues/210)) ([d76f4a9](https://github.com/voidprojectssoftware/protostar-registry/commit/d76f4a9740ca488d501aa2984e4a94a812146a84))
+* **sessions:** store transcript chunks as zstd with a per-chunk encoding, accept zstd uploads, report stored bytes ([#201](https://github.com/voidprojectssoftware/protostar-registry/issues/201)) ([#209](https://github.com/voidprojectssoftware/protostar-registry/issues/209)) ([ed0b1ac](https://github.com/voidprojectssoftware/protostar-registry/commit/ed0b1ac75adebc41d2d5732e3a5aa50b4d27a9b9))
+
+
+### Bug Fixes
+
+* **api:** date memory search hits by version, keep rename label after delete ([#224](https://github.com/voidprojectssoftware/protostar-registry/issues/224)) ([#225](https://github.com/voidprojectssoftware/protostar-registry/issues/225)) ([317bc77](https://github.com/voidprojectssoftware/protostar-registry/commit/317bc7704363ceefabd4f915610e2a14bdda5f78))
+* **api:** skill and agent lookup resolve project by the project-lookup rule, refusing shared or unknown project text ([#200](https://github.com/voidprojectssoftware/protostar-registry/issues/200)) ([#229](https://github.com/voidprojectssoftware/protostar-registry/issues/229)) ([dbe65c9](https://github.com/voidprojectssoftware/protostar-registry/commit/dbe65c9e662e4f12b79103612d79650bd8431f78))
+* **machines:** a rename no longer marks a machine as seen ([#204](https://github.com/voidprojectssoftware/protostar-registry/issues/204)) ([#234](https://github.com/voidprojectssoftware/protostar-registry/issues/234)) ([2f64403](https://github.com/voidprojectssoftware/protostar-registry/commit/2f64403656eedca19b3a7d3d5d84a26cf440bee8))
+* **machines:** the CLI's own /mcp sign-in is not listed while nothing was written as it ([#220](https://github.com/voidprojectssoftware/protostar-registry/issues/220)) ([#236](https://github.com/voidprojectssoftware/protostar-registry/issues/236)) ([5f37530](https://github.com/voidprojectssoftware/protostar-registry/commit/5f37530b9ea1c1c1e6532cb52937269c18e8dc32))
+* **mcp:** diff_config names its change values as the diff answers them (protostar-cli[#216](https://github.com/voidprojectssoftware/protostar-registry/issues/216)) ([#230](https://github.com/voidprojectssoftware/protostar-registry/issues/230)) ([0c16138](https://github.com/voidprojectssoftware/protostar-registry/commit/0c161380af8c939344af76ac8318c5258d325acc))
+* **objectstore:** filesystem put survives a racing delete of its folder ([#232](https://github.com/voidprojectssoftware/protostar-registry/issues/232)) ([#233](https://github.com/voidprojectssoftware/protostar-registry/issues/233)) ([cee5f7d](https://github.com/voidprojectssoftware/protostar-registry/commit/cee5f7d5eae436a5916625c67a26bd9488f04c9c))
+* **search:** snippets keep &lt;placeholders&gt; verbatim, markers cannot collide with text ([#203](https://github.com/voidprojectssoftware/protostar-registry/issues/203)) ([#235](https://github.com/voidprojectssoftware/protostar-registry/issues/235)) ([feaec42](https://github.com/voidprojectssoftware/protostar-registry/commit/feaec42a7e5fde6dad3965956eb1eb85e96d2239))
+
 ## [0.13.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.12.0...v0.13.0) (2026-12-14)
 
 
