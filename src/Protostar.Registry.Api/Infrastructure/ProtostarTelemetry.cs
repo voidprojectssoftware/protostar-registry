@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Protostar.Registry.ServiceDefaults;
@@ -27,6 +28,9 @@ public static class ProtostarTelemetry
 
     /// <summary>The registry's one <see cref="ActivitySource"/>.</summary>
     public static readonly ActivitySource Source = new(SourceName, ApiInfo.Version);
+
+    /// <summary>The registry's one <see cref="System.Diagnostics.Metrics.Meter"/>, under the source's name, which ServiceDefaults adds to the metrics it exports.</summary>
+    public static readonly Meter Meter = new(SourceName, ApiInfo.Version);
 
     // Span names, one per (type, method), built once: the hot path allocates no string.
     private static readonly ConcurrentDictionary<(Type, string), string> Names = new();
@@ -133,6 +137,13 @@ public static class ProtostarTelemetry
     {
         if (machineId is { } known && known != Guid.Empty)
             activity?.SetTag(ProtostarAttributes.MachineId, known.ToString());
+        return activity;
+    }
+
+    /// <summary>Records which OTLP signal the telemetry relay carried, <c>traces</c> or <c>logs</c>.</summary>
+    public static Activity? Signal(this Activity? activity, string signal)
+    {
+        activity?.SetTag(ProtostarAttributes.TelemetrySignal, signal);
         return activity;
     }
 
