@@ -582,6 +582,13 @@ public sealed class TranscriptService
     }
 
     /// <summary>The caller's machines, most recently seen first.</summary>
+    /// <remarks>
+    /// Leaves out the machine the protostar CLI's own <c>/mcp</c> sign-in registers (<see cref="Machine.IdForClient"/> for
+    /// <see cref="OpenIddictClientSeeder.CliClientId"/>) while nothing was written as it (registry#220). That sign-in comes from
+    /// a computer already listed, and a CLI that names its machine in <c>Protostar-Machine</c> writes as that one, so the row
+    /// is a stand-in only for an older CLI that names none. Once something was written as it, it is listed, so every version's
+    /// machine can be found. The row is kept either way.
+    /// </remarks>
     public async Task<IReadOnlyList<Machine>> ListMachinesAsync(RegistryCaller caller, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<TranscriptService>();
@@ -589,6 +596,9 @@ public sealed class TranscriptService
         try
         {
             var machines = await _db.Machines.AsNoTracking().Where(m => m.OwnerId == caller.UserId).OrderByDescending(m => m.LastSeenAt).ToListAsync(cancellationToken);
+            var cliSignIn = Machine.IdForClient(caller.UserId, OpenIddictClientSeeder.CliClientId);
+            if (machines.Any(m => m.Id == cliSignIn) && !await HoldsAnythingAsync(caller.UserId, cliSignIn, cancellationToken))
+                machines.RemoveAll(m => m.Id == cliSignIn);
             activity.Items(machines.Count).Outcome(ProtostarOutcome.Ok);
             return machines;
         }
@@ -598,6 +608,17 @@ public sealed class TranscriptService
             throw;
         }
     }
+
+    // Whether anything is recorded as written by the machine: a session, a settings snapshot, or a version of a memory file,
+    // skill, agent or configuration. The machine id is the owner's alone (IdForClient hashes the owner in), so it needs no
+    // owner filter.
+    private async Task<bool> HoldsAnythingAsync(Guid ownerId, Guid machineId, CancellationToken cancellationToken) =>
+        await _db.MemoryFileVersions.AnyAsync(v => v.MachineId == machineId, cancellationToken) ||
+        await _db.Transcripts.AnyAsync(t => t.OwnerId == ownerId && t.MachineId == machineId, cancellationToken) ||
+        await _db.MachineSnapshots.AnyAsync(s => s.OwnerId == ownerId && s.MachineId == machineId, cancellationToken) ||
+        await _db.SkillVersions.AnyAsync(v => v.PushedFromMachineId == machineId, cancellationToken) ||
+        await _db.AgentVersions.AnyAsync(v => v.PushedFromMachineId == machineId, cancellationToken) ||
+        await _db.ConfigurationVersions.AnyAsync(v => v.SourceMachineId == machineId, cancellationToken);
 
     /// <summary>The refusal of a <c>keyPrefix</c> that is too short or holds a character no key can.</summary>
     public static readonly string InvalidKeyPrefix =
