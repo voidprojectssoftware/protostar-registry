@@ -23,7 +23,8 @@ public static class SearchEndpoints
         passwords, private keys) are redacted before anything is indexed, so searching for a secret's value finds
         nothing, and a snippet shows a marker such as `[redacted:github-token]` instead. Memory deleted on every machine
         that had it is not searched. A memory hit's `date` is when the version matched was written, not when a machine
-        last pulled it.
+        last pulled it: on the machine that sent it, when that machine said so (`memory-written-at`), else when the registry
+        stored it.
 
         Each snippet marks matches between `{SearchService.MatchStart}` and `{SearchService.MatchEnd}`, and keeps the text
         around them verbatim, angle brackets included, except that a `{SearchService.MatchStart}` or `{SearchService.MatchEnd}`

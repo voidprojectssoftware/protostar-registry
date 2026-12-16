@@ -95,6 +95,10 @@ public sealed class MemoryFile : AggregateRoot
     /// it had none (a file new there). Kept on a new version as <see cref="MemoryFileVersion.BaseNumber"/>; ignored
     /// when it names no version of this file.
     /// </param>
+    /// <param name="writtenAt">
+    /// When the sending machine says the content was last written there; kept on a new version as
+    /// <see cref="MemoryFileVersion.WrittenAt"/> by <see cref="MemoryWrittenAtPolicy"/>, and ignored for content the file already has.
+    /// </param>
     /// <returns>What changed, and the version the copy now points at.</returns>
     /// <exception cref="MemoryFileTooLargeException">The content is over <see cref="MemoryFileSizePolicy.MaxBytes"/>.</exception>
     /// <remarks>
@@ -108,7 +112,8 @@ public sealed class MemoryFile : AggregateRoot
     /// from it, is refused (<see cref="MemoryFileChange.Erased"/>) and nothing is recorded.
     /// </para>
     /// </remarks>
-    public MemoryFileRecorded Record(Guid machineId, string folder, byte[] content, DateTimeOffset now, int? baseVersion = null, Provenance? provenance = null)
+    public MemoryFileRecorded Record(
+        Guid machineId, string folder, byte[] content, DateTimeOffset now, int? baseVersion = null, Provenance? provenance = null, DateTimeOffset? writtenAt = null)
     {
         MemoryFileSizePolicy.Check(Path, content.LongLength);
 
@@ -122,7 +127,8 @@ public sealed class MemoryFile : AggregateRoot
         {
             change = _versions.Count == 0 ? MemoryFileChange.Created : MemoryFileChange.Versioned;
             var knownBase = _versions.Any(v => v.Number == baseVersion) ? baseVersion : null;
-            version = MemoryFileVersion.Create(Id, NextNumber(), content, hash, machineId, knownBase, now, provenance);
+            version = MemoryFileVersion.Create(
+                Id, NextNumber(), content, hash, machineId, knownBase, now, provenance, MemoryWrittenAtPolicy.Accept(writtenAt, now));
             _versions.Add(version);
 
             // New content is an edit made after the delete: the file is back.
@@ -507,7 +513,7 @@ public sealed class MemoryFile : AggregateRoot
             }
 
             int? baseNumber = version.BaseNumber is { } b && numbers.TryGetValue(b, out var renumbered) ? renumbered : null;
-            var taken = MemoryFileVersion.Create(Id, NextNumber(), version.Content, version.Sha256, version.MachineId, baseNumber, version.CreatedAt, version.Provenance);
+            var taken = MemoryFileVersion.Create(Id, NextNumber(), version.Content, version.Sha256, version.MachineId, baseNumber, version.CreatedAt, version.Provenance, version.WrittenAt);
             _versions.Add(taken);
             numbers[version.Number] = taken.Number;
             added = true;
@@ -615,14 +621,27 @@ public sealed class MemoryFileVersion
     /// </remarks>
     public int? BaseNumber { get; private set; }
 
+    /// <summary>When the registry first stored this content.</summary>
     public DateTimeOffset CreatedAt { get; private set; }
+
+    /// <summary>When the content was last written on the machine that first sent it, as that machine said (registry#227); <c>null</c> when it did not say.</summary>
+    /// <remarks>
+    /// Kept by <see cref="MemoryWrittenAtPolicy"/>: never after <see cref="CreatedAt"/>, never before the Unix epoch. A reader
+    /// dates the version by <see cref="DatedAt"/>. Only the push that creates the version sets it: content sent again, a pull
+    /// or a copy record never moves it, and a version taken in by a move or merge keeps it.
+    /// </remarks>
+    public DateTimeOffset? WrittenAt { get; private set; }
+
+    /// <summary>When the content was written: <see cref="WrittenAt"/> when known, else <see cref="CreatedAt"/>.</summary>
+    public DateTimeOffset DatedAt => WrittenAt ?? CreatedAt;
 
     /// <summary>Where this content first came from, captured when it was sent (ADR 0012); <c>null</c> for a version stored before that.</summary>
     /// <remarks>A version taken in by a move or merge keeps the provenance it had.</remarks>
     public Provenance? Provenance { get; private set; }
 
     internal static MemoryFileVersion Create(
-        Guid memoryFileId, int number, byte[] content, Sha256Hash hash, Guid machineId, int? baseNumber, DateTimeOffset now, Provenance? provenance = null) => new()
+        Guid memoryFileId, int number, byte[] content, Sha256Hash hash, Guid machineId, int? baseNumber, DateTimeOffset now, Provenance? provenance = null,
+        DateTimeOffset? writtenAt = null) => new()
     {
         Id = Guid.NewGuid(),
         MemoryFileId = memoryFileId,
@@ -633,6 +652,7 @@ public sealed class MemoryFileVersion
         MachineId = machineId,
         BaseNumber = baseNumber,
         CreatedAt = now,
+        WrittenAt = writtenAt,
         Provenance = provenance,
     };
 }

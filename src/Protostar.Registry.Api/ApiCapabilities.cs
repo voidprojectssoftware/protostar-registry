@@ -498,6 +498,16 @@ internal static class ApiCapabilities
     /// </summary>
     public const string SecretPatterns = "secret-patterns";
 
+    /// <summary>
+    /// Each file of a memory push (<c>POST /v1/memory</c>) may carry <c>writtenAt</c>, when its content was last written on the
+    /// machine (registry#227). The version the push creates keeps it; <c>createdAt</c> stays when the registry stored it. A time more
+    /// than five minutes after the registry's clock, or before the Unix epoch, is dropped; one up to five minutes after is kept as
+    /// now. Every memory version answers <c>writtenAt</c>, falling back to <c>createdAt</c>: each version in a file listing, each
+    /// file of a content download (<c>memories show</c>), and the <c>date</c> of a memory search hit, which also orders hits of
+    /// equal rank. Content a file already has, a pull and a recorded copy never move it.
+    /// </summary>
+    public const string MemoryWrittenAt = "memory-written-at";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -541,5 +551,6 @@ internal static class ApiCapabilities
         ZstdChunkUpload, TranscriptStoredBytes, SessionEndedSignal, SessionEndedEndpoint,
         VersionEvents, McpMachine, NameLookupProjectRule,
         SecretPatterns,
+        MemoryWrittenAt,
     ];
 }
