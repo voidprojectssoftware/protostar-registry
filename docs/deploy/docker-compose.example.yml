@@ -52,7 +52,6 @@ services:
       - "${API_PORT:-8080}:8080"
     volumes:
       - ./token-certs:/token-certs:ro
-      - dataprotection:/home/app/.aspnet/DataProtection-Keys
 
   postgres:
     image: postgres:18
@@ -82,4 +81,3 @@ services:
 volumes:
   postgres:
   objectstore:
-  dataprotection:

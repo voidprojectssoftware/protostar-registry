@@ -126,6 +126,10 @@ builder.Services.AddOpenIddict()
 // Development-only local dev user is registered there too, and nowhere else.
 builder.Services.AddRegistrySignIn(builder.Configuration, builder.Environment);
 
+// Data Protection keys (the cookies and antiforgery tokens above) live in the database, encrypted with the token
+// encryption certificate, so every instance and every restart shares them (ADR 0015).
+builder.Services.AddRegistryDataProtection(tokenCertificates);
+
 // Behind a TLS-terminating proxy, believe X-Forwarded-* from the configured proxies only, so the issuer,
 // discovery document and redirects carry the public https origin.
 builder.Services.AddRegistryForwardedHeaders(builder.Configuration);

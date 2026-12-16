@@ -1,7 +1,6 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -29,8 +28,10 @@ namespace Protostar.Registry.Acceptance.Support;
 /// clients trust.
 /// </para>
 /// <para>
-/// Two things differ from production, both only here: <see cref="AcceptanceSignIn"/> stands in for GitHub, and Data
-/// Protection keys are ephemeral, so the run never writes keys under the user's home. The orphan sweep, the background
+/// One thing differs from production, only here: <see cref="AcceptanceSignIn"/> stands in for GitHub. Data Protection
+/// keys go where a deployment keeps them, in the scenario's database, encrypted with the token encryption certificate,
+/// so two hosts over one database share them (<c>SeveralInstances.feature</c>); keys the registry would keep on local disk
+/// stay in the host instead (<see cref="InstanceLocalKeyStorage"/>). The orphan sweep, the background
 /// reprocessing pass and the compaction worker are off, because work that started on its own could interleave with a
 /// scenario's steps. The reprocessing scenarios run a pass themselves; the compaction scenarios turn the worker on
 /// (<c>Compaction:Enabled</c>) or compact a session themselves.
@@ -100,7 +101,7 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             services.AddTransient<IStartupFilter, AcceptanceSignIn>();
-            services.AddDataProtection().UseEphemeralDataProtectionProvider();
+            InstanceLocalKeyStorage.AddTo(services);
             _services?.Invoke(services);
         });
     }
