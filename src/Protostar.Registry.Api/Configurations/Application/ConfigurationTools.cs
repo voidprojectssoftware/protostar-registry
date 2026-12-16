@@ -122,8 +122,8 @@ public sealed class ConfigurationTools
 
     [McpServerTool(Name = "diff_config", Title = "Compare two setups", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Compare two stored setups entry by entry, each a named configuration or a machine's snapshot, with the registry's one " +
-        "diff: the classification protostar config diff --json prints. equal counts the entries both have with the same value; entries " +
-        "lists the rest by key, each with change onlyLeft, onlyRight or changed, the left and right entry (redacted, without file bytes), " +
+        "diff: the classification protostar configs diff --json prints. equal counts the entries both have with the same value; entries " +
+        "lists the rest by key, each with change only-left, only-right or changed, the left and right entry (redacted, without file bytes), " +
         "a textDiff for a small text file, and machineSpecific: what in a side's value is tied to its machine (a path outside home, a " +
         "Windows drive, a script for another system). A held-back value compares by name only. Each side: name, or machine (id or name).")]
     public async Task<CallToolResult> DiffConfigAsync(
