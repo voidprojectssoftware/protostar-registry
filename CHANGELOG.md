@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.15.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.14.0...v0.15.0) (2026-12-16)
+
+
+### Features
+
+* **mcp:** list_memory and get_memory say when memory was written (protostar-cli[#373](https://github.com/voidprojectssoftware/protostar-registry/issues/373)) ([#240](https://github.com/voidprojectssoftware/protostar-registry/issues/240)) ([280fd61](https://github.com/voidprojectssoftware/protostar-registry/commit/280fd619d8bd6b3898398753f3a58240fb014331))
+* **memory:** versions carry when they were written on the machine ([#227](https://github.com/voidprojectssoftware/protostar-registry/issues/227)) ([#239](https://github.com/voidprojectssoftware/protostar-registry/issues/239)) ([3dc0e1c](https://github.com/voidprojectssoftware/protostar-registry/commit/3dc0e1c045e20964f0dbcbef196654d7225383f6))
+
+
+### Bug Fixes
+
+* **history:** an old name of a renamed then deleted item reads as that item's history ([#226](https://github.com/voidprojectssoftware/protostar-registry/issues/226)) ([#237](https://github.com/voidprojectssoftware/protostar-registry/issues/237)) ([021f142](https://github.com/voidprojectssoftware/protostar-registry/commit/021f1428686c2cb39469c94978907916861f8c68))
+
 ## [0.14.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.13.0...v0.14.0) (2026-12-16)
 
 
