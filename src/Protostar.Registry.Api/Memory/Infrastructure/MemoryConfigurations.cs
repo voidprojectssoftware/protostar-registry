@@ -58,6 +58,7 @@ public sealed class MemoryFileVersionConfiguration : IEntityTypeConfiguration<Me
         builder.Property(v => v.Id).ValueGeneratedNever();
         builder.HasIndex(v => new { v.MemoryFileId, v.Number }).IsUnique();
         builder.Property(v => v.Content).IsRequired();
+        builder.Ignore(v => v.DatedAt);
         builder.Property(v => v.Sha256)
             .HasConversion(hash => hash.Value, value => Sha256Hash.FromTrusted(value))
             .IsRequired();

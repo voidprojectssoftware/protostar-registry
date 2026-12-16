@@ -99,6 +99,7 @@ public sealed class CapabilitySteps
             ["mcp-machine"] = UseMcpMachineAsync,
             ["name-lookup-project-rule"] = UseNameLookupProjectRuleAsync,
             ["secret-patterns"] = UseSecretPatternsAsync,
+            ["memory-written-at"] = UseMemoryWrittenAtAsync,
         };
     }
 
@@ -881,6 +882,27 @@ public sealed class CapabilitySteps
 
         Assert.Equal(new[] { "github-token" }, found);
         Assert.Equal(version, (await user.GetJsonAsync("/v1/secret-patterns"))["version"]!.GetValue<string>());
+    }
+
+    private static async Task UseMemoryWrittenAtAsync(RegistryUser user)
+    {
+        var folder = RegistryUser.GitFolder("/home/alice/src/demo", RegistryUser.NewCommit());
+        var machineId = await user.EnsureMachineAsync();
+        var writtenAt = DateTimeOffset.UtcNow.AddDays(-30);
+        var pushed = await AssertStatusAsync(user.Http.PostAsJsonAsync("/v1/memory", new
+        {
+            machineId,
+            project = folder,
+            files = new[] { new { path = "MEMORY.md", content = Encoding.UTF8.GetBytes("the walrus left in spring"), writtenAt } },
+        }), HttpStatusCode.OK);
+        var projectId = pushed["projectId"]!.GetValue<string>();
+
+        var version = Assert.Single(Assert.Single((await user.GetJsonAsync($"/v1/memory/{projectId}"))["files"]!.AsArray())!["versions"]!.AsArray())!;
+        Assert.InRange((version["writtenAt"]!.GetValue<DateTimeOffset>() - writtenAt).Duration(), TimeSpan.Zero, TimeSpan.FromMilliseconds(1));
+        var file = Assert.Single((await user.GetJsonAsync($"/v1/memory/{projectId}/content?redacted=true&path=MEMORY.md"))["files"]!.AsArray())!;
+        Assert.InRange((file["writtenAt"]!.GetValue<DateTimeOffset>() - writtenAt).Duration(), TimeSpan.Zero, TimeSpan.FromMilliseconds(1));
+        var hit = Assert.Single((await user.GetJsonAsync("/v1/search?q=walrus")).AsArray())!;
+        Assert.InRange((hit["date"]!.GetValue<DateTimeOffset>() - writtenAt).Duration(), TimeSpan.Zero, TimeSpan.FromMilliseconds(1));
     }
 
     // An MCP client with no token signs in with the browser as protostar-mcp and reads a session; its token is for /mcp only.

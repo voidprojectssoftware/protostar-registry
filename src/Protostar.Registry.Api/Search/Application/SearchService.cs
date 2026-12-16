@@ -148,7 +148,7 @@ public sealed class SearchService
             SELECT b."Source", b."TranscriptId", b."MemoryFileId", b."MemoryFileVersionId", b."AgentId", b."MachineId", b."Rank",
                    ts_headline('english', replace(replace(replace(b."Text", '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), websearch_to_tsquery('english', {text}), {SnippetMarkup.Options}) AS "Snippet"
             FROM (
-                SELECT best.*, COALESCE(t."Summary_LastActivityAt", mv."CreatedAt", v."CreatedAt") AS "Date"
+                SELECT best.*, COALESCE(t."Summary_LastActivityAt", mv."WrittenAt", mv."CreatedAt", v."CreatedAt") AS "Date"
                 FROM (
                     SELECT DISTINCT ON (COALESCE(e."TranscriptId", e."MemoryFileId", e."AgentId"))
                            e."Source", e."TranscriptId", e."MemoryFileId", e."MemoryFileVersionId", e."AgentId", e."MachineId", e."Text",
@@ -189,11 +189,12 @@ public sealed class SearchService
             .ToDictionaryAsync(f => f.Id, cancellationToken);
 
         // A memory hit is dated by the version it matched, when that was written (registry#224): the file's UpdatedAt also moves
-        // when a machine reports a pull, which would date the hit by the pull.
+        // when a machine reports a pull, which would date the hit by the pull. Written means on the machine when it said so
+        // (registry#227), else when the registry stored it; the query above orders by the same date.
         var versionIds = rows.Where(r => r.MemoryFileVersionId is not null).Select(r => r.MemoryFileVersionId!.Value).ToList();
         var versions = await _db.MemoryFileVersions.AsNoTracking()
             .Where(v => versionIds.Contains(v.Id) && fileIds.Contains(v.MemoryFileId))
-            .Select(v => new { v.Id, v.CreatedAt, v.MachineId, v.Provenance })
+            .Select(v => new { v.Id, DatedAt = v.WrittenAt ?? v.CreatedAt, v.MachineId, v.Provenance })
             .ToDictionaryAsync(v => v.Id, cancellationToken);
 
         var agentIds = rows.Where(r => r.AgentId is not null).Select(r => r.AgentId!.Value).ToList();
@@ -236,7 +237,7 @@ public sealed class SearchService
                 hits.Add(new SearchHit(
                     f.Id, SearchSource.Memory, null, null, null, null, f.Path.Value,
                     f.ProjectId, projectNames.GetValueOrDefault(f.ProjectId),
-                    row.MachineId, row.MachineId is { } m ? machineNames.GetValueOrDefault(m) : null, version?.CreatedAt, row.Snippet, row.Rank, null, null, null,
+                    row.MachineId, row.MachineId is { } m ? machineNames.GetValueOrDefault(m) : null, version?.DatedAt, row.Snippet, row.Rank, null, null, null,
                     version is not null ? Provenance.OrMachine(version.Provenance, version.MachineId) : null));
             }
             else if (row.AgentId is { } agentId && agents.TryGetValue(agentId, out var a))
@@ -280,7 +281,8 @@ public sealed record SearchQuery(string? Text, string? Kind, string? Project, in
 /// <param name="MachineId">For a session, the machine it came from; for memory, the machine that first sent the version matched; <c>null</c> for an agent.</param>
 /// <param name="MachineName">That machine's name, or <c>null</c> once it is no longer registered.</param>
 /// <param name="Date">
-/// For a session, its latest activity; for memory, when the version matched was written (registry#224; before, when the file last
+/// For a session, its latest activity; for memory, when the version matched was written: on the machine that sent it when that
+/// machine said so (registry#227), else when the registry stored it (registry#224; before, when the file last
 /// changed, a recorded pull included), <c>null</c> for an entry indexed before the registry kept which version it was, until it is
 /// re-indexed; for an agent, when its current version was pushed.
 /// </param>
