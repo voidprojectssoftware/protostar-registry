@@ -18,7 +18,8 @@ public static class SignInRegistration
     /// GitHub falls back to placeholder credentials so the app boots without them (tests, plain
     /// <c>dotnet run</c>); only real <c>GitHub:ClientId</c> and <c>GitHub:ClientSecret</c> make the GitHub leg
     /// work. GitHub calls back to <c>/signin-github</c> (the handler's default <c>CallbackPath</c>) on the
-    /// request's scheme and host, so behind a proxy that is the public origin once forwarded headers apply.
+    /// request's scheme and host, so behind a proxy that is the public origin once forwarded headers apply, or
+    /// <c>PublicOrigin</c> when it is set (<see cref="Infrastructure.PublicOrigin"/>).
     /// </remarks>
     public static IServiceCollection AddRegistrySignIn(
         this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)

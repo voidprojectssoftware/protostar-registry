@@ -13,7 +13,8 @@ namespace Protostar.Registry.Api.Mcp;
 /// <summary>Where the MCP endpoint sits as an OAuth protected resource (RFC 9728), and which authorization server signs for it.</summary>
 /// <remarks>
 /// Both are read from the request, as OpenIddict reads its issuer, unless <c>OpenIddict:Issuer</c> pins them: a stack on another
-/// port and a registry behind a proxy (after forwarded headers) each name themselves. Every place that names the resource uses
+/// port and a registry behind a proxy (after forwarded headers) each name themselves. With <c>PublicOrigin</c> set, the request
+/// already carries that origin (<see cref="Infrastructure.PublicOrigin"/>), so both name it. Every place that names the resource uses
 /// <see cref="Of"/>, so the metadata, the <c>resource</c> a sign-in may ask for and the audience <c>/mcp</c> accepts cannot
 /// disagree.
 /// </remarks>
