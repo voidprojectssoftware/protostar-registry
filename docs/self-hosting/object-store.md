@@ -13,7 +13,8 @@ which ([ADR 0013](../architecture/decisions/0013-blob-storage-is-a-provider.md))
 | `s3` (the default) | Any S3-compatible object store: RustFS or MinIO beside the registry, AWS S3, Cloudflare R2, Backblaze B2, Wasabi, Google Cloud Storage through its S3 interoperability | You already run an object store, you want the cloud to keep the content, or several registry hosts serve one registry |
 | `filesystem` | A folder the registry container can write to, usually a Docker volume | One registry on one machine, and you would rather not run a third container with its own keys |
 
-The other pages run RustFS, so they use `s3`. Everything else about the registry works the same with either.
+The other pages run RustFS, so they use `s3`; to use AWS S3 under an IAM role instead, see
+[Use AWS S3 with a role](#use-aws-s3-with-a-role). Everything else about the registry works the same with either.
 
 ## Run with a folder instead of an object store
 
@@ -86,6 +87,40 @@ Then start the registry as usual.
 It writes a new id into the folder and the database. It is a command and not a setting so that it cannot be left on
 and wave through the next unmounted volume.
 
+## Use AWS S3 with a role
+
+The `s3` provider's defaults suit a store beside the registry: static keys, the bucket in the path, and the bucket
+created on first use. On AWS S3 under an IAM role (a Lambda function's, an EC2 instance's, an ECS task's) change three
+things:
+
+```bash
+ObjectStore__Provider=s3
+ObjectStore__Region=eu-west-2            # the bucket's region; no ObjectStore__ServiceUrl means AWS itself
+ObjectStore__Bucket=my-protostar-registry
+ObjectStore__ForcePathStyle=false        # AWS's own addressing, the bucket in the host name
+ObjectStore__CreateBucket=false          # the bucket is made beforehand, by you or Terraform
+# no ObjectStore__AccessKey or ObjectStore__SecretKey
+```
+
+With no keys the registry takes its credentials the way any AWS SDK does: the role, `AWS_*` variables or a profile.
+Setting only one of the two keys refuses to start.
+
+With `ObjectStore__CreateBucket=false` the registry makes no bucket-level call at all, so the role needs only these,
+on the bucket and its objects:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::my-protostar-registry" },
+    { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": "arn:aws:s3:::my-protostar-registry/*" }
+  ]
+}
+```
+
+Create the bucket before the registry stores anything; until it exists every session upload fails. Leave
+`ObjectStore__CreateBucket` at `true` only when the role may create buckets and you want the registry to.
+
 ## Back it up
 
 Back up the folder where [Back up](./maintain.md#back-up) copies the object store's volume. With a named volume,
@@ -143,7 +178,8 @@ docker run --rm --network protostar \
 ```
 
 Use your own keys, endpoint and bucket; for AWS S3 itself, leave out `--endpoint-url`. `s3 sync` creates no bucket:
-start the registry once with `s3` first (it creates its bucket), or make the bucket yourself. Any tool that copies
+start the registry once with `s3` first (it creates its bucket unless `ObjectStore__CreateBucket` is `false`), or make
+the bucket yourself. Any tool that copies
 objects by key works as well, `rclone` for example. A copied blob may get the copy's time as its modification time;
 that only makes the orphan sweep wait one more grace period (24 hours) before it deletes an orphan among them.
 

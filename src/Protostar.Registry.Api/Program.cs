@@ -172,9 +172,8 @@ builder.Services.AddOptions<ObjectStoreOptions>()
     .Bind(builder.Configuration.GetSection(ObjectStoreOptions.Section))
     .Validate(o => ObjectStoreProviders.Normalize(o.Provider) is ObjectStoreProviders.S3 or ObjectStoreProviders.FileSystem,
         ObjectStoreProviders.UnknownMessage)
-    .Validate(o => ObjectStoreProviders.Normalize(o.Provider) != ObjectStoreProviders.S3 ||
-            (!string.IsNullOrWhiteSpace(o.AccessKey) && !string.IsNullOrWhiteSpace(o.SecretKey)),
-        "ObjectStore:AccessKey and ObjectStore:SecretKey are required for the s3 provider.")
+    .Validate(o => ObjectStoreProviders.Normalize(o.Provider) != ObjectStoreProviders.S3 || ObjectStoreOptions.S3CredentialsAreWhole(o),
+        ObjectStoreOptions.HalfCredentialsMessage)
     .Validate(o => ObjectStoreProviders.Normalize(o.Provider) != ObjectStoreProviders.FileSystem || !string.IsNullOrWhiteSpace(o.Root),
         "ObjectStore:Root is required for the filesystem provider.")
     .Validate(o => o.OrphanSweepInterval > TimeSpan.Zero && o.OrphanSweepGrace >= TimeSpan.Zero,
