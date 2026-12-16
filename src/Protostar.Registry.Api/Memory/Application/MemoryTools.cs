@@ -29,7 +29,8 @@ public sealed class MemoryTools
 
     [McpServerTool(Name = "list_memory", Title = "List memory", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("List the memory files the developer's agents keep, for every project that has memory or for one, without content: each project " +
-        "with its files, and each file with its id, its versions (newest first: version, the machineId that wrote it, createdAt) and which " +
+        "with its files, and each file with its id, its versions (newest first: version, the machineId that wrote it, createdAt, and writtenAt: when it was written " +
+        "on that machine, or createdAt when that machine did not say) and which " +
         "machine's copy holds which version (copies: machineName, folder, version, deleted). Read a file with get_memory.")]
     public async Task<CallToolResult> ListMemoryAsync(
         RequestContext<CallToolRequestParams> context,
@@ -159,7 +160,7 @@ public sealed class MemoryTools
         ["erased"] = file.Erased ? true : null,
         ["versions"] = new JsonArray([.. file.Versions.OrderByDescending(v => v.Version).Select(v => (JsonNode)new JsonObject
         {
-            ["version"] = v.Version, ["machineId"] = v.MachineId, ["createdAt"] = v.CreatedAt,
+            ["version"] = v.Version, ["machineId"] = v.MachineId, ["createdAt"] = v.CreatedAt, ["writtenAt"] = v.WrittenAt,
             ["provenance"] = ToolResult.Provenance(v.Provenance),
         })]),
         ["copies"] = new JsonArray([.. file.Copies.Select(c => (JsonNode)new JsonObject
@@ -171,7 +172,8 @@ public sealed class MemoryTools
 
     [McpServerTool(Name = "get_memory", Title = "Read memory", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read the memory files the developer's agents keep about a project, as the registry has them now, with secrets redacted: each " +
-        "file's id, path, version, the machine that wrote it and its content. Name one file by id instead of project and path. Without path, every file of the project; files that do not fit are " +
+        "file's id, path, version, the machine that wrote it, writtenAt (when that version was written on the machine that sent it, or when the " +
+        "registry stored it if that machine did not say) and its content. Name one file by id instead of project and path. Without path, every file of the project; files that do not fit are " +
         "listed under omitted, to read one at a time with path. To change a file, pass its version to edit_memory as base_version.")]
     public async Task<CallToolResult> GetMemoryAsync(
         RequestContext<CallToolRequestParams> context,
@@ -212,6 +214,7 @@ public sealed class MemoryTools
             var record = new JsonObject { ["id"] = file.Id, ["path"] = file.Path, ["version"] = file.Version, ["machineId"] = file.MachineId };
             if (file.MachineName is { } machine)
                 record["machineName"] = machine;
+            record["writtenAt"] = file.WrittenAt;
             if (file.DeletedEverywhere)
                 record["deletedEverywhere"] = true;
             record["content"] = Encoding.UTF8.GetString(file.Content);

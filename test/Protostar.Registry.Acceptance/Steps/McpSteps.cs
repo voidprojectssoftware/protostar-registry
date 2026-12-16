@@ -42,7 +42,7 @@ public sealed class McpSteps : IAsyncDisposable
 
     private static readonly string[] AgentFields = ["id", "name", "projectId", "project", "version", "description", "path", "pushedAt", "content", "truncated"];
 
-    private static readonly string[] MemoryFileFields = ["id", "path", "version", "machineId", "machineName", "deletedEverywhere", "content", "truncated"];
+    private static readonly string[] MemoryFileFields = ["id", "path", "version", "machineId", "machineName", "writtenAt", "deletedEverywhere", "content", "truncated"];
 
     private readonly RegistryScenario _scenario;
     private readonly AccessTokenSteps _tokens;
@@ -319,7 +319,7 @@ public sealed class McpSteps : IAsyncDisposable
         Assert.Equal(ProjectId, memory["projectId"]!.GetValue<Guid>());
         Assert.Contains(project, memory["project"]!.GetValue<string>());
         var file = Assert.Single(memory["files"]!.AsArray())!.AsObject();
-        AssertFields(file, MemoryFileFields, "id", "path", "version", "machineId", "content");
+        AssertFields(file, MemoryFileFields, "id", "path", "version", "machineId", "writtenAt", "content");
         Assert.Equal(path, file["path"]!.GetValue<string>());
         Assert.Contains("deploy key rotation", file["content"]!.GetValue<string>());
         Assert.Null(memory["omitted"]);
