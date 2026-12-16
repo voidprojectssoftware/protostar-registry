@@ -35,6 +35,9 @@ public sealed class FileSystemBlobStore : IBlobStore
     /// </remarks>
     private const int MaxFolderAttempts = 20;
 
+    /// <summary><c>EEXIST</c>, the errno (and so the <see cref="Exception.HResult"/>) of an "already exists" <see cref="IOException"/> on Linux and macOS.</summary>
+    private const int UnixAlreadyExists = 17;
+
     private readonly string _root;
 
     public FileSystemBlobStore(IOptions<ObjectStoreOptions> options)
@@ -72,7 +75,7 @@ public sealed class FileSystemBlobStore : IBlobStore
                     file.Flush(flushToDisk: true);
                     break;
                 }
-                catch (Exception exception) when (FolderWentAway(exception) && attempt < MaxFolderAttempts)
+                catch (Exception exception) when (FolderWentAway(exception, folder) && attempt < MaxFolderAttempts)
                 {
                 }
             }
@@ -166,16 +169,28 @@ public sealed class FileSystemBlobStore : IBlobStore
 
     /// <summary>Whether creating the folders or the temporary file failed because a delete removed a folder on the way.</summary>
     /// <remarks>
+    /// <para>
     /// Creating a file that may not exist yet (<see cref="FileMode.CreateNew"/>) cannot fail to find the file itself, so on
     /// Linux a missing folder can surface as <see cref="FileNotFoundException"/> as well as
     /// <see cref="DirectoryNotFoundException"/>: .NET picks between them by whether the folder exists when it builds the
     /// exception, and a racing put may have created it again by then. On Windows a folder a delete is removing is briefly
     /// "delete pending", and creating it or a file in it is then refused as access denied
     /// (<see cref="UnauthorizedAccessException"/>). A real lack of permission fails the same way after the last attempt.
+    /// </para>
+    /// <para>
+    /// On Linux and macOS <see cref="Directory.CreateDirectory(string)"/> can also throw "The file ... already exists"
+    /// (<c>EEXIST</c>) for <paramref name="folder"/> when nothing but a folder was ever there: its <c>mkdir</c> fails because
+    /// a racing put has just made the folder, then a racing delete removes that folder before .NET checks that what is
+    /// there is a folder, so it finds nothing and reports the <c>EEXIST</c>. Only that error counts, and only while no file
+    /// stands at <paramref name="folder"/>: a blob whose key is the folder's name (a file in the way) fails at once, and a
+    /// full disk or a refused permission is a different error and is never retried.
+    /// </para>
     /// </remarks>
-    private static bool FolderWentAway(Exception exception) =>
+    private static bool FolderWentAway(Exception exception, string folder) =>
         exception is DirectoryNotFoundException or FileNotFoundException
-        || (exception is UnauthorizedAccessException && OperatingSystem.IsWindows());
+        || (exception is UnauthorizedAccessException && OperatingSystem.IsWindows())
+        || (exception.GetType() == typeof(IOException) && exception.HResult == UnixAlreadyExists
+            && !OperatingSystem.IsWindows() && !File.Exists(folder));
 
     private static bool IsKeyCharacter(char c) => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.';
 
