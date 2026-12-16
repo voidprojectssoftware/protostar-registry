@@ -10,6 +10,8 @@ Feature: The versions of a skill or an agent can be listed
   time, machine or content, the renames from the tombstones of its old names, and the delete as an event on the last. A
   rename's tombstone records the version it stored, so after a delete that version still reads as the rename (registry#224).
   A history carries the id of the skill or agent it is about (ADR 0009), which a rename keeps and a tombstone remembers.
+  An old name of an item renamed and then deleted reads as that item's history, named as it was deleted (registry#226); an
+  old name of a live item has no history of its own.
 
   Background:
     Given a running registry
@@ -126,3 +128,79 @@ Feature: The versions of a skill or an agent can be listed
       | renamed | 3       | alpha | beta |         | yes     |        |
       | edited  | 2       |       |      |         | yes     |        |
       | created | 1       |       |      |         | yes     |        |
+
+  Scenario: A skill renamed and then deleted is one history, asked for by its old name or its last
+    Given alice has pushed the skill "alpha" twice, reaching version 2
+    And alice has noted the id of the skill "alpha"
+    And alice has renamed the skill "alpha" to "beta"
+    And alice has deleted the skill "beta"
+    When alice lists the versions of the skill "alpha"
+    Then the history is named "beta"
+    And the history is deleted and reads
+      | change  | version | from | to | machine | content | events                       |
+      | edited  | 2       |      |    |         | no      | renamed alpha->beta; deleted |
+      | created | 1       |      |    |         | no      |                              |
+    And the history names the skill by the id it had
+    And the history says when it was deleted
+    When alice lists the versions of the skill "beta"
+    Then the history is named "beta"
+    And the history is deleted and reads
+      | change  | version | from | to | machine | content | events                       |
+      | edited  | 2       |      |    |         | no      | renamed alpha->beta; deleted |
+      | created | 1       |      |    |         | no      |                              |
+    And the history names the skill by the id it had
+
+  Scenario: Every old name of a skill renamed twice and then deleted reads as its history
+    Given alice has pushed the skill "alpha" twice, reaching version 2
+    And alice has renamed the skill "alpha" to "beta", setting its name line
+    And alice has renamed the skill "beta" to "gamma"
+    And alice has deleted the skill "gamma"
+    When alice lists the versions of the skill "beta"
+    Then the history is named "gamma"
+    And the history is deleted and reads
+      | change  | version | from  | to   | machine | content | events                       |
+      | renamed | 3       | alpha | beta |         | no      | renamed beta->gamma; deleted |
+      | edited  | 2       |       |      |         | no      |                              |
+      | created | 1       |       |      |         | no      |                              |
+
+  Scenario: An agent renamed and then deleted is one history, asked for by its old name or its last
+    Given alice has pushed the agent "reviewer" twice, reaching version 2
+    And alice has renamed the agent "reviewer" to "critic"
+    And alice has deleted the agent "critic"
+    When alice lists the versions of the agent "reviewer"
+    Then the history is named "critic"
+    And the history is deleted and reads
+      | change  | version | from | to | machine | content | events                            |
+      | edited  | 2       |      |    |         | no      | renamed reviewer->critic; deleted |
+      | created | 1       |      |    |         | no      |                                   |
+    And the history says when it was deleted
+    When alice lists the versions of the agent "critic"
+    Then the history is named "critic"
+    And the history is deleted and reads
+      | change  | version | from | to | machine | content | events                            |
+      | edited  | 2       |      |    |         | no      | renamed reviewer->critic; deleted |
+      | created | 1       |      |    |         | no      |                                   |
+
+  Scenario: A skill renamed and not deleted is listed under its new name only, as before
+    Given alice has pushed the skill "alpha" twice, reaching version 2
+    And alice has renamed the skill "alpha" to "beta"
+    When alice lists the versions of the skill "alpha"
+    Then the history answers 404
+    When alice lists the versions of the skill "beta"
+    Then the history is named "beta"
+    And the history is not deleted and reads
+      | change  | version | from | to | machine | content | events              |
+      | edited  | 2       |      |    |         | yes     | renamed alpha->beta |
+      | created | 1       |      |    |         | yes     |                     |
+
+  Scenario: An agent renamed and not deleted is listed under its new name only, as before
+    Given alice has pushed the agent "reviewer" twice, reaching version 2
+    And alice has renamed the agent "reviewer" to "critic"
+    When alice lists the versions of the agent "reviewer"
+    Then the history answers 404
+    When alice lists the versions of the agent "critic"
+    Then the history is named "critic"
+    And the history is not deleted and reads
+      | change  | version | from | to | machine | content | events                   |
+      | edited  | 2       |      |    |         | yes     | renamed reviewer->critic |
+      | created | 1       |      |    |         | yes     |                          |
