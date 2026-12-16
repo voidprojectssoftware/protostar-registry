@@ -164,6 +164,9 @@ public sealed class McpWriteSteps
     {
         var listed = Assert.Single((await OkAsync("list_memory", new() { ["project"] = project }))["projects"]!.AsArray())!;
         Assert.Equal([first, second], listed["files"]!.AsArray().Select(f => f!["path"]!.GetValue<string>()));
+        // Neither the push nor the MCP create said when its file was written, so each version was written when the registry stored it (registry#227).
+        foreach (var version in listed["files"]!.AsArray().SelectMany(f => f!["versions"]!.AsArray()))
+            Assert.Equal(version!["createdAt"]!.GetValue<DateTimeOffset>(), version["writtenAt"]!.GetValue<DateTimeOffset>());
     }
 
     [Then("get_memory for {string} reads {string} version {int} saying {string}")]
