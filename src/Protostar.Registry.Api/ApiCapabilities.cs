@@ -508,6 +508,18 @@ internal static class ApiCapabilities
     /// </summary>
     public const string MemoryWrittenAt = "memory-written-at";
 
+    /// <summary>
+    /// The OTLP relay (registry#175): <c>POST /v1/telemetry/v1/traces</c> and <c>/v1/telemetry/v1/logs</c> take an OTLP/HTTP export request
+    /// (<c>application/x-protobuf</c> or <c>application/json</c>, optionally gzip) from any signed-in caller, read-only access tokens included,
+    /// answer <c>202</c> once it is queued, and forward it to the registry's own collector with <c>protostar.owner.id</c> and
+    /// <c>protostar.machine.id</c> stamped on every resource from the credential (or a registered machine named in <c>Protostar-Machine</c>),
+    /// replacing the request's own. A client points an OTLP exporter at <c>{registry}/v1/telemetry</c>. Refusals: <c>413</c>
+    /// <c>telemetry-too-large</c>, <c>429</c> <c>telemetry-rate-limited</c> and <c>503</c> <c>telemetry-queue-full</c> (both with
+    /// <c>Retry-After</c>), <c>415</c>, <c>400</c>. Listed only when the registry has an OTLP/HTTP endpoint; without one the routes answer
+    /// <c>404</c>, as a signal the registry does not export itself does.
+    /// </summary>
+    public const string OtlpRelay = "otlp-relay";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -552,5 +564,10 @@ internal static class ApiCapabilities
         VersionEvents, McpMachine, NameLookupProjectRule,
         SecretPatterns,
         MemoryWrittenAt,
+        OtlpRelay,
     ];
+
+    /// <summary>The capabilities this registry serves as configured: <see cref="All"/>, without <see cref="OtlpRelay"/> when it relays no telemetry.</summary>
+    public static IReadOnlyList<string> Served(bool otlpRelay) =>
+        otlpRelay ? All : All.Where(capability => capability != OtlpRelay).ToList();
 }

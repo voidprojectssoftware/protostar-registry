@@ -381,6 +381,32 @@ OTEL_METRICS_EXPORTER=none
 To add them to a running registry, see
 [Send telemetry to a collector](../self-hosting/maintain.md#send-telemetry-to-a-collector).
 
+### The OTLP relay for CLIs
+
+With an OTLP endpoint whose protocol is `http/protobuf` or `http/json`, the registry also relays telemetry: a
+signed-in CLI (any user of this registry, read-only access tokens included) may send its own traces and logs to
+`POST /v1/telemetry/v1/traces` and `/v1/telemetry/v1/logs`, and the registry forwards them to the same endpoint,
+with `OTEL_EXPORTER_OTLP_HEADERS`. So a laptop or container needs no route to your collector, and the collector is
+never exposed. `/v1/meta` lists `otlp-relay` while it is on; with no endpoint, or with `grpc` (the default when the
+protocol is unset), it is off and the routes answer `404`. A signal you do not export yourself
+(`OTEL_TRACES_EXPORTER=none` or `OTEL_LOGS_EXPORTER=none`) is not relayed either.
+
+What a CLI sends arrives with `protostar.owner.id` (the sender's user id) and `protostar.machine.id` stamped on it
+by the registry, so you can tell users and machines apart and no client can claim to be another. It carries what
+those users' CLIs record, under the same rules as the registry's own: names, ids, counts and durations, never
+content. On a registry shared with other people, their telemetry reaches your backend too.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `TelemetryRelay__Enabled` | `true` | `false` turns the relay off while the registry still exports its own telemetry. |
+| `TelemetryRelay__MaxRequestBytes` | `1048576` | The largest request, as sent and uncompressed; larger is `413`. |
+| `TelemetryRelay__RequestsPerMinute` | `600` | Requests a minute from one access token or signed-in user; more is `429` with `Retry-After`. |
+| `TelemetryRelay__QueueCapacity` | `64` | Exports waiting to be forwarded. While it is full, more are answered `503` and dropped, never held. |
+| `TelemetryRelay__ForwardTimeout` | `00:00:10` | How long one forward may take before it is dropped. |
+
+Drops are counted on the metric `protostar.telemetry_relay.dropped` (by `protostar.telemetry.signal` and
+`protostar.telemetry.drop_reason`), and a forward the collector refuses or does not answer logs a Warning.
+
 ## Data that must persist
 
 | What | Where | If lost |

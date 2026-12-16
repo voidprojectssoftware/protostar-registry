@@ -94,6 +94,12 @@ internal sealed class RegistryDocumentTransformer : IOpenApiDocumentTransformer
             },
             new()
             {
+                Name = ApiTags.Telemetry,
+                Description = "The OTLP relay: a signed-in client's traces and logs, forwarded to the registry's own collector with the " +
+                    "caller's user and machine stamped on them. Offered only when the registry has an OTLP/HTTP endpoint.",
+            },
+            new()
+            {
                 Name = ApiTags.OAuth,
                 Description = "OAuth 2.0 and OpenID Connect protocol endpoints. Clients normally reach these through an OIDC library " +
                     "configured from the discovery document, not by hand.",
@@ -126,4 +132,5 @@ internal static class ApiTags
     public const string OAuth = "OAuth and OpenID Connect";
     public const string SignIn = "Sign-in pages";
     public const string AccessTokens = "Access tokens";
+    public const string Telemetry = "Telemetry";
 }

@@ -114,6 +114,8 @@ Feature: A container signs in with an access token
       | GET    | /v1/snapshots/{id:guid}                      | read      |
       | GET    | /v1/snapshots/{machineId:guid}/content       | read      |
       | POST   | /v1/sync-state                               | read      |
+      | POST   | /v1/telemetry/v1/logs                        | read      |
+      | POST   | /v1/telemetry/v1/traces                      | read      |
       | GET    | /v1/transcripts                              | read      |
       | POST   | /v1/transcripts/lookup                       | read      |
       | DELETE | /v1/transcripts/{harness}/{key}              | write     |

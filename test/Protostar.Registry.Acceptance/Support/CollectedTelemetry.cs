@@ -118,6 +118,7 @@ public sealed class CollectedTelemetry
 
             foreach (var resourceLogs in Array(root, "resourceLogs"))
             {
+                var logResource = Attributes(resourceLogs.TryGetProperty("resource", out var lr) ? lr : default);
                 foreach (var scopeLogs in Array(resourceLogs, "scopeLogs"))
                 {
                     foreach (var record in Array(scopeLogs, "logRecords"))
@@ -128,7 +129,8 @@ public sealed class CollectedTelemetry
                             Severity: Text(record, "severityText"),
                             SeverityNumber: record.TryGetProperty("severityNumber", out var number) ? number.GetInt32() : 0,
                             Body: record.TryGetProperty("body", out var body) ? Value(body) : "",
-                            Attributes: Attributes(record)));
+                            Attributes: Attributes(record),
+                            Resource: logResource));
                     }
                 }
             }
@@ -247,7 +249,8 @@ public sealed record CollectedLog(
     string Severity,
     int SeverityNumber,
     string Body,
-    IReadOnlyDictionary<string, string> Attributes)
+    IReadOnlyDictionary<string, string> Attributes,
+    IReadOnlyDictionary<string, string> Resource)
 {
     public override string ToString() => $"{Severity} {TraceId}/{SpanId}: {Body}";
 }
