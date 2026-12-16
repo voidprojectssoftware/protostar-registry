@@ -125,6 +125,42 @@ jobs:
       - name: Filesystem object store contract on Windows
         run: dotnet test test/Protostar.Registry.Acceptance -c Release --filter "FullyQualifiedName~FileSystemBlobStoreContract"
 
+  # TEMPORARY (issue #242): races CreateDirectory against Delete in process, and repeats the contract's workload in
+  # process, on main's FileSystemBlobStore and on this branch's. Removed before the PR is marked ready.
+  blob-race-probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        code: [main, fix]
+        shard: [1, 2, 3, 4, 5]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.code == 'main' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@9a946fdbd5fb07b82b2f5a4466058b876ab72bb2 # v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Use main's store
+        if: matrix.code == 'main'
+        shell: bash
+        run: git checkout 01177a9 -- src/Protostar.Registry.Api/Infrastructure/FileSystemBlobStore.cs
+
+      - name: Probe
+        shell: bash
+        run: |
+          dotnet build .github/race-probe -c Release
+          set +e
+          dotnet run --project .github/race-probe -c Release --no-build -- 60 420 | tee probe.log
+          code=${PIPESTATUS[0]}
+          grep PROBE probe.log | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+
   # TEMPORARY (issue #242): runs only the racing put/delete contract many times on each OS to measure its failure
   # rate. Removed before the PR is marked ready.
   blob-race-repro:
