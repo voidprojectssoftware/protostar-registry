@@ -419,6 +419,15 @@ metrics are not sampled.
 **A collector that is down or unreachable never fails a request.** Telemetry is sent in the background in
 batches every few seconds; a batch the collector does not take is dropped.
 
+**A host that freezes between requests** (AWS Lambda, ADR 0015) never gets to send those batches: what a request
+recorded waits for the next thaw and is lost when the instance is recycled. There, set
+`Telemetry__FlushEachRequest=true` and run a collector next to the registry (the OpenTelemetry Lambda extension) at a
+loopback `OTEL_EXPORTER_OTLP_ENDPOINT`. Each request's spans, log records and metrics are then flushed to it once
+the response has completed, so a streamed response is never held back; each provider's flush waits at most
+`Telemetry__FlushTimeout` (default `00:00:05`). The registry refuses to start with the setting on and an endpoint
+that is not on loopback: a flush per request is a local round trip, never one across the internet. Leave it off
+everywhere else.
+
 ### Logs: pick one path
 
 Logs can reach a backend two ways: the console (`docker logs`, one JSON line per record outside Development,

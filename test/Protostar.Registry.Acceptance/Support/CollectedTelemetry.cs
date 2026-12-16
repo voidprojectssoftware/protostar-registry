@@ -63,12 +63,16 @@ public sealed class CollectedTelemetry
     /// 100 ms flush interval. It flushes on every round because a span can end after the client has its response (the
     /// server span ends when the pipeline unwinds). The deadline only bounds a failure; the caller asserts on what is there.
     /// </remarks>
-    public static async Task<CollectedTelemetry> WaitForAsync(IServiceProvider services, Func<CollectedTelemetry, bool> until)
+    /// <param name="services">The host's services.</param>
+    /// <param name="until">What to wait for.</param>
+    /// <param name="flush"><c>false</c> to read only, for a scenario that proves the host flushes by itself.</param>
+    public static async Task<CollectedTelemetry> WaitForAsync(IServiceProvider services, Func<CollectedTelemetry, bool> until, bool flush = true)
     {
         var deadline = Stopwatch.StartNew();
         while (true)
         {
-            Flush(services);
+            if (flush)
+                Flush(services);
             var collected = Parse(await RegistryInfrastructure.ReadCollectedAsync());
             if (until(collected) || deadline.Elapsed > TimeSpan.FromSeconds(20))
                 return collected;
