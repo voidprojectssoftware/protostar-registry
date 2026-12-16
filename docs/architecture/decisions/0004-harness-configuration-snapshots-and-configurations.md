@@ -1,7 +1,8 @@
 # 0004. Harness configuration: machine snapshots and named configurations, one module, one document format
 
-- **Status:** Proposed 2026-12-13. Two parts wait on the owner (see "Open owner questions"): whether the MCP server gains
-  its first write tool, and whether a cluster may hold more than one configuration.
+- **Status:** Accepted 2026-12-16. Proposed 2026-12-13; the owner answered both open questions on 2026-12-13, question 1
+  in registry#120 (ADR 0007) and question 2 on protostar-cli#215, recorded in "Owner decisions" below. Question 1 went
+  further than the recommendation, and what shipped for it differs from the tool sketched here.
 - **Date:** 2026-12-13
 - **Issue:** voidprojectssoftware/protostar-cli#148 (spike 4.0 of epic protostar-cli#34). Decides the shape of
   protostar-cli#26 (4.1), #27 (4.2), #28 (4.3) and #149 (4.4), and of the stories filed with it: #212 (4.5, background
@@ -371,7 +372,42 @@ git already carries it between machines. It is not taken.
 - `~/.claude/settings.local.json` is left out as machine-local. If Claude Code reads it as user settings, story 4.1
   says so and it is treated as one more source of `settings/` entries.
 
-## Open owner questions
+## Owner decisions
+
+Both answered by the owner on 2026-12-13. The questions and the recommendations they answered are kept below under
+"Open owner questions (as asked)". The text above them is the design as proposed; where what shipped differs, it is
+recorded here and the text above is left as it was.
+
+1. **The MCP server may publish a configuration: yes, against the recommendation.** The owner's answer is quoted in ADR
+   0007 and recorded on registry#120 (epic E10): resources and their rules live in the registry, and the CLI and a
+   registry-hosted MCP server are equal clients with feature parity, writes included. What shipped differs from the
+   single `publish_config` tool sketched under "The agent surface":
+   - There is no `publish_config`. The registry's `/mcp` endpoint serves `create_config` and `edit_config`, the second
+     with `baseVersion` and refused as `stale-configuration-version` when it is behind (registry#131, story 10.7).
+   - The sketch said the tool "never deletes, renames". The owner's answer to ADR 0007's question 2 put destructive
+     tools in MCP too, so `rename_config`, `preview_delete_config` and `delete_config` also shipped. `delete_config`
+     deletes a named configuration only when `confirm` is its full name, and a machine's snapshot only when `confirm`
+     is its whole id (registry#134, story 10.11).
+   - Nothing over MCP applies a configuration to a machine, as sketched (ADR 0007, owner decision 4). Apply stays in
+     the CLI.
+   - CLI ADR 0001 was not amended by the story that added the tool, as "Consequences" expected: it was superseded
+     on 2026-12-14 by registry ADR 0007, with protostar-cli#226. The MCP server is now remote and read-only by token,
+     not by construction.
+
+   Evidence on main: `Configurations/Application/ConfigurationTools.cs`; `McpConfigurations.feature` (an agent
+   publishes, edits, renames and deletes a configuration, and deletes a snapshot only by its whole id);
+   `McpEndpoint.feature` (the eight configuration tools and their read, write or destructive classification).
+
+2. **A cluster holds one configuration: yes, as recommended.** The owner, on protostar-cli#215: "Yes, ... per cluster
+   there can only be one configuration." Built by story 4.9 (protostar-cli#215, closed 2026-12-14) as designed under
+   "Clusters": a second configuration is refused with `409` and `cluster-configuration-taken`, naming the one the
+   cluster carries, whether added alone or alongside the first; the partial unique index on
+   `ClusterMembers (ClusterId) WHERE ConfigurationId IS NOT NULL` (migration `ClusterConfigurations`) holds it when two
+   machines add different ones at once; a renamed configuration stays in its cluster and a deleted one leaves. No
+   difference from the design was found. Evidence on main: `Clusters.feature` (the three configuration scenarios) and
+   `McpClusters.feature` (the same refusal through MCP).
+
+## Open owner questions (as asked)
 
 **1. May the MCP server publish a configuration?**
 
