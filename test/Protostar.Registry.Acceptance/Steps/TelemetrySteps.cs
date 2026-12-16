@@ -64,7 +64,8 @@ public sealed class TelemetrySteps
         // The standard variables, as a deployment sets them (docs/deploy/production.md), here through configuration.
         ["OTEL_EXPORTER_OTLP_ENDPOINT"] = RegistryInfrastructure.CollectorUrl,
         ["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf",
-        ["OTEL_RESOURCE_ATTRIBUTES"] = "deployment.environment.name=acceptance",
+        // With an instance id of the host's own, so the scenario reads only the spans this host exported (CollectedTelemetry).
+        ["OTEL_RESOURCE_ATTRIBUTES"] = CollectedTelemetry.InstanceSettings("deployment.environment.name=acceptance"),
         ["OTEL_BSP_SCHEDULE_DELAY"] = "100",
         ["OTEL_BLRP_SCHEDULE_DELAY"] = "100",
         // Information, not the suite's Warning: the canary scenario checks every line an operator would ship.
