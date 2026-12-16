@@ -121,7 +121,6 @@ docker run -d --name protostar-registry --network protostar --restart unless-sto
   --env-file registry.env \
   --env-file token-certs/passwords.env \
   -v "$PWD/token-certs:/token-certs:ro" \
-  -v protostar-dataprotection:/home/app/.aspnet/DataProtection-Keys \
   ghcr.io/voidprojectssoftware/protostar-registry:$TAG
 ```
 

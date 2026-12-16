@@ -414,7 +414,14 @@ Drops are counted on the metric `protostar.telemetry_relay.dropped` (by `protost
 | Postgres data | volume at `/var/lib/postgresql` (Postgres 18 keeps it in `18/docker` below that) | everything |
 | Object store data | RustFS volume at `/data`, or the `ObjectStore__Root` volume with the filesystem provider | all transcript content |
 | Token keys | `token-certs/` on the host, mounted read-only | every user signed out |
-| Data Protection keys | volume at `/home/app/.aspnet/DataProtection-Keys` | browser sign-in sessions and in-flight GitHub sign-ins (not CLI tokens) |
+
+Data Protection keys (which protect browser sign-in sessions, in-flight GitHub sign-ins and the consent form) are kept in
+Postgres, in the `DataProtectionKeys` table, each encrypted with the token encryption certificate. They need no volume
+of their own: they are backed up with the database, and every instance of the registry shares them, so a browser stays
+signed in across restarts and whichever instance answers. A volume at `/home/app/.aspnet/DataProtection-Keys` from
+older instructions is no longer used and can be removed. Upgrading from a release that kept them there signs browsers
+out once (not CLI tokens). Losing the table does the same; losing the encryption certificate makes the stored keys
+unreadable, with the same effect.
 
 ## Health
 
