@@ -25,7 +25,7 @@ public static class TelemetryRelayEndpoints
         machine, or the one `Protostar-Machine` names when it is one of the caller's registered machines), replacing whatever the request
         carried under those keys. Spans and log records pass through unchanged, with their own trace and span ids.
 
-        `202` as soon as the export is queued. `404` when this registry does not relay the signal (it has no OTLP/HTTP endpoint, or does
+        `202` as soon as the export is queued, or, on a registry that forwards inline, once it was forwarded or given up on. `404` when this registry does not relay the signal (it has no OTLP/HTTP endpoint, or does
         not export that signal itself; `/v1/meta` then lists no `otlp-relay`). `413` past the size limit, as sent or uncompressed; `429`
         past the caller's rate, with `Retry-After`; `415` for another media type or encoding; `400` for a body that is not an export
         request, or an unknown machine; `503` with `Retry-After` when the relay's queue is full and the export was dropped.

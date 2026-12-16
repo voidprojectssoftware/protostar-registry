@@ -257,13 +257,15 @@ if (!builder.Environment.IsEnvironment("Testing") &&
 
 // Enums travel as camelCase strings ("session", not 0) in bodies, and bind from either form in queries.
 // The OTLP relay (registry#175): a signed-in client's telemetry, forwarded to this registry's own OTLP/HTTP endpoint by one
-// background forwarder through a bounded queue. Offered only when OTEL_EXPORTER_OTLP_ENDPOINT is set with an http/* protocol.
+// background forwarder through a bounded queue, or by the request itself with TelemetryRelay:Mode=inline (registry#252). Offered
+// only when OTEL_EXPORTER_OTLP_ENDPOINT is set with an http/* protocol.
 builder.Services.AddOptions<TelemetryRelayOptions>()
     .Bind(builder.Configuration.GetSection(TelemetryRelayOptions.Section))
     .Validate(o => o.MaxRequestBytes > 0 && o.RequestsPerMinute > 0 && o.QueueCapacity > 0 && o.ForwardTimeout > TimeSpan.Zero,
         "TelemetryRelay:MaxRequestBytes, RequestsPerMinute, QueueCapacity and ForwardTimeout must be positive.")
     .ValidateOnStart();
 builder.Services.AddSingleton<TelemetryRelay>();
+builder.Services.AddSingleton<TelemetryRelayUpstream>();
 builder.Services.AddScoped<TelemetryRelayService>();
 builder.Services.AddHostedService<TelemetryRelayForwarder>();
 

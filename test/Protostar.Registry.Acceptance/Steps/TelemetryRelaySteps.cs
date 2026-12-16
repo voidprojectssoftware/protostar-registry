@@ -28,6 +28,8 @@ public sealed class TelemetryRelaySteps
     private ActivitySpanId _spanId;
     private HttpResponseMessage? _response;
     private Guid? _machine;
+    private RecordingOtlpEndpoint? _endpoint;
+    private TimeSpan _answeredAfter;
 
     public TelemetryRelaySteps(RegistryScenario scenario, AccessTokenSteps tokens)
     {
@@ -63,6 +65,33 @@ public sealed class TelemetryRelaySteps
         return _scenario.StartAsync(settings: settings);
     }
 
+    [Given("a running registry that relays telemetry to the collector inline")]
+    public Task GivenAnInlineRelay()
+    {
+        var settings = RelaySettings();
+        settings["TelemetryRelay:Mode"] = "inline";
+        return _scenario.StartAsync(settings: settings);
+    }
+
+    [Given("an OTLP endpoint that records what it receives before it answers")]
+    public Task GivenARecordingEndpoint() => StartEndpointAsync(answers: true);
+
+    [Given("an OTLP endpoint that never answers")]
+    public Task GivenASilentEndpoint() => StartEndpointAsync(answers: false);
+
+    [Given("a running registry that relays telemetry inline to that endpoint")]
+    public Task GivenAnInlineRelayToTheEndpoint() => StartInlineToEndpointAsync(null);
+
+    [Given("a running registry that relays telemetry inline to that endpoint, giving up on a forward after {int} second(s)")]
+    public Task GivenAnInlineRelayWithTimeout(int seconds) => StartInlineToEndpointAsync(TimeSpan.FromSeconds(seconds));
+
+    [AfterScenario]
+    public async Task StopEndpointAsync()
+    {
+        if (_endpoint is not null)
+            await _endpoint.DisposeAsync();
+    }
+
     [Given("{word} has registered a machine")]
     public async Task GivenRegisteredMachine(string login) => _machine = await _scenario.User(login).EnsureMachineAsync();
 
@@ -88,6 +117,15 @@ public sealed class TelemetryRelaySteps
         _response = await _scenario.User(login).Http.SendAsync(request);
     }
 
+    [When("{word} sends a span")]
+    public async Task WhenSendsASpan(string login)
+    {
+        NewIds();
+        var started = Stopwatch.StartNew();
+        _response = await _scenario.User(login).Http.PostAsync(TracesPath, OtlpRequests.Content(OtlpRequests.Traces(_traceId, _spanId, "hook.stop")));
+        _answeredAfter = started.Elapsed;
+    }
+
     [When("{word} sends {int} spans")]
     public async Task WhenSendsSpans(string login, int count)
     {
@@ -98,6 +136,14 @@ public sealed class TelemetryRelaySteps
     [Then("the relay answered {int}")]
     public async Task ThenTheRelayAnswered(int status) =>
         Assert.True((int)_response!.StatusCode == status, $"The relay answered {(int)_response.StatusCode}: {await _response.Content.ReadAsStringAsync()}");
+
+    [Then("the relay answered {int} after at least {int} second(s) and well within {int}")]
+    public async Task ThenTheRelayAnsweredAfter(int status, int atLeast, int within)
+    {
+        await ThenTheRelayAnswered(status);
+        Assert.True(_answeredAfter >= TimeSpan.FromSeconds(atLeast) && _answeredAfter < TimeSpan.FromSeconds(within),
+            $"The relay answered after {_answeredAfter.TotalSeconds:0.0} s.");
+    }
 
     // ---- what arrived ---------------------------------------------------------------------------------------------
 
@@ -110,6 +156,23 @@ public sealed class TelemetryRelaySteps
         Assert.Equal("hook.pre-tool-use", span.Name);
         Assert.Equal(await UserIdAsync(login), span.Resource["protostar.owner.id"]);
         Assert.Equal(_tokens.MachineIdOf(token).ToString(), span.Resource["protostar.machine.id"]);
+    }
+
+    [Then("the endpoint already held that span when the relay answered")]
+    public void ThenTheEndpointAlreadyHeldTheSpan()
+    {
+        // Read straight after the answer, with no wait: inline mode forwards before it answers, so the span must be there.
+        Span<byte> traceId = stackalloc byte[16];
+        _traceId.CopyTo(traceId);
+        Assert.True(_endpoint!.CountHolding(traceId) > 0, "The relay answered before the endpoint received the span.");
+    }
+
+    [Then("the endpoint received that span once")]
+    public void ThenTheEndpointReceivedTheSpanOnce()
+    {
+        Span<byte> traceId = stackalloc byte[16];
+        _traceId.CopyTo(traceId);
+        Assert.Equal(1, _endpoint!.CountHolding(traceId));
     }
 
     [Then("the span kept the client's service name")]
@@ -207,6 +270,22 @@ public sealed class TelemetryRelaySteps
     /// <summary>Sends one small span through the relay with <paramref name="http"/> and returns the answer.</summary>
     public static Task<HttpResponseMessage> SendSpanAsync(HttpClient http) =>
         http.PostAsync(TracesPath, OtlpRequests.Content(OtlpRequests.Traces(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), "probe")));
+
+    private async Task StartEndpointAsync(bool answers)
+    {
+        _endpoint = new RecordingOtlpEndpoint();
+        await _endpoint.StartAsync(answers);
+    }
+
+    private Task StartInlineToEndpointAsync(TimeSpan? forwardTimeout)
+    {
+        var settings = RelaySettings();
+        settings["OTEL_EXPORTER_OTLP_ENDPOINT"] = _endpoint!.Url;
+        settings["TelemetryRelay:Mode"] = "inline";
+        if (forwardTimeout is { } timeout)
+            settings["TelemetryRelay:ForwardTimeout"] = timeout.ToString();
+        return _scenario.StartAsync(settings: settings);
+    }
 
     private void NewIds()
     {
