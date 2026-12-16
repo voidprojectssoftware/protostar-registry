@@ -17,7 +17,8 @@ public static class MemoryLimits
     /// <summary>The most files, sent and deleted together, one push may carry.</summary>
     public const int MaxFilesPerPush = 100;
 
-    /// <summary>The largest push request, in bytes: <see cref="MaxFilesPerPush"/> files at the size limit, base64-encoded, plus room for the rest.</summary>
+    /// <summary>The default largest push request, in bytes: <see cref="MaxFilesPerPush"/> files at the size limit, base64-encoded, plus room for the rest.</summary>
+    /// <remarks>The limit in force is the setting <c>UploadLimits:MemoryRequestBytes</c> (<see cref="Infrastructure.UploadLimitOptions"/>), this by default.</remarks>
     public const long MaxRequestBytes = (MaxFilesPerPush * (long)MemoryFileSizePolicy.MaxBytes * 4 / 3) + (1024 * 1024);
 
     /// <summary>The longest path within a memory folder.</summary>

@@ -130,6 +130,7 @@ public static class MemoryEndpoints
 
     public static void MapMemoryEndpoints(this WebApplication app)
     {
+        var limits = app.UploadLimits();
         // The singular routes predate the plural naming rule (ADR 0009). They stay, unchanged, for clients that use them,
         // and are marked deprecated; new routes go under /v1/memories.
         var memory = app.MapGroup("/v1/memory").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery().WithTags(ApiTags.Memory)
@@ -140,7 +141,7 @@ public static class MemoryEndpoints
             .WithName("PushMemory")
             .WithSummary("Back up a project's memory files")
             .WithDescription(PushDescription)
-            .WithMetadata(new RequestSizeLimitAttribute(MemoryLimits.MaxRequestBytes))
+            .WithUploadLimit(limits.MemoryRequestBytes, problemType: null, "a memory push")
             .Produces<MemoryPushResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);

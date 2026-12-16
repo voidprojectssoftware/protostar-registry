@@ -99,6 +99,43 @@ now, and exit: `dotnet Protostar.Registry.Api.dll compact-sessions`.
 | `Compaction__Enabled` | no (default `true`) | Whether this instance compacts sessions as events arrive. Off, sessions stay a blob per chunk until `compact-sessions`. | `true` |
 | `Compaction__BatchSize` | no (default `100`) | Transcripts read per query when looking for work (at start, and in `compact-sessions`). Memory does not depend on it: one blob (at most 16 MiB raw) is rewritten at a time. | `100` |
 
+### Upload limits
+
+The largest request body each upload route takes, in bytes (registry#254). Unset, each is the bound the registry always
+had. Lower them when something in front of the registry takes less, so a request too big for it is refused by the
+registry with `413` and a problem a client understands, instead of failing at the front door. `GET /v1/meta` serves
+the four a client sizes its requests by in `limits` ([capabilities](../api/capabilities.md), `meta-limits`). A request
+that says its length (`Content-Length`) is refused before its body is read; a chunked one is cut off at the limit by
+the server. A value that is not positive stops startup.
+
+| Variable | Required | Meaning | Default |
+|---|---|---|---|
+| `UploadLimits__MemoryRequestBytes` | no | A memory push (`POST /v1/memory`), files base64-encoded. Served as `memoryRequestBytes`. | `36001109` (100 files of 256 KiB, base64, and 1 MiB) |
+| `UploadLimits__TranscriptChunkBytes` | no | A transcript chunk as sent (`POST /v1/transcripts/.../content`), compressed or not. At most `16777216`: uncompressed, a chunk is at most 16 MiB whatever this says. Served as `transcriptChunkBytes`. | `16777216` (16 MiB) |
+| `UploadLimits__SkillRequestBytes` | no | A skill push (`POST /v1/skills`, multipart). Served as `skillRequestBytes`; a client keeps bulk pushes under it too. | `22020096` (20 MiB and 1 MiB of framing) |
+| `UploadLimits__SkillBulkRequestBytes` | no | A bulk skill push (`POST /v1/skills/bulk`). Not served. | `104857600` (100 MiB) |
+| `UploadLimits__ConfigurationRequestBytes` | no | A configuration, snapshot or diff request (`POST /v1/configurations`, `/v1/snapshots`, `/v1/snapshots/diff`), files base64-encoded. Served as `configurationRequestBytes`. | `15029589` (10 MiB, base64, and 1 MiB) |
+
+The other upload routes keep fixed limits that fit any front door: a memory file write and an agent push (about 400 KiB
+and 1 MiB), and the telemetry relay (`TelemetryRelay__MaxRequestBytes`, 1 MiB).
+
+**Profile for AWS Lambda (ADR 0015).** Lambda takes at most 6 MB (6,291,456 bytes) of buffered request, and a binary body
+(a transcript chunk, a multipart skill push) arrives base64-encoded in the event, a third larger. 4,000,000 bytes of body
+is 5,333,336 once encoded, which leaves room for the headers and the event around it:
+
+```
+UploadLimits__MemoryRequestBytes=4000000
+UploadLimits__TranscriptChunkBytes=4000000
+UploadLimits__SkillRequestBytes=4000000
+UploadLimits__SkillBulkRequestBytes=4000000
+UploadLimits__ConfigurationRequestBytes=4000000
+```
+
+JSON bodies (memory, configurations) are not encoded again, but one number for every route is simpler and still fits.
+What it costs: a skill version over about 3.9 MB of files, or a configuration document over about 2.9 MB, cannot be
+pushed; a transcript chunk over 4,000,000 bytes compressed is refused until the CLI cuts chunks by `transcriptChunkBytes`
+(cli#385). The CLI already batches memory by `memoryRequestBytes`.
+
 ### GitHub sign-in
 
 | Variable | Required | Meaning | Example |

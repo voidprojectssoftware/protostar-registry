@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
 using OpenIddict.Abstractions;
 using Protostar.Registry.Api;
 using Protostar.Registry.Api.Agents;
@@ -263,6 +264,13 @@ builder.Services.AddSingleton<TelemetryRelay>();
 builder.Services.AddScoped<TelemetryRelayService>();
 builder.Services.AddHostedService<TelemetryRelayForwarder>();
 
+// Upload limits (registry#254): the largest request bodies the upload routes take, served in /v1/meta's limits. Today's bounds by
+// default; a deployment behind a smaller front door (AWS Lambda) lowers them (docs/deploy/production.md).
+builder.Services.AddOptions<UploadLimitOptions>()
+    .Bind(builder.Configuration.GetSection(UploadLimitOptions.Section))
+    .Validate(o => o.Problem() is null, "UploadLimits: every limit must be positive, and TranscriptChunkBytes at most 16 MiB.")
+    .ValidateOnStart();
+
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase)));
 
@@ -381,6 +389,9 @@ app.UseMcpScopeChallenge();
 // Then a request may name its machine (Protostar-Machine), so its writes are that machine's and not its sign-in client's (registry#206).
 app.UseMcpMachine();
 
+// Then a body over its route's upload limit is refused before it is read (UploadLimitMiddleware).
+app.UseUploadLimits();
+
 // Prepare the schema before serving as Database:Migrate says (apply by default), in every environment but the
 // database-free test host. It runs
 // before app.Run starts the hosted services (the client seeders, the orphan sweep), so they always see the
@@ -437,8 +448,8 @@ app.MapRegistryMcp();
 
 // API-contract version surface. The CLI checks `apiMajors` on connect to decide compatibility, and `capabilities` before
 // using a feature added within the major.
-app.MapGet("/v1/meta", (TelemetryRelay relay) =>
-        new ApiMeta("protostar-registry", ApiInfo.Version, ApiInfo.ApiMajors, ApiCapabilities.Served(relay.Offered), ApiLimits.Current))
+app.MapGet("/v1/meta", (TelemetryRelay relay, IOptions<UploadLimitOptions> uploads) =>
+        new ApiMeta("protostar-registry", ApiInfo.Version, ApiInfo.ApiMajors, ApiCapabilities.Served(relay.Offered), ApiLimits.Of(uploads.Value)))
     .WithName("GetMeta")
     .WithTags(ApiTags.Meta)
     .WithSummary("Registry identity and API-compatibility surface")

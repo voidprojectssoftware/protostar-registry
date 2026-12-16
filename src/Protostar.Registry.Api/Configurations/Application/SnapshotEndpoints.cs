@@ -16,9 +16,6 @@ public static class SnapshotEndpoints
 {
     private const string DefaultHarness = SnapshotService.DefaultHarness;
 
-    // The largest document, its files as base64 (4/3 of their bytes), and the JSON around them.
-    private const long UploadMaxBytes = (ConfigurationSizePolicy.MaxDocumentBytes * 4 / 3) + (1024 * 1024);
-
     private static readonly string PushDescription =
         $$"""
         Records `document` as the snapshot of the caller's registered machine `machineId`: what that machine's harness setup is
@@ -67,11 +64,14 @@ public static class SnapshotEndpoints
             .RequireAuthorization(SkillEndpoints.Policy)
             .WithTags(ApiTags.Configurations);
 
+        // The largest document, its files as base64 (4/3 of their bytes), and the JSON around them (UploadLimits, registry#254).
+        var limits = app.UploadLimits();
+
         group.MapPost("", PushAsync)
             .WithName("PushSnapshot")
             .WithSummary("Back up this machine's harness setup")
             .WithDescription(PushDescription)
-            .WithMetadata(new RequestSizeLimitAttribute(UploadMaxBytes))
+            .WithUploadLimit(limits.ConfigurationRequestBytes, ConfigurationProblemTypes.TooLarge, "a configuration document")
             .Produces<SnapshotPushResponse>(StatusCodes.Status201Created)
             .Produces<SnapshotPushResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -128,7 +128,7 @@ public static class SnapshotEndpoints
             .WithName("DiffSnapshots")
             .WithSummary("Compare two machines' setups")
             .WithDescription(DiffDescription)
-            .WithMetadata(new RequestSizeLimitAttribute(UploadMaxBytes))
+            .WithUploadLimit(limits.ConfigurationRequestBytes, ConfigurationProblemTypes.TooLarge, "a configuration document")
             .Produces<ConfigurationDiffResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

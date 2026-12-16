@@ -118,6 +118,9 @@ Feature: The registry answers what clients used to work out from its data
         | memoryRequestBytes           | 36001109 |
         | memoryPathLength             | 500      |
         | transcriptKeyPrefixMinLength | 4        |
+        | transcriptChunkBytes         | 16777216 |
+        | skillRequestBytes            | 22020096 |
+        | configurationRequestBytes    | 15029589 |
 
   Rule: the registry serves what a new memory note starts from
 

@@ -707,6 +707,10 @@ public sealed class CapabilitySteps
         var limits = (await user.GetJsonAsync("/v1/meta"))["limits"]!;
         Assert.Equal((262144, 100, 4), (
             limits["memoryFileBytes"]!.GetValue<int>(), limits["memoryFilesPerRequest"]!.GetValue<int>(), limits["transcriptKeyPrefixMinLength"]!.GetValue<int>()));
+        // The upload limits a client sizes its requests by (registry#254): every one served, at the bound this registry enforces.
+        Assert.Equal((36001109L, 16777216L, 22020096L, 15029589L), (
+            limits["memoryRequestBytes"]!.GetValue<long>(), limits["transcriptChunkBytes"]!.GetValue<long>(),
+            limits["skillRequestBytes"]!.GetValue<long>(), limits["configurationRequestBytes"]!.GetValue<long>()));
     }
 
     private static async Task UseMemoryTemplateAsync(RegistryUser user)

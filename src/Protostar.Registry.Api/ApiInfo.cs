@@ -42,17 +42,25 @@ public sealed record ApiMeta(string Service, string Version, int[] ApiMajors, IR
 /// <summary>The limits a client sizes its requests by, advertised in <c>/v1/meta</c>'s <c>limits</c> (capability <c>meta-limits</c>, registry#133).</summary>
 /// <remarks>
 /// Each is the registry's own bound, read from where it is enforced, so a client never keeps a copy that can drift. A request
-/// over one is refused as before; the numbers only let a client split its work to fit.
+/// over one is refused as before; the numbers only let a client split its work to fit. A request over
+/// <see cref="MemoryRequestBytes"/>, <see cref="TranscriptChunkBytes"/>, <see cref="SkillRequestBytes"/> or
+/// <see cref="ConfigurationRequestBytes"/> is refused with <c>413</c> and a problem. Those four are settings (<c>UploadLimits</c>,
+/// <see cref="Infrastructure.UploadLimitOptions"/>), today's bounds by default. Fields are only ever added within v1.
 /// </remarks>
 /// <param name="MemoryFileBytes">The largest memory file, in bytes; a larger one is refused with <c>413</c> <c>memory-file-too-large</c>.</param>
 /// <param name="MemoryFilesPerRequest">The most memory files one push may carry, sent and deleted together.</param>
-/// <param name="MemoryRequestBytes">The largest memory push request body, in bytes, its content base64-encoded.</param>
+/// <param name="MemoryRequestBytes">The largest memory push request body, in bytes, its content base64-encoded (a setting since registry#254).</param>
 /// <param name="MemoryPathLength">The longest path of a memory file within its memory folder, in characters.</param>
 /// <param name="TranscriptKeyPrefixMinLength">The shortest transcript key prefix <c>GET /v1/transcripts?keyPrefix=</c> looks up, and the MCP session tools match.</param>
-public sealed record ApiLimits(int MemoryFileBytes, int MemoryFilesPerRequest, long MemoryRequestBytes, int MemoryPathLength, int TranscriptKeyPrefixMinLength)
+/// <param name="TranscriptChunkBytes">The largest transcript chunk body as sent, compressed or not, in bytes (registry#254); uncompressed a chunk is still at most 16 MiB.</param>
+/// <param name="SkillRequestBytes">The largest skill push request body, in bytes, its multipart framing included; a client keeps a bulk push under it too (registry#254).</param>
+/// <param name="ConfigurationRequestBytes">The largest configuration or snapshot push (or diff) request body, in bytes, its files base64-encoded (registry#254).</param>
+public sealed record ApiLimits(
+    int MemoryFileBytes, int MemoryFilesPerRequest, long MemoryRequestBytes, int MemoryPathLength, int TranscriptKeyPrefixMinLength,
+    long TranscriptChunkBytes, long SkillRequestBytes, long ConfigurationRequestBytes)
 {
-    /// <summary>This build's limits.</summary>
-    public static ApiLimits Current { get; } = new(
-        Memory.MemoryFileSizePolicy.MaxBytes, Memory.MemoryLimits.MaxFilesPerPush, Memory.MemoryLimits.MaxRequestBytes, Memory.MemoryLimits.MaxPathLength,
-        Sessions.TranscriptKeyPrefix.MinLength);
+    /// <summary>This build's limits under <paramref name="uploads"/>, the upload limits it was configured with.</summary>
+    public static ApiLimits Of(Infrastructure.UploadLimitOptions uploads) => new(
+        Memory.MemoryFileSizePolicy.MaxBytes, Memory.MemoryLimits.MaxFilesPerPush, uploads.MemoryRequestBytes, Memory.MemoryLimits.MaxPathLength,
+        Sessions.TranscriptKeyPrefix.MinLength, uploads.TranscriptChunkBytes, uploads.SkillRequestBytes, uploads.ConfigurationRequestBytes);
 }

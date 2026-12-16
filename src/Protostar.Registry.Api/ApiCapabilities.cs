@@ -419,7 +419,9 @@ internal static class ApiCapabilities
 
     /// <summary>
     /// <c>/v1/meta</c> carries <c>limits</c>: <c>memoryFileBytes</c>, <c>memoryFilesPerRequest</c>, <c>memoryRequestBytes</c>,
-    /// <c>memoryPathLength</c> and <c>transcriptKeyPrefixMinLength</c>, the registry's own bounds (registry#133).
+    /// <c>memoryPathLength</c> and <c>transcriptKeyPrefixMinLength</c>, the registry's own bounds (registry#133), and since registry#254
+    /// <c>transcriptChunkBytes</c>, <c>skillRequestBytes</c> and <c>configurationRequestBytes</c>. The upload limits are settings a
+    /// deployment may lower; a body over one is refused with <c>413</c> and a problem. A client reads a missing one as the old bound.
     /// </summary>
     public const string MetaLimits = "meta-limits";
 
