@@ -96,6 +96,7 @@ public sealed class CapabilitySteps
             ["session-ended-signal"] = UseSessionEndedSignalAsync,
             ["session-ended-endpoint"] = UseSessionEndedEndpointAsync,
             ["version-events"] = UseVersionEventsAsync,
+            ["mcp-machine"] = UseMcpMachineAsync,
         };
     }
 
@@ -816,6 +817,25 @@ public sealed class CapabilitySteps
         await using var client = await RegistryMcp.ConnectAsync(_scenario, created["value"]!.GetValue<string>());
         var read = RegistryMcp.Json(await client.CallToolAsync("get_session", new Dictionary<string, object?> { ["id"] = key }));
         Assert.Equal("read me through mcp", read["messages"]![0]!["text"]!.GetValue<string>());
+    }
+
+    // The CLI's browser sign-in for /mcp names its machine in Protostar-Machine, and the memory it creates is that machine's.
+    private async Task UseMcpMachineAsync(RegistryUser user)
+    {
+        var projectId = await user.PushMemoryAsync(RegistryUser.GitFolder("/home/alice/src/demo", RegistryUser.NewCommit()), "MEMORY.md", "v1");
+        var machineId = await user.EnsureMachineAsync();
+        var token = await _scenario.IssueTokenAsync(user.Login, "protostar-cli", "registry", "https://localhost/mcp");
+        await using (var client = await RegistryMcp.ConnectAsync(_scenario, token, machineId))
+        {
+            var created = await client.CallToolAsync("create_memory", new Dictionary<string, object?>
+            {
+                ["project"] = projectId.ToString(), ["path"] = "notes.md", ["content"] = "written by this machine",
+            });
+            Assert.NotEqual(true, created.IsError);
+        }
+
+        var file = (await user.GetJsonAsync($"/v1/memory/{projectId}"))["files"]!.AsArray().Single(f => f!["path"]!.GetValue<string>() == "notes.md")!;
+        Assert.Equal(machineId, file["versions"]![0]!["machineId"]!.GetValue<Guid>());
     }
 
     // An MCP client with no token signs in with the browser as protostar-mcp and reads a session; its token is for /mcp only.

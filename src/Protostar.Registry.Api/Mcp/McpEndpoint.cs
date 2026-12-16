@@ -91,6 +91,10 @@ public static class McpEndpoint
     public static IApplicationBuilder UseMcpScopeChallenge(this IApplicationBuilder app) =>
         app.UseWhen(context => context.Request.Path.StartsWithSegments(Path), branch => branch.UseMiddleware<McpScopeChallenge>());
 
+    /// <summary>Makes the caller the machine a request names in <see cref="McpMachine.Header"/>; goes after authorization.</summary>
+    public static IApplicationBuilder UseMcpMachine(this IApplicationBuilder app) =>
+        app.UseWhen(context => context.Request.Path.StartsWithSegments(Path), branch => branch.UseMiddleware<McpMachine>());
+
     /// <summary>Maps <see cref="Path"/> behind <see cref="Policy"/>.</summary>
     public static IEndpointConventionBuilder MapRegistryMcp(this WebApplication app) =>
         app.MapMcp(Path).RequireAuthorization(Policy);

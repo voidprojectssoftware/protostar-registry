@@ -11,7 +11,7 @@ namespace Protostar.Registry.Api.Identity;
 /// in its own way.
 /// </remarks>
 /// <param name="UserId">The user the request acts as: every resource a service reads or changes is this user's.</param>
-/// <param name="MachineId">The machine an access token reports as (ADR 0006), or the one a browser sign-in for <c>/mcp</c> that may write acts as (<see cref="Sessions.Machine.IdForClient"/>); <c>null</c> for the CLI's sign-in, which names its machine per request.</param>
+/// <param name="MachineId">The machine an access token reports as (ADR 0006), or the one a browser sign-in for <c>/mcp</c> that may write acts as (<see cref="Sessions.Machine.IdForClient"/>), unless a request to <c>/mcp</c> names one of its user's machines in <c>Protostar-Machine</c> (<see cref="Mcp.McpMachine"/>); <c>null</c> for the CLI's sign-in, which names its machine per request.</param>
 /// <param name="ReadOnly">Whether the credential is a read-only access token.</param>
 /// <param name="AccessTokenId">The access token the request was sent with; <c>null</c> for a signed-in client.</param>
 public sealed record RegistryCaller(Guid UserId, Guid? MachineId, bool ReadOnly, Guid? AccessTokenId)

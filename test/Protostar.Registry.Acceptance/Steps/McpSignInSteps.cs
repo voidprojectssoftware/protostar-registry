@@ -130,9 +130,9 @@ public sealed class McpSignInSteps
 
     // ── scopes ────────────────────────────────────────────────────────────────────
 
-    [Given("{string} has signed in to the MCP endpoint for protostar-mcp with the scope {string}")]
-    public async Task GivenSignedIn(string login, string scope) =>
-        _signIn = await _scenario.IssueTokenAsync(login, "protostar-mcp", scope, Resource);
+    [Given("{string} has signed in to the MCP endpoint for {word} with the scope {string}")]
+    public async Task GivenSignedIn(string login, string clientId, string scope) =>
+        _signIn = await _scenario.IssueTokenAsync(login, clientId, scope, Resource);
 
     [When("the sign-in calls the write tool")]
     public async Task WhenSignInCallsWrite() => _last = await PostAsync(_signIn, "tools/call", ProbeWriteTool.Name);
@@ -144,12 +144,61 @@ public sealed class McpSignInSteps
     public async Task WhenAccessTokenCallsWrite(string name) => _last = await PostAsync(_tokens.Value(name), "tools/call", ProbeWriteTool.Name);
 
     [When("the sign-in creates the memory file {string} in {string} saying {string}")]
-    public async Task WhenSignInCreatesMemory(string path, string project, string content)
+    public Task WhenSignInCreatesMemory(string path, string project, string content) =>
+        CreateMemoryAsync(_signIn, null, path, project, content);
+
+    [When("the sign-in, naming {word}'s machine {string}, creates the memory file {string} in {string} saying {string}")]
+    public async Task WhenSignInNamingMachineCreatesMemory(string login, string machine, string path, string project, string content)
     {
-        _last = await PostAsync(_signIn, "tools/call", "create_memory",
-            new JsonObject { ["project"] = project, ["path"] = path, ["content"] = content });
-        var body = await _last.Content.ReadAsStringAsync();
-        Assert.DoesNotContain("\"isError\":true", body);
+        var machineId = Assert.Single(await MachinesNamedAsync(login, machine))["id"]!.GetValue<Guid>();
+        await CreateMemoryAsync(_signIn, machineId, path, project, content);
+    }
+
+    [When("the access token {string} creates the memory file {string} in {string} saying {string}")]
+    public Task WhenAccessTokenCreatesMemory(string name, string path, string project, string content) =>
+        CreateMemoryAsync(_tokens.Value(name), null, path, project, content);
+
+    // A refused request runs no tool, so only a 200 is checked for a tool error.
+    private async Task CreateMemoryAsync(string? token, Guid? machineId, string path, string project, string content)
+    {
+        _last = await PostAsync(token, "tools/call", "create_memory",
+            new JsonObject { ["project"] = project, ["path"] = path, ["content"] = content }, machineId);
+        if (_last.StatusCode == HttpStatusCode.OK)
+            Assert.DoesNotContain("\"isError\":true", await _last.Content.ReadAsStringAsync());
+    }
+
+    [Then("it is answered 400 with problem {string}")]
+    public async Task ThenBadRequestWithProblem(string problem)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, _last!.StatusCode);
+        var body = (await _last.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal($"https://protostar.dev/problems/{problem}", body["type"]!.GetValue<string>());
+    }
+
+    [Then("{word}'s memory in {string} has no file {string}")]
+    public async Task ThenNoMemoryFile(string login, string project, string path)
+    {
+        var listing = await _scenario.User(login).GetJsonAsync($"/v1/memory/{_mcp.ProjectId}");
+        Assert.DoesNotContain(listing["files"]!.AsArray(), f => f!["path"]!.GetValue<string>() == path);
+    }
+
+    [Then("version {int} of {string} in {string} records the machine {string} in its provenance")]
+    public async Task ThenProvenanceNames(int version, string path, string project, string name)
+    {
+        var provenance = (await VersionAsync(version, path))["provenance"]!;
+        Assert.Equal(name, provenance["machineName"]!.GetValue<string>());
+        Assert.Equal(Assert.Single(await MachinesNamedAsync("alice", name))["id"]!.GetValue<Guid>(), provenance["machineId"]!.GetValue<Guid>());
+    }
+
+    [Then("version {int} of {string} in {string} was written by the machine of the access token {string}")]
+    public async Task ThenWrittenByToken(int version, string path, string project, string name) =>
+        Assert.Equal(_tokens.MachineIdOf(name), (await VersionAsync(version, path))["machineId"]!.GetValue<Guid>());
+
+    private async Task<JsonNode> VersionAsync(int version, string path)
+    {
+        var listing = await _scenario.User("alice").GetJsonAsync($"/v1/memory/{_mcp.ProjectId}");
+        var file = listing["files"]!.AsArray().Single(f => f!["path"]!.GetValue<string>() == path)!;
+        return file["versions"]!.AsArray().Single(v => v!["version"]!.GetValue<int>() == version)!;
     }
 
     [Then("{word}'s machines include one named {string}")]
@@ -201,7 +250,7 @@ public sealed class McpSignInSteps
     }
 
     // A request as a 2026-07-28 client sends it: no session, the method (and for a call, the tool) in headers as well as the body.
-    private async Task<HttpResponseMessage> PostAsync(string? token, string method, string? tool, JsonObject? arguments = null)
+    private async Task<HttpResponseMessage> PostAsync(string? token, string method, string? tool, JsonObject? arguments = null, Guid? machineId = null)
     {
         using var http = _scenario.CreateAnonymousClient();
         var parameters = new JsonObject
@@ -230,6 +279,8 @@ public sealed class McpSignInSteps
             request.Headers.Add("Mcp-Name", tool);
         if (token is not null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (machineId is { } machine)
+            request.Headers.Add("Protostar-Machine", machine.ToString());
         var response = await http.SendAsync(request);
         await response.Content.LoadIntoBufferAsync();
         return response;

@@ -472,6 +472,14 @@ internal static class ApiCapabilities
     /// </summary>
     public const string VersionEvents = "version-events";
 
+    /// <summary>
+    /// A request to <c>/mcp</c> may name the machine it comes from in the <c>Protostar-Machine</c> header (registry#206), one of
+    /// the user's machines registered with <c>PUT /v1/machines/{machineId}</c>: what the request writes, and its provenance, are
+    /// that machine's. Without it a browser sign-in writes as the machine named after its client, as before. A value that is not
+    /// one of the user's machines is answered <c>400</c> with problem <c>unknown-machine</c>, and no tool runs.
+    /// </summary>
+    public const string McpMachine = "mcp-machine";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -513,6 +521,6 @@ internal static class ApiCapabilities
         RenameRewritesName, NameLookup, CreateTemplates,
         MemoryBaseRelations, ProjectLookup, MetaLimits, MemoryTemplate, ClusterCoverage,
         ZstdChunkUpload, TranscriptStoredBytes, SessionEndedSignal, SessionEndedEndpoint,
-        VersionEvents,
+        VersionEvents, McpMachine,
     ];
 }

@@ -15,14 +15,18 @@ namespace Protostar.Registry.Acceptance.Support;
 public static class RegistryMcp
 {
     /// <summary>A client for <c>/mcp</c> that sends <paramref name="accessToken"/> as its bearer token, over the test host's handler.</summary>
-    public static async Task<McpClient> ConnectAsync(RegistryScenario scenario, string accessToken)
+    /// <param name="machineId">The machine to name in the <c>Protostar-Machine</c> header, as the CLI's proxy does; <c>null</c> for none.</param>
+    public static async Task<McpClient> ConnectAsync(RegistryScenario scenario, string accessToken, Guid? machineId = null)
     {
+        var headers = new Dictionary<string, string> { ["Authorization"] = "Bearer " + accessToken };
+        if (machineId is { } machine)
+            headers["Protostar-Machine"] = machine.ToString();
         var transport = new HttpClientTransport(
             new HttpClientTransportOptions
             {
                 Endpoint = new Uri(scenario.BaseAddress, "/mcp"),
                 TransportMode = HttpTransportMode.StreamableHttp,
-                AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = "Bearer " + accessToken },
+                AdditionalHeaders = headers,
             },
             scenario.CreateAnonymousClient(),
             NullLoggerFactory.Instance,
