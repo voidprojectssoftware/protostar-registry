@@ -125,11 +125,13 @@ Use a separate OAuth app from the development one, whose callback is `https://lo
 | `OpenIddict__SigningCertificate__Password` | yes (unless the PFX has none) | Its password. | from `passwords.env` |
 | `OpenIddict__EncryptionCertificate__Path` | yes | PFX file with the key that encrypts authorization codes and refresh tokens. | `/token-certs/encryption.pfx` |
 | `OpenIddict__EncryptionCertificate__Password` | yes (unless the PFX has none) | Its password. | from `passwords.env` |
+| `OpenIddict__SigningCertificate__Base64`, `OpenIddict__EncryptionCertificate__Base64` | instead of `__Path`, on hosts with no volume | The PFX file's bytes in base64, for a host that reads secrets into configuration (AWS Lambda from Secrets Manager, ADR 0015). Set `__Path` or `__Base64` for each certificate, not both; the two certificates may use different ones. | `base64 -w0 signing.pfx` |
 | `OpenIddict__Issuer` | no, recommended | Pins the OIDC issuer instead of deriving it from each request. Set it to the public origin. | `https://registry.example.com` |
 
-Without both certificate paths a non-Development registry exits at startup with a message naming these
-variables. A missing file, wrong password, or certificate without its private key also stops it, naming the
-setting. It never falls back to development keys.
+Without both certificates a non-Development registry exits at startup with a message naming these
+variables. A missing file, a value that is not base64, a wrong password, a certificate without its private key, or a
+certificate given both as a file and as base64 also stops it, naming the setting. A base64 value is never written to
+a message or a log. It never falls back to development keys.
 
 ### Reverse proxy
 
@@ -158,6 +160,10 @@ environment variable, because:
   logs and shell history. A 3 KB base64 blob is also awkward in a `.env` file. The password alone in the
   environment is low value without the file.
 - A read-only bind mount works the same with Docker secrets or any secret manager that writes files.
+
+The exception is a host with no volume at all. On AWS Lambda (ADR 0015) the certificates come from Secrets Manager
+through the configuration provider as `OpenIddict__*__Base64`, never as plain function environment variables (the 4 KB
+limit on all of a function's variables cannot hold two of them anyway).
 
 Generate them once per deployment:
 
