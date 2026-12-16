@@ -116,7 +116,8 @@ https://<public host>/signin-github
 
 The path is the GitHub handler's default `CallbackPath` (`GitHubAuthenticationDefaults.CallbackPath` in
 `AspNet.Security.OAuth.GitHub`; the registry does not override it, see `SignInRegistration`). The handler builds
-the full URL from the request's scheme and host, which are the public ones once forwarded headers apply (below).
+the full URL from the request's scheme and host, which are the public ones once forwarded headers apply (below), or
+`PublicOrigin` when it is set.
 Use a separate OAuth app from the development one, whose callback is `https://localhost:7443/signin-github`.
 
 ### Token signing and encryption keys
@@ -140,7 +141,10 @@ setting. It never falls back to development keys.
 | `ForwardedHeaders__KnownProxies` | yes behind a proxy (this or the next) | Comma-separated IP addresses of the proxy, as the API sees the connection. | `192.0.2.10` |
 | `ForwardedHeaders__KnownNetworks` | alternative to the above | Comma-separated CIDR ranges whose members are trusted as proxies. Prefer exact addresses. | `192.0.2.0/28` |
 
-An entry that is not an address or range stops startup. Loopback is always trusted.
+| `PublicOrigin` | no; yes when the proxy connects from loopback and passes client headers through (the Lambda Web Adapter) | The origin the registry names itself by: scheme, host and optional port, nothing else. Every request carries it before anything else runs, and `X-Forwarded-Proto` and `X-Forwarded-Host` are no longer read. | `https://registry.example.com` |
+
+An entry that is not an address or range stops startup. Loopback is always trusted. A `PublicOrigin` with a path,
+query, fragment, user name or a scheme other than `http` or `https` stops startup too.
 
 ### Optional
 
@@ -196,6 +200,27 @@ request as the proxy received it:
 
 Then the discovery document, the issuer, the GitHub callback and all redirects use `https://<public host>`.
 Setting `OpenIddict__Issuer` as well pins the issuer even for a request that reaches the API another way.
+
+### One configured public origin
+
+Forwarded headers are believed from loopback as well as from the known proxies. That is safe when nothing but the
+proxy can reach the API from loopback and the proxy sets the headers itself. It is not when the thing on loopback
+relays what the client sent, as the Lambda Web Adapter does behind CloudFront: a client could then send
+`X-Forwarded-Host: attacker.example` and the registry would name that host in its issuer, its GitHub callback and its
+MCP metadata. Set `PublicOrigin` to the public origin in that case, and wherever the origin is known in advance:
+
+```
+PublicOrigin=https://registry.example.com
+```
+
+With it set, the registry puts that scheme and host on every request first, reads only `X-Forwarded-For` (for the
+client address), and pins the issuer to `https://registry.example.com/` (unless `OpenIddict__Issuer` pins it to
+something else). The GitHub callback, the OpenID configuration and its endpoints, the MCP resource identifier and its
+protected resource metadata, the MCP origin check and the OpenAPI security scheme then all use it, whatever a request
+claims. The GitHub OAuth app's callback is `<PublicOrigin>/signin-github`.
+
+Unset, nothing changes: the origin comes from each request as above, and a Development stack on
+`https://localhost:7443` needs no setting.
 
 The CLI's sign-in keeps working through the proxy: the `protostar-cli` client is a public client with loopback
 redirect URIs (`http://127.0.0.1/callback`, `http://localhost/callback`, any port, RFC 8252). The browser is
