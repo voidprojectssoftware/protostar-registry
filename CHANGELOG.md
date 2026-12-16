@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.16.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.15.0...v0.16.0) (2026-12-16)
+
+
+### Features
+
+* **telemetry:** relay a signed-in CLI's OTLP to the registry's collector ([#175](https://github.com/voidprojectssoftware/protostar-registry/issues/175)) ([#243](https://github.com/voidprojectssoftware/protostar-registry/issues/243)) ([d277414](https://github.com/voidprojectssoftware/protostar-registry/commit/d2774145dff19b6741ca50a5beb0b46299e460a4))
+
+
+### Bug Fixes
+
+* **objectstore:** a filesystem put retries when a racing delete removes the folder its mkdir found ([#242](https://github.com/voidprojectssoftware/protostar-registry/issues/242)) ([#245](https://github.com/voidprojectssoftware/protostar-registry/issues/245)) ([acf846b](https://github.com/voidprojectssoftware/protostar-registry/commit/acf846b1df6cb31b2bed51c31f58c228cbd31707))
+
 ## [0.15.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.14.0...v0.15.0) (2026-12-16)
 
 
