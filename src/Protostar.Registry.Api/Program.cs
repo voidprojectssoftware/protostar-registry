@@ -208,6 +208,7 @@ builder.Services.AddScoped<IDomainEventHandler<ProjectReplaced>, MemoryFollowsRe
 // Search: an owner-scoped Postgres full-text index over redacted session, memory and agent text, kept current by
 // domain event handlers as content arrives.
 builder.Services.AddScoped<SearchService>();
+builder.Services.AddSingleton<SecretPatternService>();
 builder.Services.AddScoped<SyncStateService>();
 builder.Services.AddScoped<SearchIndexer>();
 builder.Services.AddScoped<IDomainEventHandler<TranscriptChunkAppended>, IndexAppendedChunk>();

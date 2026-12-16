@@ -105,6 +105,7 @@ public static class ProtostarAttributes
         public const string ClientConsent = "client-consent";
         public const string SyncState = "sync-state";
         public const string Search = "search";
+        public const string SecretPatterns = "secret-patterns";
     }
 }
 
