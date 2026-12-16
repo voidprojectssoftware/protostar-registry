@@ -97,6 +97,9 @@ public sealed class VersionHistorySteps
     public void ThenTheHistoryNamesTheSkillByItsId() =>
         Assert.Equal(_noted ?? throw new InvalidOperationException("No id was noted in this scenario."), History["id"]!.GetValue<Guid>());
 
+    [Then("the history is named {string}")]
+    public void ThenTheHistoryIsNamed(string name) => Assert.Equal(name, History["name"]!.GetValue<string>());
+
     [Then("the history says when it was deleted")]
     public void ThenTheHistorySaysWhenItWasDeleted() => Assert.NotNull(History["deletedAt"]);
 

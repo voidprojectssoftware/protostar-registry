@@ -15,8 +15,9 @@ namespace Protostar.Registry.Api.Common;
 /// version is the rename: its change is <see cref="VersionChange.Renamed"/>. A delete removes the versions and their content,
 /// so a deleted item's history is what its tombstones kept: each version's number and content hash, with no push time, machine
 /// or content, the renames read from the tombstones of its old names (which keep its id), and the delete as an event on the
-/// last. What tombstones do not keep is not listed: a name taken again by another item forgets its tombstone, and with it that
-/// step of the rename chain.
+/// last. An old name of an item renamed and then deleted reads as that item's history, under the name it was deleted under
+/// (registry#226). What tombstones do not keep is not listed: a name taken again by another item forgets its tombstone, and with
+/// it that step of the rename chain.
 /// </para>
 /// </remarks>
 public static class VersionHistory

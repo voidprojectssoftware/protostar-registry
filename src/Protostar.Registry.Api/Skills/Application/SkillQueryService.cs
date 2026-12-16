@@ -225,22 +225,32 @@ public sealed class SkillQueryService
             return new ItemHistory(id, name, projectId, Deleted: false, entries, await ItemHistory.MachineNamesAsync(_db, creatorId, entries, cancellationToken));
         }
 
-        var deleted = await tombstones.Where(t => t.Name == name && t.RenamedTo == null)
+        var asked = await tombstones.Where(t => t.Name == name && t.RenamedTo == null)
             .Select(t => new { t.SkillId, t.Name, t.LastVersion, t.RemovedAt, t.Versions })
             .FirstOrDefaultAsync(cancellationToken);
-        if (deleted is null)
+        if (asked is null)
             return null;
 
-        // The tombstones of its old names keep its id. Only those removed before this one: a name asked for can be an old name of an
-        // item deleted later under another, and the tombstones of its later names keep the same id.
+        // The name asked for can be an old name of an item renamed and then deleted under a later one: the delete cleared the old
+        // name's RenamedTo, so its tombstone reads like a delete, but it keeps the item's id. The item's history is the one deleted
+        // under its last name, the latest tombstone with that id, which says what the old name became (registry#226). A name the
+        // item was deleted under, or that has no id, is its own.
+        var deleted = asked.SkillId is { } askedId
+            ? await tombstones.Where(t => t.SkillId == askedId && t.RenamedTo == null && t.RemovedAt >= asked.RemovedAt)
+                .OrderByDescending(t => t.RemovedAt)
+                .Select(t => new { t.SkillId, t.Name, t.LastVersion, t.RemovedAt, t.Versions })
+                .FirstAsync(cancellationToken)
+            : asked;
+
+        // The tombstones of its old names keep its id: those removed before the one it was deleted under.
         var oldNames = deleted.SkillId is { } deletedId
-            ? await tombstones.Where(t => t.SkillId == deletedId && t.Name != name && t.RemovedAt < deleted.RemovedAt)
+            ? await tombstones.Where(t => t.SkillId == deletedId && t.Name != deleted.Name && t.RemovedAt < deleted.RemovedAt)
                 .Select(t => new RemovedName(t.Name, t.LastVersion, t.RemovedAt, t.StoredVersion))
                 .ToListAsync(cancellationToken)
             : [];
         var kept = VersionHistory.OfDeleted(
             new RemovedName(deleted.Name, deleted.LastVersion, deleted.RemovedAt), deleted.Versions.Select(v => (v.Number, v.ContentHash)), oldNames);
-        return new ItemHistory(deleted.SkillId, name, projectId, Deleted: true, kept, new Dictionary<Guid, string>(), deleted.RemovedAt);
+        return new ItemHistory(deleted.SkillId, deleted.Name, projectId, Deleted: true, kept, new Dictionary<Guid, string>(), deleted.RemovedAt);
     }
 
     /// <summary>The caller's skill with id <paramref name="id"/>, described by its current version, and one version's files when asked for.</summary>

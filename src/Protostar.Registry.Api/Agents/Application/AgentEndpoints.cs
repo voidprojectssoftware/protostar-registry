@@ -183,7 +183,9 @@ public static class AgentEndpoints
                 "with `contentAvailable` can be downloaded by its number. For a name deleted and not taken since, `deleted` is true, " +
                 "`deletedAt` says when, and the versions are what the registry kept: each version's number and content hash with no " +
                 "time, machine or content. Renames are read from the names remembered in `removed`, so a name another agent has taken " +
-                "since is no longer listed. 404 when the caller has no agent of that name and never deleted one.")
+                "since is no longer listed. An old name of a agent renamed and then deleted answers that agent's history, with `name` " +
+                "the name it was deleted under (registry#226); an old name of a live agent answers 404. 404 when the caller has no " +
+                "agent of that name and never deleted one.")
             .Produces<VersionHistoryResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
