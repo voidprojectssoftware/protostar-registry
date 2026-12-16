@@ -224,7 +224,9 @@ public sealed class RegistryScenario
     }
 
     /// <summary>An HTTP client with no credentials.</summary>
-    public HttpClient CreateAnonymousClient() => CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = BaseAddress });
+    /// <param name="allowAutoRedirect">Follow redirects; <c>false</c> to read a redirect's <c>Location</c>.</param>
+    public HttpClient CreateAnonymousClient(bool allowAutoRedirect = true) =>
+        CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = BaseAddress, AllowAutoRedirect = allowAutoRedirect });
 
     /// <summary>Signs <paramref name="login"/> in through the OAuth flow the CLI uses and returns them with their access token.</summary>
     public async Task<RegistryUser> SignInAsync(string login)
