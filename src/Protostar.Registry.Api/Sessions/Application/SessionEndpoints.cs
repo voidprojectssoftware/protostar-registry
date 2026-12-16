@@ -128,6 +128,7 @@ public static class SessionEndpoints
 
     public static void MapSessionEndpoints(this WebApplication app)
     {
+        var limits = app.UploadLimits();
         var v1 = app.MapGroup("/v1").RequireAuthorization(SkillEndpoints.Policy).DisableAntiforgery();
 
         var machines = v1.MapGroup("/machines").WithTags(ApiTags.Machines);
@@ -222,7 +223,9 @@ public static class SessionEndpoints
             .WithName("AppendTranscriptContent")
             .WithSummary("Append a chunk to a transcript")
             .WithDescription(AppendDescription)
-            .WithMetadata(new RequestSizeLimitAttribute(Transcript.MaxChunkBytes + (1024 * 1024)))
+            // The chunk as sent (UploadLimits:TranscriptChunkBytes); the server allows 1 MiB past it so a chunked body over the limit
+            // gets the service's own refusal.
+            .WithUploadLimit(limits.TranscriptChunkBytes, problemType: null, "a transcript chunk", slack: 1024 * 1024)
             .Accepts<byte[]>("application/octet-stream")
             .Produces<TranscriptPositionResponse>()
             .WithResponseDescription(StatusCodes.Status200OK, "The chunk was stored. The body is the new position.")

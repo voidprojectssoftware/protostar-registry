@@ -30,13 +30,6 @@ public static class SkillEndpoints
     /// <summary>The authorization policy these endpoints require: a valid registry access token.</summary>
     public const string Policy = "registry-api";
 
-    // Coarse request-body ceilings, set as endpoint metadata so Kestrel rejects an over-limit body before
-    // buffering: a guard in front of the per-skill SkillSizePolicy. The single upload holds one skill plus
-    // multipart framing; the bulk upload holds several and is raised above Kestrel's 30 MB default. Both
-    // stay under the ~128 MB multipart length limit, so this body-size limit is the binding constraint.
-    private const long SingleUploadMaxBytes = SkillSizePolicy.MaxVersionBytes + (1L * 1024 * 1024);
-    private const long BulkUploadMaxBytes = 100L * 1024 * 1024;
-
     // The routes that name one skill by name predate ADR 0009, under which one resource is /v1/<resources>/{id}.
     private const string ByNameDeprecation =
         "One skill is addressed by its id (ADR 0009): `GET /v1/skills/{id}` (with `content=true` for its files), " +
@@ -56,6 +49,12 @@ public static class SkillEndpoints
             .RequireAuthorization(Policy)
             .DisableAntiforgery()
             .WithTags(ApiTags.Skills);
+
+        // Coarse request-body ceilings (UploadLimits, registry#254), refused before the body is read: a guard in front of the
+        // per-skill SkillSizePolicy. The single upload holds one skill plus multipart framing (21 MiB by default); the bulk
+        // upload holds several (100 MiB by default, above Kestrel's 30 MB). Both stay under the ~128 MB multipart length
+        // limit, so this body-size limit is the binding constraint.
+        var limits = app.UploadLimits();
 
         group.MapPost("", PushOneAsync)
             .WithName("PushSkill")
@@ -82,7 +81,7 @@ public static class SkillEndpoints
                 "removed skill's, so no copy of the removed skill matches it. An optional `machineId` field names the machine the " +
                 "push comes from (for a project skill the `project` field's machine stands in when it is absent); it is kept on a " +
                 "new version so that a session's skills credit a version pushed just after a use only when that session's machine pushed it.")
-            .WithMetadata(new RequestSizeLimitAttribute(SingleUploadMaxBytes))
+            .WithUploadLimit(limits.SkillRequestBytes, problemType: null, "a skill push")
             .Produces<SkillPushResponse>(StatusCodes.Status201Created)
             .Produces<SkillPushResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -100,7 +99,7 @@ public static class SkillEndpoints
                 "first segment, which also names the skill when its SKILL.md omits one. Every skill is pushed " +
                 "as a global skill, with no base version. An optional `machineId` field names the machine the push comes from, as for " +
                 "a single push. Returns one result per skill; one bad skill does not fail the others.")
-            .WithMetadata(new RequestSizeLimitAttribute(BulkUploadMaxBytes))
+            .WithUploadLimit(limits.SkillBulkRequestBytes, problemType: null, "a bulk skill push")
             .Produces<SkillBulkPushResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

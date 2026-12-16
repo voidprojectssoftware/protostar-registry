@@ -13,9 +13,6 @@ public static class ConfigurationEndpoints
 {
     private const string DefaultHarness = SnapshotService.DefaultHarness;
 
-    // The largest document, its files as base64 (4/3 of their bytes), and the JSON around them.
-    private const long UploadMaxBytes = (ConfigurationSizePolicy.MaxDocumentBytes * 4 / 3) + (1024 * 1024);
-
     private static readonly string PushDescription =
         $$"""
         Stores a version of the caller's named configuration `name`: a harness setup that belongs to no machine. Send either
@@ -42,11 +39,14 @@ public static class ConfigurationEndpoints
             .RequireAuthorization(SkillEndpoints.Policy)
             .WithTags(ApiTags.Configurations);
 
+        // The largest document, its files as base64 (4/3 of their bytes), and the JSON around them (UploadLimits, registry#254).
+        var limits = app.UploadLimits();
+
         group.MapPost("", PushAsync)
             .WithName("PushConfiguration")
             .WithSummary("Create or version a named configuration")
             .WithDescription(PushDescription)
-            .WithMetadata(new RequestSizeLimitAttribute(UploadMaxBytes))
+            .WithUploadLimit(limits.ConfigurationRequestBytes, ConfigurationProblemTypes.TooLarge, "a configuration document")
             .Produces<ConfigurationPushResponse>(StatusCodes.Status201Created)
             .Produces<ConfigurationPushResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)

@@ -7,7 +7,8 @@ Feature: The registry says which features it serves
   is added in the change that ships its feature and never removed within v1. The first scenario pins the list, so a
   name cannot appear or vanish unnoticed; the outline uses each feature, so a name cannot stay listed after its
   feature is gone. The registry here has an OTLP/HTTP endpoint (the run's collector), because
-  otlp-relay is listed only when it does.
+  otlp-relay is listed only when it does. The check of meta-limits reads every limit the meta serves, the upload limits
+  (registry#254) included, at their defaults; UploadLimits.feature lowers them.
 
   Scenario: The meta lists every capability this registry serves
     Given a running registry that relays telemetry to the collector

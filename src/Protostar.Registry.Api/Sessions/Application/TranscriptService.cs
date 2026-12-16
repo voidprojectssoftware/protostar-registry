@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Buffers;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
@@ -26,11 +27,13 @@ public sealed class TranscriptService
     private readonly IDomainEventDispatcher _events;
     private readonly CompactionQueue _compaction;
     private readonly ILogger<TranscriptService> _logger;
+    private readonly int _maxSentChunkBytes;
 
     public TranscriptService(
         RegistryDbContext db, IBlobStore blobs, TranscriptProjects projects, IDomainEventDispatcher events, CompactionQueue compaction,
-        ILogger<TranscriptService> logger)
+        ILogger<TranscriptService> logger, IOptions<UploadLimitOptions> uploads)
     {
+        _maxSentChunkBytes = uploads.Value.TranscriptChunkBytes;
         _db = db;
         _blobs = blobs;
         _projects = projects;
@@ -249,7 +252,7 @@ public sealed class TranscriptService
         byte[] stored;
         try
         {
-            (raw, stored) = await ReadChunkAsync(body, bodyEncoding, cancellationToken);
+            (raw, stored) = await ReadChunkAsync(body, bodyEncoding, _maxSentChunkBytes, cancellationToken);
         }
         catch (InvalidDataException ex)
         {
@@ -257,7 +260,9 @@ public sealed class TranscriptService
         }
         catch (ChunkTooLargeException)
         {
-            return TranscriptResult<Transcript>.TooLarge($"A chunk may hold at most {Transcript.MaxChunkBytes} bytes uncompressed.");
+            return TranscriptResult<Transcript>.TooLarge(_maxSentChunkBytes < Transcript.MaxChunkBytes
+                ? $"A chunk may be at most {_maxSentChunkBytes} bytes as sent and {Transcript.MaxChunkBytes} bytes uncompressed."
+                : $"A chunk may hold at most {Transcript.MaxChunkBytes} bytes uncompressed.");
         }
 
         if (expectedSha256 is not null &&
@@ -1170,13 +1175,14 @@ public sealed class TranscriptService
         }
     }
 
-    // Reads the body into memory, enforcing the chunk cap on the uncompressed size (so a small compressed body cannot
-    // expand without limit), and returns the raw bytes plus the zstd bytes to store: a zstd body as it came, anything
+    // Reads the body into memory, enforcing maxSentBytes on the body as sent and the chunk cap on the uncompressed size (so a
+    // small compressed body cannot expand without limit), and returns the raw bytes plus the zstd bytes to store: a zstd body as it came, anything
     // else compressed here.
-    private static async Task<(byte[] Raw, byte[] Stored)> ReadChunkAsync(Stream body, ChunkEncoding? encoding, CancellationToken cancellationToken)
+    private static async Task<(byte[] Raw, byte[] Stored)> ReadChunkAsync(
+        Stream body, ChunkEncoding? encoding, int maxSentBytes, CancellationToken cancellationToken)
     {
         using var received = new MemoryStream();
-        await ChunkCodec.CopyLimitedAsync(body, received, Transcript.MaxChunkBytes, cancellationToken);
+        await ChunkCodec.CopyLimitedAsync(body, received, maxSentBytes, cancellationToken);
         if (encoding is null)
         {
             var raw = received.ToArray();
