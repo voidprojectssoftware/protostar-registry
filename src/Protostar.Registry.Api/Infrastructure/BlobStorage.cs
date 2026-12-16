@@ -112,7 +112,7 @@ public static class ObjectStoreProviders
 /// <summary>Which object store holds blobs, and where it is (configuration section <c>ObjectStore</c>).</summary>
 /// <remarks>
 /// <see cref="Provider"/> picks the adapter. <see cref="ServiceUrl"/>, <see cref="Region"/>, <see cref="AccessKey"/>,
-/// <see cref="SecretKey"/> and <see cref="Bucket"/> are for <c>s3</c>; <see cref="Root"/> is for <c>filesystem</c>. The orphan
+/// <see cref="SecretKey"/>, <see cref="Bucket"/>, <see cref="ForcePathStyle"/> and <see cref="CreateBucket"/> are for <c>s3</c>; <see cref="Root"/> is for <c>filesystem</c>. The orphan
 /// sweep settings apply to both.
 /// </remarks>
 public sealed class ObjectStoreOptions
@@ -131,12 +131,45 @@ public sealed class ObjectStoreOptions
 
     public string Region { get; set; } = "us-east-1";
 
-    public string AccessKey { get; set; } = default!;
+    /// <summary>The access key id for the <c>s3</c> provider. Empty means the AWS SDK's default credential chain.</summary>
+    /// <remarks>
+    /// Set it with <see cref="SecretKey"/> for a store with static keys (RustFS and friends). Leave both empty to take
+    /// credentials from the environment the way any AWS SDK does: an execution or instance role, <c>AWS_*</c> variables,
+    /// or a profile. Setting one without the other is refused at startup (<see cref="S3CredentialsAreWhole"/>).
+    /// </remarks>
+    public string? AccessKey { get; set; }
 
-    public string SecretKey { get; set; } = default!;
+    /// <summary>The secret access key that goes with <see cref="AccessKey"/>. Empty means the AWS SDK's default credential chain.</summary>
+    public string? SecretKey { get; set; }
 
-    /// <summary>The bucket transcript content is stored in, for the <c>s3</c> provider. Created on first use if missing.</summary>
+    /// <summary>The bucket transcript content is stored in, for the <c>s3</c> provider. Created on first use if missing and <see cref="CreateBucket"/> is true.</summary>
     public string Bucket { get; set; } = "protostar-registry";
+
+    /// <summary>Whether the <c>s3</c> provider addresses the bucket in the path (<c>host/bucket/key</c>) rather than the host name. Default true.</summary>
+    /// <remarks>
+    /// Path style is what RustFS, MinIO, Garage and other self-hosted stores expect. On AWS S3 set it to false:
+    /// virtual-hosted style is AWS's default and the one it keeps supporting.
+    /// </remarks>
+    public bool ForcePathStyle { get; set; } = true;
+
+    /// <summary>Whether the <c>s3</c> provider creates <see cref="Bucket"/> on first use. Default true.</summary>
+    /// <remarks>
+    /// When false the store calls only object operations (put, get, list and delete objects) and never a bucket-level
+    /// one, so it runs under a least-privilege role on a bucket something else owns, such as Terraform. The bucket
+    /// must then exist before the registry stores anything.
+    /// </remarks>
+    public bool CreateBucket { get; set; } = true;
+
+    /// <summary>The refusal for an <c>s3</c> provider with only one of <see cref="AccessKey"/> and <see cref="SecretKey"/>.</summary>
+    public const string HalfCredentialsMessage =
+        "ObjectStore:AccessKey and ObjectStore:SecretKey go together: set both for static keys, or neither for the AWS SDK's default credential chain.";
+
+    /// <summary>Whether the <c>s3</c> credentials are both set or both empty, which is all the startup check asks of them.</summary>
+    public static bool S3CredentialsAreWhole(ObjectStoreOptions options) =>
+        string.IsNullOrWhiteSpace(options.AccessKey) == string.IsNullOrWhiteSpace(options.SecretKey);
+
+    /// <summary>Whether static keys are configured, as opposed to the AWS SDK's default credential chain.</summary>
+    public bool HasStaticKeys => !string.IsNullOrWhiteSpace(AccessKey) && !string.IsNullOrWhiteSpace(SecretKey);
 
     /// <summary>Whether this instance sweeps orphaned transcript chunk blobs in the background. Default true.</summary>
     /// <remarks>
@@ -171,8 +204,10 @@ public sealed class ObjectStoreOptions
 
 /// <summary><see cref="IBlobStore"/> over any S3-compatible object store (AWS S3, Cloudflare R2, RustFS, Garage, SeaweedFS).</summary>
 /// <remarks>
-/// Uses path-style addressing and sends checksums only when the operation requires them, which is what
-/// S3-compatible servers other than AWS expect. The bucket is created on first use if it does not exist.
+/// Sends checksums only when the operation requires them, which is what S3-compatible servers other than AWS expect.
+/// Path-style addressing, static keys and creating the bucket on first use are the defaults, for self-hosted stores;
+/// with <see cref="ObjectStoreOptions.ForcePathStyle"/> and <see cref="ObjectStoreOptions.CreateBucket"/> off and no keys
+/// it runs on AWS under a role that may only read and write objects (ADR 0015).
 /// The <c>s3</c> provider and the default (ADR 0013). Only <see cref="TracedBlobStore"/> calls it (<see cref="ObjectStoreRegistration.AddObjectStore"/>), so every call is a span.
 /// </remarks>
 public sealed class S3BlobStore : IBlobStore, IDisposable
@@ -187,7 +222,7 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
         var o = options.Value;
         var config = new AmazonS3Config
         {
-            ForcePathStyle = true,
+            ForcePathStyle = o.ForcePathStyle,
             AuthenticationRegion = o.Region,
             RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
             ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
@@ -197,8 +232,12 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
         else
             config.RegionEndpoint = Amazon.RegionEndpoint.GetBySystemName(o.Region);
 
-        _s3 = new AmazonS3Client(new BasicAWSCredentials(o.AccessKey, o.SecretKey), config);
+        // No keys: the SDK's default credential chain (a Lambda or instance role, AWS_* variables, a profile).
+        _s3 = o.HasStaticKeys
+            ? new AmazonS3Client(new BasicAWSCredentials(o.AccessKey, o.SecretKey), config)
+            : new AmazonS3Client(config);
         _bucket = o.Bucket;
+        _bucketReady = !o.CreateBucket;
     }
 
     /// <inheritdoc />
@@ -250,6 +289,7 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
         _bucketGate.Dispose();
     }
 
+    /// <summary>Creates the bucket once per instance if it is missing; does nothing when <see cref="ObjectStoreOptions.CreateBucket"/> is false.</summary>
     private async Task EnsureBucketAsync(CancellationToken cancellationToken)
     {
         if (_bucketReady)

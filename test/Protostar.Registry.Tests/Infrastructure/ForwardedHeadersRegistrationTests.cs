@@ -36,6 +36,22 @@ public sealed class ForwardedHeadersRegistrationTests
             options.ForwardedHeaders);
     }
 
+    [Fact]
+    public void With_a_public_origin_only_the_client_address_is_forwarded()
+    {
+        var options = Configure(("PublicOrigin", "https://registry.example.com"));
+
+        Assert.Equal(Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor, options.ForwardedHeaders);
+    }
+
+    [Fact]
+    public void A_public_origin_that_is_not_an_origin_stops_startup()
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => Configure(("PublicOrigin", "https://registry.example.com/path")));
+
+        Assert.Contains("PublicOrigin", error.Message);
+    }
+
     [Theory]
     [InlineData("ForwardedHeaders:KnownProxies", "proxy-vm")]
     [InlineData("ForwardedHeaders:KnownNetworks", "172.16.0.0")]

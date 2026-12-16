@@ -62,10 +62,12 @@ Transcript content lives in an S3-compatible object store (`s3`, the default) or
 | `ObjectStore__Provider` | no (default `s3`) | `s3` for any S3-compatible store, or `filesystem` for a folder. Any other value refuses to start. | `filesystem` |
 | `ObjectStore__Root` | for `filesystem` | The folder blobs are stored in. The image makes `/var/lib/protostar-registry/blobs` writable by its user; mount a volume there. It must belong to this database alone, as a bucket must, and every registry host must see the same folder. The registry refuses to start on a folder it did not write to, such as an unmounted volume ([object store](../self-hosting/object-store.md#if-the-registry-refuses-to-start-on-its-folder)). | `/var/lib/protostar-registry/blobs` |
 | `ObjectStore__ServiceUrl` | for `s3`, unless AWS S3 | The store's base URL. Empty means AWS S3 itself, chosen by `ObjectStore__Region`. | `http://objectstore:9000` |
-| `ObjectStore__AccessKey` | for `s3` | Access key. For RustFS, the `RUSTFS_ACCESS_KEY` it was started with. | 24 random characters |
-| `ObjectStore__SecretKey` | for `s3` | Secret key. For RustFS, `RUSTFS_SECRET_KEY`. | 48 random characters |
-| `ObjectStore__Bucket` | no (default `protostar-registry`) | `s3` only. Bucket for transcript content. Created on first use if missing. It must belong to this database alone (the orphan sweep deletes blobs this database does not reference). | `protostar-registry` |
-| `ObjectStore__Region` | no (default `us-east-1`) | `s3` only. Signing region. Irrelevant to RustFS. | `us-east-1` |
+| `ObjectStore__AccessKey` | for `s3` with static keys | Access key. For RustFS, the `RUSTFS_ACCESS_KEY` it was started with. Leave it and `ObjectStore__SecretKey` both empty to use the AWS SDK's default credential chain (an AWS role, `AWS_*` variables, a profile). One without the other refuses to start. | 24 random characters |
+| `ObjectStore__SecretKey` | for `s3` with static keys | Secret key. For RustFS, `RUSTFS_SECRET_KEY`. Set with `ObjectStore__AccessKey`, or neither. | 48 random characters |
+| `ObjectStore__Bucket` | no (default `protostar-registry`) | `s3` only. Bucket for transcript content. Created on first use if missing, unless `ObjectStore__CreateBucket` is `false`. It must belong to this database alone (the orphan sweep deletes blobs this database does not reference). | `protostar-registry` |
+| `ObjectStore__CreateBucket` | no (default `true`) | `s3` only. Whether the registry creates its bucket on first use. `false` for a bucket something else owns: the registry then makes only object calls (put, get, list and delete objects), so a role with `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and `s3:ListBucket` is enough, and the bucket must exist before it starts. | `false` on AWS |
+| `ObjectStore__ForcePathStyle` | no (default `true`) | `s3` only. Whether the bucket goes in the path (`host/bucket/key`), as RustFS and other self-hosted stores expect. `false` on AWS S3, whose default is the bucket in the host name. | `false` on AWS |
+| `ObjectStore__Region` | no (default `us-east-1`) | `s3` only. Signing region, and with no `ObjectStore__ServiceUrl` the AWS region the bucket is in. Irrelevant to RustFS. | `us-east-1` |
 | `ObjectStore__OrphanSweepEnabled` | no (default `true`) | Whether this instance sweeps orphaned transcript chunks. Leave on. | `true` |
 | `ObjectStore__OrphanSweepInterval` | no (default `06:00:00`) | How often the sweep runs. | `06:00:00` |
 | `ObjectStore__OrphanSweepGrace` | no (default `1.00:00:00`) | How old an unreferenced blob must be before it is deleted. | `1.00:00:00` |
@@ -114,7 +116,8 @@ https://<public host>/signin-github
 
 The path is the GitHub handler's default `CallbackPath` (`GitHubAuthenticationDefaults.CallbackPath` in
 `AspNet.Security.OAuth.GitHub`; the registry does not override it, see `SignInRegistration`). The handler builds
-the full URL from the request's scheme and host, which are the public ones once forwarded headers apply (below).
+the full URL from the request's scheme and host, which are the public ones once forwarded headers apply (below), or
+`PublicOrigin` when it is set.
 Use a separate OAuth app from the development one, whose callback is `https://localhost:7443/signin-github`.
 
 ### Token signing and encryption keys
@@ -125,11 +128,13 @@ Use a separate OAuth app from the development one, whose callback is `https://lo
 | `OpenIddict__SigningCertificate__Password` | yes (unless the PFX has none) | Its password. | from `passwords.env` |
 | `OpenIddict__EncryptionCertificate__Path` | yes | PFX file with the key that encrypts authorization codes and refresh tokens. | `/token-certs/encryption.pfx` |
 | `OpenIddict__EncryptionCertificate__Password` | yes (unless the PFX has none) | Its password. | from `passwords.env` |
+| `OpenIddict__SigningCertificate__Base64`, `OpenIddict__EncryptionCertificate__Base64` | instead of `__Path`, on hosts with no volume | The PFX file's bytes in base64, for a host that reads secrets into configuration (AWS Lambda from Secrets Manager, ADR 0015). Set `__Path` or `__Base64` for each certificate, not both; the two certificates may use different ones. | `base64 -w0 signing.pfx` |
 | `OpenIddict__Issuer` | no, recommended | Pins the OIDC issuer instead of deriving it from each request. Set it to the public origin. | `https://registry.example.com` |
 
-Without both certificate paths a non-Development registry exits at startup with a message naming these
-variables. A missing file, wrong password, or certificate without its private key also stops it, naming the
-setting. It never falls back to development keys.
+Without both certificates a non-Development registry exits at startup with a message naming these
+variables. A missing file, a value that is not base64, a wrong password, a certificate without its private key, or a
+certificate given both as a file and as base64 also stops it, naming the setting. A base64 value is never written to
+a message or a log. It never falls back to development keys.
 
 ### Reverse proxy
 
@@ -138,7 +143,10 @@ setting. It never falls back to development keys.
 | `ForwardedHeaders__KnownProxies` | yes behind a proxy (this or the next) | Comma-separated IP addresses of the proxy, as the API sees the connection. | `192.0.2.10` |
 | `ForwardedHeaders__KnownNetworks` | alternative to the above | Comma-separated CIDR ranges whose members are trusted as proxies. Prefer exact addresses. | `192.0.2.0/28` |
 
-An entry that is not an address or range stops startup. Loopback is always trusted.
+| `PublicOrigin` | no; yes when the proxy connects from loopback and passes client headers through (the Lambda Web Adapter) | The origin the registry names itself by: scheme, host and optional port, nothing else. Every request carries it before anything else runs, and `X-Forwarded-Proto` and `X-Forwarded-Host` are no longer read. | `https://registry.example.com` |
+
+An entry that is not an address or range stops startup. Loopback is always trusted. A `PublicOrigin` with a path,
+query, fragment, user name or a scheme other than `http` or `https` stops startup too.
 
 ### Optional
 
@@ -158,6 +166,10 @@ environment variable, because:
   logs and shell history. A 3 KB base64 blob is also awkward in a `.env` file. The password alone in the
   environment is low value without the file.
 - A read-only bind mount works the same with Docker secrets or any secret manager that writes files.
+
+The exception is a host with no volume at all. On AWS Lambda (ADR 0015) the certificates come from Secrets Manager
+through the configuration provider as `OpenIddict__*__Base64`, never as plain function environment variables (the 4 KB
+limit on all of a function's variables cannot hold two of them anyway).
 
 Generate them once per deployment:
 
@@ -194,6 +206,27 @@ request as the proxy received it:
 
 Then the discovery document, the issuer, the GitHub callback and all redirects use `https://<public host>`.
 Setting `OpenIddict__Issuer` as well pins the issuer even for a request that reaches the API another way.
+
+### One configured public origin
+
+Forwarded headers are believed from loopback as well as from the known proxies. That is safe when nothing but the
+proxy can reach the API from loopback and the proxy sets the headers itself. It is not when the thing on loopback
+relays what the client sent, as the Lambda Web Adapter does behind CloudFront: a client could then send
+`X-Forwarded-Host: attacker.example` and the registry would name that host in its issuer, its GitHub callback and its
+MCP metadata. Set `PublicOrigin` to the public origin in that case, and wherever the origin is known in advance:
+
+```
+PublicOrigin=https://registry.example.com
+```
+
+With it set, the registry puts that scheme and host on every request first, reads only `X-Forwarded-For` (for the
+client address), and pins the issuer to `https://registry.example.com/` (unless `OpenIddict__Issuer` pins it to
+something else). The GitHub callback, the OpenID configuration and its endpoints, the MCP resource identifier and its
+protected resource metadata, the MCP origin check and the OpenAPI security scheme then all use it, whatever a request
+claims. The GitHub OAuth app's callback is `<PublicOrigin>/signin-github`.
+
+Unset, nothing changes: the origin comes from each request as above, and a Development stack on
+`https://localhost:7443` needs no setting.
 
 The CLI's sign-in keeps working through the proxy: the `protostar-cli` client is a public client with loopback
 redirect URIs (`http://127.0.0.1/callback`, `http://localhost/callback`, any port, RFC 8252). The browser is
