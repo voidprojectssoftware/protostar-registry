@@ -102,3 +102,5 @@ does not.
 These pages are the short way through. [Running the registry in production](../deploy/production.md) is the
 full reference: every environment variable, the token keys, the reverse proxy, migrations and what data must
 persist.
+[Running the registry on AWS Lambda](../deploy/aws-lambda.md) gives the settings for the hosted shape: AWS Lambda
+behind CloudFront, with Aurora PostgreSQL and S3.
