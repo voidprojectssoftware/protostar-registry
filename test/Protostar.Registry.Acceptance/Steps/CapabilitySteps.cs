@@ -98,6 +98,7 @@ public sealed class CapabilitySteps
             ["version-events"] = UseVersionEventsAsync,
             ["mcp-machine"] = UseMcpMachineAsync,
             ["name-lookup-project-rule"] = UseNameLookupProjectRuleAsync,
+            ["secret-patterns"] = UseSecretPatternsAsync,
         };
     }
 
@@ -847,6 +848,39 @@ public sealed class CapabilitySteps
 
         var file = (await user.GetJsonAsync($"/v1/memory/{projectId}"))["files"]!.AsArray().Single(f => f!["path"]!.GetValue<string>() == "notes.md")!;
         Assert.Equal(machineId, file["versions"]![0]!["machineId"]!.GetValue<Guid>());
+    }
+
+    // The served patterns compile as they say, run in order, and name a GitHub token in a value as the registry's own check
+    // would; a second read gives the same version.
+    private static async Task UseSecretPatternsAsync(RegistryUser user)
+    {
+        var served = await user.GetJsonAsync("/v1/secret-patterns");
+        var version = served["version"]!.GetValue<string>();
+        Assert.False(string.IsNullOrEmpty(version));
+        Assert.True(served["matchTimeoutMilliseconds"]!.GetValue<int>() > 0);
+
+        var text = "token for ci: ghp_" + new string('a', 36);
+        var found = new List<string>();
+        foreach (var pattern in served["patterns"]!.AsArray())
+        {
+            var options = pattern!["options"]!.AsArray().Aggregate(System.Text.RegularExpressions.RegexOptions.None,
+                (all, o) => all | Enum.Parse<System.Text.RegularExpressions.RegexOptions>(o!.GetValue<string>()));
+            var regex = new System.Text.RegularExpressions.Regex(pattern["regex"]!.GetValue<string>(), options);
+            var type = pattern["type"]!.GetValue<string>();
+            var group = pattern["secretGroup"]?.GetValue<string>();
+            var marker = $"[redacted:{type}]";
+            var replaced = group is null
+                ? regex.Replace(text, marker)
+                : regex.Replace(text, m => m.Value[..(m.Groups[group].Index - m.Index)] + marker + m.Value[(m.Groups[group].Index - m.Index + m.Groups[group].Length)..]);
+            if (replaced != text)
+            {
+                found.Add(type);
+                text = replaced;
+            }
+        }
+
+        Assert.Equal(new[] { "github-token" }, found);
+        Assert.Equal(version, (await user.GetJsonAsync("/v1/secret-patterns"))["version"]!.GetValue<string>());
     }
 
     // An MCP client with no token signs in with the browser as protostar-mcp and reads a session; its token is for /mcp only.
