@@ -189,8 +189,7 @@ public static class OtlpResourceStamp
             {
                 if (!TryReadKey(resource.Slice(payloadStart, payloadLength), out var keyStart, out var keyLength))
                     return false;
-                var key = resource.Slice(payloadStart + keyStart, keyLength);
-                if (keys.Any(k => key.SequenceEqual(k)))
+                if (IsStamped(resource.Slice(payloadStart + keyStart, keyLength), keys))
                     continue;
             }
 
@@ -198,6 +197,17 @@ public static class OtlpResourceStamp
         }
 
         return true;
+    }
+
+    private static bool IsStamped(ReadOnlySpan<byte> key, List<byte[]> keys)
+    {
+        foreach (var stamped in keys)
+        {
+            if (key.SequenceEqual(stamped))
+                return true;
+        }
+
+        return false;
     }
 
     // The key of a KeyValue (field 1), the last one when it is repeated, as protobuf takes it; an empty key when it has none.
