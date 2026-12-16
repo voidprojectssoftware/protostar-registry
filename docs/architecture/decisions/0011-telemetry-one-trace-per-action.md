@@ -100,7 +100,7 @@ the value is and why it is safe:
 
 | Attribute | Value | Where |
 |---|---|---|
-| `protostar.resource.kind` | `skill`, `agent`, `memory`, `session`, `project`, `cluster`, `snapshot`, `machine`, `access-token`, `configuration`, `client-consent`, `sync-state`, `search` | service spans, CLI steps |
+| `protostar.resource.kind` | `skill`, `agent`, `memory`, `session`, `project`, `cluster`, `snapshot`, `machine`, `access-token`, `configuration`, `client-consent`, `sync-state`, `search`, `telemetry` | service spans, CLI steps |
 | `protostar.resource.name` | the resource's name or relative path as the user named it (`code-review`, `notes/deploy.md`) | when one resource is acted on |
 | `protostar.resource.id` | the resource's Guid | when known |
 | `protostar.resource.version` | version number | pushes, reads of a version |
@@ -110,6 +110,8 @@ the value is and why it is safe:
 | `protostar.outcome` | low-cardinality result: `ok`, `created`, `unchanged`, `refused`, `skipped`, `failed` | every service span and CLI root |
 | `protostar.refusal` | the problem type's slug (`stale-base`, `name-taken`) when `outcome` is `refused` | refusals |
 | `protostar.item.count`, `protostar.bytes` | counts and sizes | batches, uploads |
+| `protostar.telemetry.signal` | `traces` or `logs` | the OTLP relay's spans and drop counter (11.10) |
+| `protostar.telemetry.drop_reason` | `queue-full` or `upstream-refused`, `upstream-failed` | the OTLP relay's drop counter (11.10) |
 
 **Never in an attribute, event, log property or log message:** file contents, transcript or memory text, search
 query text, skill or agent bodies, configuration values, tokens of any kind, secret values, authorization headers,
@@ -317,6 +319,12 @@ Each issue carries its own "Watch out for" list.
    other users would forward their names and ids into the operator's backend. Recommend every signed-in user, with the
    relay stamping `protostar.owner.id` on each resource so the operator can tell them apart, a size limit per request
    and a rate limit per token, and a sentence in the self-hosting docs saying so. Read-only tokens may send.
+   Built as recommended in 11.10 (registry#175): every signed-in user, the restriction one expression
+   (`TelemetryRelayService.MaySend`). The relay stamps the caller by rewriting the request's `Resource` at the protobuf
+   wire level (and in the JSON form), not by forwarding the bytes unmodified with the caller in a header for the collector
+   to map: a header needs every operator's collector configured to map it, and one that is not would trust whatever the
+   client put in its resource. The rewrite reads three levels (`ResourceSpans`/`ResourceLogs`, `Resource`, its attribute
+   keys) and copies every other byte, so it needs no vendored `.proto` files and passes fields it does not know through.
 
 ## Consequences
 

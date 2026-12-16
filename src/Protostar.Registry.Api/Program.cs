@@ -15,6 +15,7 @@ using Protostar.Registry.Api.Search;
 using Protostar.Registry.Api.Sessions;
 using Protostar.Registry.Api.Skills;
 using Protostar.Registry.Api.Sync;
+using Protostar.Registry.Api.Telemetry;
 using Scalar.AspNetCore;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
@@ -248,6 +249,17 @@ if (!builder.Environment.IsEnvironment("Testing") &&
 }
 
 // Enums travel as camelCase strings ("session", not 0) in bodies, and bind from either form in queries.
+// The OTLP relay (registry#175): a signed-in client's telemetry, forwarded to this registry's own OTLP/HTTP endpoint by one
+// background forwarder through a bounded queue. Offered only when OTEL_EXPORTER_OTLP_ENDPOINT is set with an http/* protocol.
+builder.Services.AddOptions<TelemetryRelayOptions>()
+    .Bind(builder.Configuration.GetSection(TelemetryRelayOptions.Section))
+    .Validate(o => o.MaxRequestBytes > 0 && o.RequestsPerMinute > 0 && o.QueueCapacity > 0 && o.ForwardTimeout > TimeSpan.Zero,
+        "TelemetryRelay:MaxRequestBytes, RequestsPerMinute, QueueCapacity and ForwardTimeout must be positive.")
+    .ValidateOnStart();
+builder.Services.AddSingleton<TelemetryRelay>();
+builder.Services.AddScoped<TelemetryRelayService>();
+builder.Services.AddHostedService<TelemetryRelayForwarder>();
+
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase)));
 
@@ -416,18 +428,20 @@ app.MapSearchEndpoints();
 app.MapSyncStateEndpoints();
 app.MapSnapshotEndpoints();
 app.MapConfigurationEndpoints();
+app.MapTelemetryRelayEndpoints();
 app.MapRegistryMcp();
 
 // API-contract version surface. The CLI checks `apiMajors` on connect to decide compatibility, and `capabilities` before
 // using a feature added within the major.
-app.MapGet("/v1/meta", () => new ApiMeta("protostar-registry", ApiInfo.Version, ApiInfo.ApiMajors, ApiCapabilities.All, ApiLimits.Current))
+app.MapGet("/v1/meta", (TelemetryRelay relay) =>
+        new ApiMeta("protostar-registry", ApiInfo.Version, ApiInfo.ApiMajors, ApiCapabilities.Served(relay.Offered), ApiLimits.Current))
     .WithName("GetMeta")
     .WithTags(ApiTags.Meta)
     .WithSummary("Registry identity and API-compatibility surface")
     .WithDescription(
         "Public. Clients call this first and stop with an upgrade hint when their API major is not listed. `capabilities` " +
         "names the features this build serves within that major: " + string.Join(", ", ApiCapabilities.All.Select(c => $"`{c}`")) +
-        ". A client checks for a name before using its feature and asks for a registry upgrade when it is missing. Names " +
+        " (`otlp-relay` only when the registry has an OTLP/HTTP endpoint). A client checks for a name before using its feature and asks for a registry upgrade when it is missing. Names " +
         "are added in the release that ships their feature and never removed within v1.")
     .Produces<ApiMeta>();
 

@@ -100,6 +100,7 @@ public sealed class CapabilitySteps
             ["name-lookup-project-rule"] = UseNameLookupProjectRuleAsync,
             ["secret-patterns"] = UseSecretPatternsAsync,
             ["memory-written-at"] = UseMemoryWrittenAtAsync,
+            ["otlp-relay"] = UseOtlpRelayAsync,
         };
     }
 
@@ -149,6 +150,12 @@ public sealed class CapabilitySteps
         _checks.TryGetValue(capability, out var check)
             ? check(_scenario.User(login))
             : throw new InvalidOperationException($"No check for the capability \"{capability}\": add one to CapabilitySteps.");
+
+    private static async Task UseOtlpRelayAsync(RegistryUser user)
+    {
+        var response = await TelemetryRelaySteps.SendSpanAsync(user.Http);
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+    }
 
     private static async Task UseSkillsAsync(RegistryUser user)
     {

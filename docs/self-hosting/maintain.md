@@ -281,6 +281,10 @@ collector that takes traces only (Tempo's own OTLP receiver), add `OTEL_METRICS_
 `OTEL_LOGS_EXPORTER=none`. Every variable is in
 [the reference](../deploy/production.md#the-variables).
 
+With an `http/protobuf` endpoint the registry also relays the telemetry of signed-in CLIs to your collector, stamped
+with each sender's user and machine id; every user of your registry may send. See
+[the OTLP relay](../deploy/production.md#the-otlp-relay-for-clis) to limit or turn it off.
+
 ### 3. Check that it arrives
 
 Make a request, then look for its trace. With the collector from step 1 (on a home server, use
