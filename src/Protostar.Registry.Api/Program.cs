@@ -97,9 +97,12 @@ builder.Services.AddOpenIddict()
         }
 
         // Normally the issuer is the request's origin (the public one, once forwarded headers apply).
-        // OpenIddict:Issuer pins it, so a request that reaches the API another way cannot change it.
+        // OpenIddict:Issuer pins it, so a request that reaches the API another way cannot change it; PublicOrigin
+        // pins it too, when OpenIddict:Issuer is unset.
         if (builder.Configuration["OpenIddict:Issuer"] is { Length: > 0 } issuer)
             options.SetIssuer(new Uri(issuer, UriKind.Absolute));
+        else if (PublicOrigin.From(builder.Configuration) is { } publicOrigin)
+            options.SetIssuer(PublicOrigin.Issuer(publicOrigin));
 
         // CLIs validate access tokens as plain JWTs, so don't encrypt them.
         options.DisableAccessTokenEncryption();
@@ -169,9 +172,8 @@ builder.Services.AddOptions<ObjectStoreOptions>()
     .Bind(builder.Configuration.GetSection(ObjectStoreOptions.Section))
     .Validate(o => ObjectStoreProviders.Normalize(o.Provider) is ObjectStoreProviders.S3 or ObjectStoreProviders.FileSystem,
         ObjectStoreProviders.UnknownMessage)
-    .Validate(o => ObjectStoreProviders.Normalize(o.Provider) != ObjectStoreProviders.S3 ||
-            (!string.IsNullOrWhiteSpace(o.AccessKey) && !string.IsNullOrWhiteSpace(o.SecretKey)),
-        "ObjectStore:AccessKey and ObjectStore:SecretKey are required for the s3 provider.")
+    .Validate(o => ObjectStoreProviders.Normalize(o.Provider) != ObjectStoreProviders.S3 || ObjectStoreOptions.S3CredentialsAreWhole(o),
+        ObjectStoreOptions.HalfCredentialsMessage)
     .Validate(o => ObjectStoreProviders.Normalize(o.Provider) != ObjectStoreProviders.FileSystem || !string.IsNullOrWhiteSpace(o.Root),
         "ObjectStore:Root is required for the filesystem provider.")
     .Validate(o => o.OrphanSweepInterval > TimeSpan.Zero && o.OrphanSweepGrace >= TimeSpan.Zero,
@@ -360,8 +362,9 @@ if (args is ["compact-sessions", ..])
     return result.Failed == 0 ? 0 : 1;
 }
 
-// First, so everything after it (OpenIddict's HTTPS check, issuer, redirects) sees the public scheme and host.
-app.UseForwardedHeaders();
+// First, so everything after it (OpenIddict's HTTPS check, issuer, redirects) sees the public scheme and host:
+// PublicOrigin when it is set, otherwise what a known proxy forwarded.
+app.UseRegistryForwardedHeaders(app.Configuration);
 
 app.MapDefaultEndpoints();
 
