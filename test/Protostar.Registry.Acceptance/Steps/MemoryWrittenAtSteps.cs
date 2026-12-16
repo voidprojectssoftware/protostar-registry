@@ -148,7 +148,7 @@ public sealed class MemoryWrittenAtSteps
     {
         var hits = (await User.GetJsonAsync("/v1/search?q=walrus")).AsArray();
         var hit = Assert.Single(hits)!;
-        Assert.Equal("memory", hit["source"]!.GetValue<string>());
+        Assert.Equal("memory", hit["kind"]!.GetValue<string>());
         return hit;
     }
 
