@@ -91,7 +91,7 @@ public sealed class TranscriptService
             machine = (await FindMachineAsync(ownerId, machineId, cancellationToken))!;
         }
 
-        machine.Update(name, operatingSystem, now);
+        machine.Update(name, operatingSystem);
         await _db.SaveChangesAsync(cancellationToken);
         return TranscriptResult<(Machine, bool)>.Ok((machine, false));
     }

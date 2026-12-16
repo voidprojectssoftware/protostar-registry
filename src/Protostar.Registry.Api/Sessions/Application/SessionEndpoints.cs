@@ -653,7 +653,7 @@ public sealed record RegisterMachineRequest(string Name, string OperatingSystem)
 /// <param name="Name">The display name.</param>
 /// <param name="OperatingSystem">The operating system.</param>
 /// <param name="RegisteredAt">When it first registered.</param>
-/// <param name="LastSeenAt">When it last registered or sent content.</param>
+/// <param name="LastSeenAt">When it first registered or last sent content; a rename does not move it.</param>
 public sealed record MachineResponse(Guid Id, string Name, string OperatingSystem, DateTimeOffset RegisteredAt, DateTimeOffset LastSeenAt)
 {
     internal static MachineResponse From(Machine m) => new(m.Id, m.Name, m.OperatingSystem, m.RegisteredAt, m.LastSeenAt);

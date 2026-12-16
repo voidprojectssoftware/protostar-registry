@@ -25,9 +25,10 @@ public sealed class Machine
 
     public DateTimeOffset RegisteredAt { get; private set; }
 
-    /// <summary>When the machine last registered or sent content.</summary>
+    /// <summary>When the machine first registered or last sent content.</summary>
     /// <remarks>
-    /// Never moves backwards. Concurrent requests each take their own clock reading, and the one saved last may
+    /// Only <see cref="Seen"/> moves it after registration: registering again or renaming (<see cref="Update"/>) does not, since
+    /// another machine may rename this one and it has not been seen for that (registry#204). Never moves backwards. Concurrent requests each take their own clock reading, and the one saved last may
     /// have read the clock first; it must not wind the machine back to before a sighting already recorded.
     /// </remarks>
     public DateTimeOffset LastSeenAt { get; private set; }
@@ -39,8 +40,8 @@ public sealed class Machine
         if (id == Guid.Empty)
             throw new MachineIdMissingException();
 
-        var machine = new Machine { Id = id, OwnerId = ownerId, RegisteredAt = now };
-        machine.Update(name, operatingSystem, now);
+        var machine = new Machine { Id = id, OwnerId = ownerId, RegisteredAt = now, LastSeenAt = now };
+        machine.Update(name, operatingSystem);
         return machine;
     }
 
@@ -62,11 +63,11 @@ public sealed class Machine
     }
 
     /// <summary>Refreshes the machine's details, for example after a rename.</summary>
-    public void Update(string name, string operatingSystem, DateTimeOffset now)
+    /// <remarks>Leaves <see cref="LastSeenAt"/> alone: a rename may come from another machine, so it is not a sighting of this one.</remarks>
+    public void Update(string name, string operatingSystem)
     {
         Name = string.IsNullOrWhiteSpace(name) ? "unnamed" : name.Trim()[..Math.Min(name.Trim().Length, 200)];
         OperatingSystem = NormaliseOperatingSystem(operatingSystem) ?? "unknown";
-        Seen(now);
     }
 
     /// <summary>An operating system name as a machine records it: trimmed and lowercase; <c>null</c> when none is given.</summary>
