@@ -24,7 +24,7 @@ namespace Protostar.Registry.ServiceDefaults;
 /// <para>
 /// It never delays a response: it runs once the response has completed. A request whose server span is recorded flushes
 /// when that span ends (<see cref="ServerSpanFlushProcessor"/>), after the response, so the request's own root span goes in
-/// the same flush; ASP.NET Core ends it after the <see cref="HttpResponse.OnCompleted(Func{Task})"/> callbacks. A request
+/// the same flush; ASP.NET Core ends that span once the response has completed. A request
 /// whose server span is not recorded (sampled out, or a health check) flushes in <c>OnCompleted</c>.
 /// </para>
 /// </remarks>
@@ -67,10 +67,13 @@ public sealed class RequestTelemetryFlush
 
     /// <summary>Whether a request's server span is recorded, so <see cref="ServerSpanFlushProcessor"/> flushes when it ends.</summary>
     internal static bool FlushesOnSpanEnd(HttpContext context) =>
-        context.Features.Get<IHttpActivityFeature>()?.Activity is { IsAllDataRequested: true, Kind: ActivityKind.Server, Parent: null };
+        context.Features.Get<IHttpActivityFeature>()?.Activity is { IsAllDataRequested: true } activity && IsRequestSpan(activity);
 
-    /// <summary>Whether <paramref name="activity"/> is a request's server span: a Server span with no parent in this process.</summary>
-    internal static bool IsRequestSpan(Activity activity) => activity is { Kind: ActivityKind.Server, Parent: null };
+    /// <summary>Whether <paramref name="activity"/> is a request's server span: ASP.NET Core's own, of kind Server.</summary>
+    internal static bool IsRequestSpan(Activity activity) =>
+        activity.Kind == ActivityKind.Server && activity.Source.Name == AspNetCoreSource;
+
+    private const string AspNetCoreSource = "Microsoft.AspNetCore";
 }
 
 /// <summary>Flushes when a request's server span ends, which is after its response completed.</summary>
