@@ -28,6 +28,13 @@ public sealed class FileSystemBlobStore : IBlobStore
 
     private const string TempSuffix = ".tmp";
 
+    /// <summary>How many times a put creates its folders and opens its temporary file before a missing folder fails it.</summary>
+    /// <remarks>
+    /// Each retry needs a delete to have emptied and removed the folder in the moment between the two steps, so a put that
+    /// still finds it missing after this many is under churn no real registry makes; it fails rather than loop forever.
+    /// </remarks>
+    private const int MaxFolderAttempts = 20;
+
     private readonly string _root;
 
     public FileSystemBlobStore(IOptions<ObjectStoreOptions> options)
@@ -65,7 +72,7 @@ public sealed class FileSystemBlobStore : IBlobStore
                     file.Flush(flushToDisk: true);
                     break;
                 }
-                catch (DirectoryNotFoundException) when (attempt < 3)
+                catch (Exception exception) when (FolderWentAway(exception) && attempt < MaxFolderAttempts)
                 {
                 }
             }
@@ -156,6 +163,19 @@ public sealed class FileSystemBlobStore : IBlobStore
 
         return Path.Combine([_root, .. segments]);
     }
+
+    /// <summary>Whether creating the folders or the temporary file failed because a delete removed a folder on the way.</summary>
+    /// <remarks>
+    /// Creating a file that may not exist yet (<see cref="FileMode.CreateNew"/>) cannot fail to find the file itself, so on
+    /// Linux a missing folder can surface as <see cref="FileNotFoundException"/> as well as
+    /// <see cref="DirectoryNotFoundException"/>: .NET picks between them by whether the folder exists when it builds the
+    /// exception, and a racing put may have created it again by then. On Windows a folder a delete is removing is briefly
+    /// "delete pending", and creating it or a file in it is then refused as access denied
+    /// (<see cref="UnauthorizedAccessException"/>). A real lack of permission fails the same way after the last attempt.
+    /// </remarks>
+    private static bool FolderWentAway(Exception exception) =>
+        exception is DirectoryNotFoundException or FileNotFoundException
+        || (exception is UnauthorizedAccessException && OperatingSystem.IsWindows());
 
     private static bool IsKeyCharacter(char c) => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.';
 
