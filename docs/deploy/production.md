@@ -7,6 +7,9 @@ This is the contract between the registry image and whatever runs it. The refere
 [`docker-compose.example.yml`](docker-compose.example.yml): the API, Postgres 18 and RustFS 1.0.5 (the same
 versions the Aspire AppHost runs in development), with TLS terminated at a reverse proxy in front.
 
+Running it on AWS Lambda behind CloudFront instead? [Running the registry on AWS Lambda](./aws-lambda.md) lists the
+value each setting takes there.
+
 ```
 browser / CLI --https--> reverse proxy (TLS, e.g. Nginx Proxy Manager) --http--> api:8080 --> postgres:5432
                                                                                           \-> objectstore:9000 (S3)
