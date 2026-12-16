@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using OpenTelemetry;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Trace;
 
@@ -17,6 +18,13 @@ namespace Protostar.Registry.Acceptance.Support;
 /// <see cref="ActivitySource"/>s, so the file holds other scenarios' spans too, and a span can arrive twice when two
 /// exporting hosts are up at once. Scenarios therefore select by their own trace id, never "the last span", and spans
 /// are kept once per trace and span id.
+/// </para>
+/// <para>
+/// A trace id alone is not enough: another host's copy of a span has the same trace and span id but that host's resource
+/// (a relay host's has no <c>deployment.environment.name</c>), and which copy the file holds first depends on which
+/// features run together. So a host that names itself with a <c>service.instance.id</c> (<see cref="InstanceSettings"/>)
+/// reads only what it exported itself (<see cref="WaitForAsync"/>): every span of its trace is still there, because its
+/// own providers listen to every source in the process.
 /// </para>
 /// </remarks>
 public sealed class CollectedTelemetry
@@ -57,23 +65,37 @@ public sealed class CollectedTelemetry
         return hits;
     }
 
+    /// <summary>The <c>OTEL_RESOURCE_ATTRIBUTES</c> of an exporting host: <paramref name="attributes"/> and a <c>service.instance.id</c> of its own.</summary>
+    /// <remarks>A fresh id on every call, so a host restarted inside a scenario reads only what it exported after the restart.</remarks>
+    public static string InstanceSettings(string attributes) =>
+        $"{attributes},{InstanceAttribute}={Guid.NewGuid():N}";
+
+    private const string InstanceAttribute = "service.instance.id";
+
     /// <summary>Flushes the host's tracer and logger providers and reads the collector, again and again, until <paramref name="until"/> holds or 20 seconds pass.</summary>
     /// <remarks>
+    /// <para>
     /// No sleeps: <c>ForceFlush</c> makes the host's exporters send what they hold, and the collector writes it within its
     /// 100 ms flush interval. It flushes on every round because a span can end after the client has its response (the
     /// server span ends when the pipeline unwinds). The deadline only bounds a failure; the caller asserts on what is there.
+    /// </para>
+    /// <para>
+    /// When the host's resource carries a <c>service.instance.id</c> (<see cref="InstanceSettings"/>), only the spans and log
+    /// records exported under that resource are read; another host's copy of the same span is not.
+    /// </para>
     /// </remarks>
     /// <param name="services">The host's services.</param>
     /// <param name="until">What to wait for.</param>
     /// <param name="flush"><c>false</c> to read only, for a scenario that proves the host flushes by itself.</param>
     public static async Task<CollectedTelemetry> WaitForAsync(IServiceProvider services, Func<CollectedTelemetry, bool> until, bool flush = true)
     {
+        var instance = Instance(services);
         var deadline = Stopwatch.StartNew();
         while (true)
         {
             if (flush)
                 Flush(services);
-            var collected = Parse(await RegistryInfrastructure.ReadCollectedAsync());
+            var collected = Parse(await RegistryInfrastructure.ReadCollectedAsync(), instance);
             if (until(collected) || deadline.Elapsed > TimeSpan.FromSeconds(20))
                 return collected;
             await Task.Delay(100);
@@ -87,8 +109,15 @@ public sealed class CollectedTelemetry
         services.GetService<LoggerProvider>()?.ForceFlush(5000);
     }
 
+    /// <summary>The <c>service.instance.id</c> of the host's resource, or <c>null</c> when it names none.</summary>
+    private static string? Instance(IServiceProvider services) =>
+        services.GetService<TracerProvider>()?.GetResource().Attributes
+            .FirstOrDefault(attribute => attribute.Key == InstanceAttribute).Value?.ToString();
+
     /// <summary>Parses the collector's file.</summary>
-    public static CollectedTelemetry Parse(string raw)
+    /// <param name="raw">The file.</param>
+    /// <param name="instance">A <c>service.instance.id</c> to keep only that host's exports, or <c>null</c> for every host's.</param>
+    public static CollectedTelemetry Parse(string raw, string? instance = null)
     {
         var spans = new Dictionary<(string, string), CollectedSpan>();
         var logs = new List<CollectedLog>();
@@ -99,6 +128,8 @@ public sealed class CollectedTelemetry
             foreach (var resourceSpans in Array(root, "resourceSpans"))
             {
                 var resource = Attributes(resourceSpans.TryGetProperty("resource", out var r) ? r : default);
+                if (!IsOf(resource, instance))
+                    continue;
                 foreach (var scopeSpans in Array(resourceSpans, "scopeSpans"))
                 {
                     var scope = scopeSpans.TryGetProperty("scope", out var s) && s.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
@@ -123,6 +154,8 @@ public sealed class CollectedTelemetry
             foreach (var resourceLogs in Array(root, "resourceLogs"))
             {
                 var logResource = Attributes(resourceLogs.TryGetProperty("resource", out var lr) ? lr : default);
+                if (!IsOf(logResource, instance))
+                    continue;
                 foreach (var scopeLogs in Array(resourceLogs, "scopeLogs"))
                 {
                     foreach (var record in Array(scopeLogs, "logRecords"))
@@ -142,6 +175,9 @@ public sealed class CollectedTelemetry
 
         return new CollectedTelemetry(raw, spans.Values.ToList(), logs);
     }
+
+    private static bool IsOf(IReadOnlyDictionary<string, string> resource, string? instance) =>
+        instance is null || resource.GetValueOrDefault(InstanceAttribute) == instance;
 
     /// <summary>The complete lines: a read can catch the collector part way through writing the last one.</summary>
     private static IEnumerable<string> Lines(string raw) =>

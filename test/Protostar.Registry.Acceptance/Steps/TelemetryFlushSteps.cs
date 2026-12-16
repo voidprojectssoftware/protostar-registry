@@ -46,8 +46,8 @@ public sealed class TelemetryFlushSteps
                 ["OTEL_EXPORTER_OTLP_ENDPOINT"] = RegistryInfrastructure.CollectorUrl,
                 ["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf",
                 // As Telemetry.feature's hosts: features run in parallel and every host's providers see the process's spans, so
-                // this host exports some of theirs, which must carry what those scenarios check every span for.
-                ["OTEL_RESOURCE_ATTRIBUTES"] = "deployment.environment.name=acceptance",
+                // this host exports copies of theirs. The instance id keeps this scenario to its own host's copies (CollectedTelemetry).
+                ["OTEL_RESOURCE_ATTRIBUTES"] = CollectedTelemetry.InstanceSettings("deployment.environment.name=acceptance"),
                 ["OTEL_BSP_SCHEDULE_DELAY"] = held,
                 ["OTEL_BLRP_SCHEDULE_DELAY"] = held,
                 ["OTEL_METRIC_EXPORT_INTERVAL"] = held,
