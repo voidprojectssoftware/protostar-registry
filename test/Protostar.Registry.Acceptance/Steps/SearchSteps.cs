@@ -97,6 +97,13 @@ public sealed class SearchSteps
         Assert.Contains($"«{second}»", Snippet);
     }
 
+    [Then("the snippet marks {int} match(es)")]
+    public void ThenTheSnippetMarksMatches(int count)
+    {
+        Assert.Equal(count, Snippet.Count(c => c == '«'));
+        Assert.Equal(count, Snippet.Count(c => c == '»'));
+    }
+
     [Then("the snippet shows {string}")]
     public void ThenTheSnippetShows(string text) => Assert.Contains(Expand(text), Snippet);
 

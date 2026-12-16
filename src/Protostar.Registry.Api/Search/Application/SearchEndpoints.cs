@@ -25,7 +25,9 @@ public static class SearchEndpoints
         that had it is not searched. A memory hit's `date` is when the version matched was written, not when a machine
         last pulled it.
 
-        Each snippet marks matches between `{SearchService.MatchStart}` and `{SearchService.MatchEnd}`. No match is an
+        Each snippet marks matches between `{SearchService.MatchStart}` and `{SearchService.MatchEnd}`, and keeps the text
+        around them verbatim, angle brackets included, except that a `{SearchService.MatchStart}` or `{SearchService.MatchEnd}`
+        in the text itself shows as `‹` or `›`, so every marker is a match. No match is an
         empty array, not an error. Content backed up before search existed is indexed in the background after an
         upgrade, so it may take a moment to appear.
 
