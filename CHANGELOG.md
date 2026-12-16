@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.17.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.16.0...v0.17.0) (2026-12-16)
+
+
+### Features
+
+* **api:** one configured public origin for callbacks, issuer and MCP ([#251](https://github.com/voidprojectssoftware/protostar-registry/issues/251)) ([#257](https://github.com/voidprojectssoftware/protostar-registry/issues/257)) ([b70b6fa](https://github.com/voidprojectssoftware/protostar-registry/commit/b70b6faffb2d017e80eac90fcd16dd8284f970ac))
+* **api:** upload limits are settings, served in /v1/meta and enforced per route ([#254](https://github.com/voidprojectssoftware/protostar-registry/issues/254)) ([#262](https://github.com/voidprojectssoftware/protostar-registry/issues/262)) ([f142bbc](https://github.com/voidprojectssoftware/protostar-registry/commit/f142bbc947e3e2277109ac463b2f1facb0cd9c0f))
+* **identity:** Data Protection keys persist in Postgres, encrypted with the token encryption certificate ([#248](https://github.com/voidprojectssoftware/protostar-registry/issues/248)) ([#259](https://github.com/voidprojectssoftware/protostar-registry/issues/259)) ([8b237d5](https://github.com/voidprojectssoftware/protostar-registry/commit/8b237d5de59bee8037fa828ab49b4564b1e3278c))
+* **identity:** token certificates can be given as base64 in configuration ([#249](https://github.com/voidprojectssoftware/protostar-registry/issues/249)) ([#256](https://github.com/voidprojectssoftware/protostar-registry/issues/256)) ([c5d2cf2](https://github.com/voidprojectssoftware/protostar-registry/commit/c5d2cf25a14b9cc1b96764447354bb25ecd22659))
+* **objectstore:** the s3 provider runs on an AWS role and a bucket it may not create ([#250](https://github.com/voidprojectssoftware/protostar-registry/issues/250)) ([#258](https://github.com/voidprojectssoftware/protostar-registry/issues/258)) ([5e60f06](https://github.com/voidprojectssoftware/protostar-registry/commit/5e60f06af4e232c3be4ca50c77edbc48f0924206))
+* **telemetry:** flush the exporters at the end of each request when configured ([#253](https://github.com/voidprojectssoftware/protostar-registry/issues/253)) ([#263](https://github.com/voidprojectssoftware/protostar-registry/issues/263)) ([2aff095](https://github.com/voidprojectssoftware/protostar-registry/commit/2aff0956a05dcfa414edc092100e87100e4d4d62))
+* **telemetry:** the relay can forward inline, within the request ([#252](https://github.com/voidprojectssoftware/protostar-registry/issues/252)) ([#260](https://github.com/voidprojectssoftware/protostar-registry/issues/260)) ([14964e2](https://github.com/voidprojectssoftware/protostar-registry/commit/14964e2db881cf66e75b1c8b5b547460cfa62639))
+
 ## [0.16.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.15.0...v0.16.0) (2026-12-16)
 
 
