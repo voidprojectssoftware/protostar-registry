@@ -168,7 +168,7 @@ Use a separate OAuth app from the development one, whose callback is `https://lo
 | `OpenIddict__SigningCertificate__Password` | yes (unless the PFX has none) | Its password. | from `passwords.env` |
 | `OpenIddict__EncryptionCertificate__Path` | yes | PFX file with the key that encrypts authorization codes and refresh tokens. | `/token-certs/encryption.pfx` |
 | `OpenIddict__EncryptionCertificate__Password` | yes (unless the PFX has none) | Its password. | from `passwords.env` |
-| `OpenIddict__SigningCertificate__Base64`, `OpenIddict__EncryptionCertificate__Base64` | instead of `__Path`, on hosts with no volume | The PFX file's bytes in base64, for a host that reads secrets into configuration (AWS Lambda from Secrets Manager, ADR 0015). Set `__Path` or `__Base64` for each certificate, not both; the two certificates may use different ones. | `base64 -w0 signing.pfx` |
+| `OpenIddict__SigningCertificate__Base64`, `OpenIddict__EncryptionCertificate__Base64` | instead of `__Path`, on hosts with no volume | The PFX file's bytes in base64, for a host that passes secrets as environment variables (AWS Lambda, where the deployment's image fetches them from Secrets Manager, ADR 0015). Set `__Path` or `__Base64` for each certificate, not both; the two certificates may use different ones. | `base64 -w0 signing.pfx` |
 | `OpenIddict__Issuer` | no, recommended | Pins the OIDC issuer instead of deriving it from each request. Set it to the public origin. | `https://registry.example.com` |
 
 Without both certificates a non-Development registry exits at startup with a message naming these
@@ -187,6 +187,16 @@ a message or a log. It never falls back to development keys.
 
 An entry that is not an address or range stops startup. Loopback is always trusted. A `PublicOrigin` with a path,
 query, fragment, user name or a scheme other than `http` or `https` stops startup too.
+
+### Origin secret
+
+| Variable | Required | Meaning | Example |
+|---|---|---|---|
+| `OriginSecret__Current` | no; yes when the registry's own address is public behind a front door (a Lambda function URL) | The value the front door sends in the `Protostar-Origin-Secret` header. Set, every request without it is refused. | `openssl rand -hex 32` |
+| `OriginSecret__Previous` | no, only while rotating | A second value that is accepted too. | the old value |
+
+Set but empty, with a space, line break or non-ASCII character in it, or `Previous` without `Current`, stops startup.
+See [Only through the front door](#only-through-the-front-door).
 
 ### Optional
 
@@ -207,9 +217,10 @@ environment variable, because:
   environment is low value without the file.
 - A read-only bind mount works the same with Docker secrets or any secret manager that writes files.
 
-The exception is a host with no volume at all. On AWS Lambda (ADR 0015) the certificates come from Secrets Manager
-through the configuration provider as `OpenIddict__*__Base64`, never as plain function environment variables (the 4 KB
-limit on all of a function's variables cannot hold two of them anyway).
+The exception is a host with no volume at all. On AWS Lambda (ADR 0015) the certificates are kept in Secrets
+Manager. The registry does not read it: the image the deployment derives from this one fetches them before it starts the
+registry and passes them to the process as the environment variables `OpenIddict__*__Base64`. They are never set as the
+function's own environment variables (the 4 KB limit on all of those cannot hold two of them anyway).
 
 Generate them once per deployment:
 
@@ -267,6 +278,32 @@ claims. The GitHub OAuth app's callback is `<PublicOrigin>/signin-github`.
 
 Unset, nothing changes: the origin comes from each request as above, and a Development stack on
 `https://localhost:7443` needs no setting.
+
+### Only through the front door
+
+When the registry's own address can be reached from outside, anyone who learns it can go around the proxy. Where the
+network cannot prevent that, as with a Lambda function URL behind CloudFront, give both sides a secret: the proxy adds the
+header `Protostar-Origin-Secret` to every request, replacing any the client sent, and the registry gets the same value:
+
+```
+OriginSecret__Current=<openssl rand -hex 32>
+```
+
+A request whose header is missing, wrong or sent more than once then gets a `403` with no body, before its body is read and
+before sign-in, rate limits or any database connection. The exception is exactly `/alive`, for a readiness check that does
+not pass the proxy; `/alive/`, `/ALIVE` and `/health` are refused like everything else. That includes the image's
+`HEALTHCHECK`, which probes `/health` without the header: where Docker runs the image, override it or leave this unset.
+The value is never logged, traced or returned; a refusal shows on the request's span as `protostar.refusal=origin-secret`.
+
+To rotate it without refusing anyone:
+
+1. Set `OriginSecret__Previous` to the old value and `OriginSecret__Current` to the new one, and restart every instance.
+2. Change the header value at the proxy, and wait until that has reached all of it.
+3. Remove `OriginSecret__Previous` and restart again. Remove it, do not empty it: an empty value stops startup.
+
+Unset, which is the default, nothing is checked.
+
+### Sign-in through the proxy
 
 The CLI's sign-in keeps working through the proxy: the `protostar-cli` client is a public client with loopback
 redirect URIs (`http://127.0.0.1/callback`, `http://localhost/callback`, any port, RFC 8252). The browser is
@@ -513,7 +550,8 @@ unreadable, with the same effect.
 ## Health
 
 `/health` answers `Healthy` (200) when the app and its Postgres connection are up, `Unhealthy` (503)
-otherwise; `/alive` checks only the process. Both return just the status word. The image's `HEALTHCHECK`
+otherwise; `/alive` checks only the process. Both return just the status word. With an
+[origin secret](#only-through-the-front-door) set, `/health` needs the header and `/alive` does not. The image's `HEALTHCHECK`
 probes `/health` every 30 seconds.
 
 ## Checking a deployment

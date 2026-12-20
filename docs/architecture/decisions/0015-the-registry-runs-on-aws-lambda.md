@@ -147,8 +147,9 @@ Memory 1024 MB to start (CPU scales with memory), timeout 300 s, reserved concur
 
 **Front door: CloudFront on `registry.voidprojects.ai` in front of a function URL** with auth type `NONE` and invoke mode
 `RESPONSE_STREAM`. CloudFront gives the custom domain (an ACM certificate in us-east-1 and one DNS-only CNAME in
-Cloudflare, as `docs.voidprojects.ai` does), keeps streaming, and adds a secret origin header that the registry checks so
-the bare function URL answers nothing useful. Caching off, all methods, all headers, cookies and query strings forwarded;
+Cloudflare, as `docs.voidprojects.ai` does), keeps streaming, and adds a secret origin header, `Protostar-Origin-Secret`, that the
+registry checks against `OriginSecret__Current` (and `OriginSecret__Previous` during a rotation) so the bare function URL
+answers 403 to everything but the readiness check on `/alive` (registry#268). Caching off, all methods, all headers, cookies and query strings forwarded;
 origin response timeout raised to 60 s to cover a cold start on a resuming database.
 
 **Database: Aurora PostgreSQL Serverless v2 (PostgreSQL 18), minimum 0 ACU (auto-pause), maximum 2 ACU,** one writer, no
@@ -162,7 +163,9 @@ after 30 days), reached through a free S3 gateway endpoint, with the `s3` provid
 (sign-in token exchange), claude.ai (client metadata documents), the OTLP endpoint and Secrets Manager. GitHub has no
 IPv6, so an egress-only gateway is not enough.
 
-**Secrets: Secrets Manager,** read at startup through the AWS configuration provider: the database password, the GitHub
+**Secrets: Secrets Manager.** The registry has no AWS configuration source. The derived image in protostar-infra fetches
+the secrets before it starts the registry and passes them as the process's environment variables, which the 4 KB limit on
+the function's own variables does not cover (registry#266): the database password, the GitHub
 OAuth secret, both token PFX files (as base64) and their passwords, the CloudFront origin secret.
 
 **Keys: Data Protection keys in Postgres** (`PersistKeysToDbContext`, a `DataProtectionKeys` table by migration),

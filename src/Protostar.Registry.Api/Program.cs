@@ -24,6 +24,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults(ApiInfo.Version);
 
+// The secret the front door adds to every request, if the registry has one. Read before anything is built, so a value that
+// could not work stops the host here instead of leaving the registry open.
+var originSecret = OriginSecret.From(builder.Configuration);
+
 // Database:Migrate: apply (default), validate or off. Read once here; a value it does not take is logged and stops the
 // host right after it is built, before the operator commands or the schema step.
 var migrationModeRead = SchemaMigration.TryReadMode(builder.Configuration, out var migrationMode, out var migrationModeError);
@@ -376,7 +380,11 @@ if (args is ["compact-sessions", ..])
     return result.Failed == 0 ? 0 : 1;
 }
 
-// First, so everything after it (OpenIddict's HTTPS check, issuer, redirects) sees the public scheme and host:
+// Before anything else, so a request that did not come through the front door costs nothing: no sign-in, no rate limit, no
+// body, no database connection (registry#268). Adds nothing unless OriginSecret is set.
+app.UseOriginSecret(originSecret);
+
+// First of the rest, so everything after it (OpenIddict's HTTPS check, issuer, redirects) sees the public scheme and host:
 // PublicOrigin when it is set, otherwise what a known proxy forwarded.
 app.UseRegistryForwardedHeaders(app.Configuration);
 
