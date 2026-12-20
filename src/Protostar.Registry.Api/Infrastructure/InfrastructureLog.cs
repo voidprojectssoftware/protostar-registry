@@ -58,7 +58,7 @@ internal static partial class InfrastructureLog
         "credentials may read and list it.")]
     public static partial void ObjectStoreUnreadable(this ILogger logger, Exception exception, string store);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The object store of the {Store} does not answer yet. Waiting up to {Seconds} seconds for it before starting.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The {Store} names does not answer yet. Waiting up to {Seconds} seconds for it before starting.")]
     public static partial void WaitingForObjectStore(this ILogger logger, string store, int seconds);
 
     [LoggerMessage(Level = LogLevel.Critical, Message = "The {Store} names has no store marker yet. A command that deletes does not decide whose it is: start the " +
