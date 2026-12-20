@@ -29,20 +29,33 @@ namespace Protostar.Registry.Api.Sessions;
 /// deleted, or another compaction moved the rows first) saves nothing, deletes the new blob and queues the transcript again, where a
 /// deleted session finds nothing to do.
 /// </para>
+/// <para>
+/// A deploy can migrate the database while this build still runs, and the newer release may keep a chunk's blob key somewhere
+/// this build does not write; moving the chunk and deleting its old blob would then lose it, with no grace period
+/// (registry#273). So <see cref="BlobDeletionGuard"/> is asked before a transcript is read, and again inside each save after its rows
+/// are updated: a migration this build does not know rolls the save back and stops the work. Updating the rows holds a lock on
+/// the table, so a migration that locks it before it copies blob keys (the rule in <c>AGENTS.md</c>) is either seen here or
+/// copies the moved key.
+/// </para>
 /// </remarks>
 public sealed class TranscriptCompactor
 {
+    private const string Work = "Compaction";
+
     private readonly RegistryDbContext _db;
     private readonly IBlobStore _blobs;
+    private readonly BlobDeletionGuard _guard;
     private readonly CompactionQueue _queue;
     private readonly CompactionOptions _options;
     private readonly ILogger<TranscriptCompactor> _logger;
 
     public TranscriptCompactor(
-        RegistryDbContext db, IBlobStore blobs, CompactionQueue queue, IOptions<CompactionOptions> options, ILogger<TranscriptCompactor> logger)
+        RegistryDbContext db, IBlobStore blobs, BlobDeletionGuard guard, CompactionQueue queue, IOptions<CompactionOptions> options,
+        ILogger<TranscriptCompactor> logger)
     {
         _db = db;
         _blobs = blobs;
+        _guard = guard;
         _queue = queue;
         _options = options.Value;
         _logger = logger;
@@ -65,6 +78,9 @@ public sealed class TranscriptCompactor
                 result += new TranscriptCompactionResult(0, 0, 0, 0, 1);
                 _logger.TranscriptNotCompacted(ex, id);
             }
+
+            if (result.Stopped)
+                break;
         }
 
         _logger.CompactionFinished(result.Transcripts, result.Chunks, result.StoredBefore, result.StoredAfter, result.Failed);
@@ -110,6 +126,9 @@ public sealed class TranscriptCompactor
     public async Task<TranscriptCompactionResult> CompactAsync(Guid transcriptId, bool recompressGzip, CancellationToken cancellationToken)
     {
         _db.ChangeTracker.Clear();
+        if (!await _guard.KnowsSchemaAsync(Work, cancellationToken))
+            return new TranscriptCompactionResult(0, 0, 0, 0, 0, Stopped: true);
+
         var ownerId = await _db.Transcripts.Where(t => t.Id == transcriptId).Select(t => t.OwnerId).SingleOrDefaultAsync(cancellationToken);
         var chunks = await _db.TranscriptChunks.AsNoTracking().Where(c => c.TranscriptId == transcriptId).ToListAsync(cancellationToken);
 
@@ -122,10 +141,15 @@ public sealed class TranscriptCompactor
             var blobKey = TranscriptChunk.NewBlobKey(ownerId, transcriptId, group[0].Revision, group[0].Offset, ChunkCodec.WriteEncoding);
             await _blobs.PutAsync(blobKey, blob, cancellationToken);
 
-            if (!await MoveAsync(group, blobKey, blob.Length, cancellationToken))
+            var move = await MoveAsync(group, blobKey, blob.Length, cancellationToken);
+            if (move != Move.Saved)
             {
+                // Nothing was saved, so no row names the new blob.
                 await DeleteQuietlyAsync(blobKey);
-                _queue.Enqueue(transcriptId);
+                if (move == Move.NewerSchema)
+                    result += new TranscriptCompactionResult(0, 0, 0, 0, 0, Stopped: true);
+                else
+                    _queue.Enqueue(transcriptId);
                 break;
             }
 
@@ -157,11 +181,13 @@ public sealed class TranscriptCompactor
         return ChunkCodec.Compress(raw.GetBuffer().AsSpan(0, (int)raw.Length));
     }
 
-    // Points the group's rows at the new blob in one transaction, holding them while it checks them. False when any of them
-    // is gone (its session was deleted) or has moved since it was read (another compaction moved it first), which saves
-    // nothing. Holding the rows is what makes the check true at the save: an unchecked save could point a chunk away from
+    private enum Move { Saved, RowsChanged, NewerSchema }
+
+    // Points the group's rows at the new blob in one transaction, holding them while it checks them. RowsChanged when any of
+    // them is gone (its session was deleted) or has moved since it was read (another compaction moved it first), NewerSchema
+    // when a newer registry migrated the database; both save nothing. Holding the rows is what makes the check true at the save: an unchecked save could point a chunk away from
     // the blob another compaction just moved it into, and orphan that blob.
-    private async Task<bool> MoveAsync(IReadOnlyList<TranscriptChunk> group, string blobKey, int storedBytes, CancellationToken cancellationToken)
+    private async Task<Move> MoveAsync(IReadOnlyList<TranscriptChunk> group, string blobKey, int storedBytes, CancellationToken cancellationToken)
     {
         var planned = group.ToDictionary(c => c.Id, c => c.BlobKey);
         var ids = planned.Keys.ToArray();
@@ -176,7 +202,7 @@ public sealed class TranscriptCompactor
                         .ToListAsync(cancellationToken))
                     .OrderBy(c => c.Offset).ToList();
                 if (rows.Count != group.Count || rows.Any(r => r.BlobKey != planned[r.Id]))
-                    return false;
+                    return Move.RowsChanged;
 
                 var shares = ChunkCompactionPolicy.Shares(rows.Select(c => c.Length).ToList(), storedBytes);
                 var blobOffset = 0;
@@ -187,8 +213,12 @@ public sealed class TranscriptCompactor
                 }
 
                 await _db.SaveChangesAsync(cancellationToken);
+
+                // After the update, whose table lock keeps a migration from copying the old keys between this and the commit.
+                if (!await _guard.KnowsSchemaAsync(Work, cancellationToken))
+                    return Move.NewerSchema;
                 await transaction.CommitAsync(cancellationToken);
-                return true;
+                return Move.Saved;
             });
         }
         finally
@@ -226,10 +256,12 @@ public sealed class TranscriptCompactor
 /// <param name="StoredBefore">What those chunks took in the store before, compressed.</param>
 /// <param name="StoredAfter">What they take now.</param>
 /// <param name="Failed">Transcripts that failed and were left as they were.</param>
-public sealed record TranscriptCompactionResult(int Transcripts, int Chunks, long StoredBefore, long StoredAfter, int Failed)
+/// <param name="Stopped">Whether it stopped early because a newer registry migrated the database.</param>
+public sealed record TranscriptCompactionResult(int Transcripts, int Chunks, long StoredBefore, long StoredAfter, int Failed, bool Stopped = false)
 {
     public static TranscriptCompactionResult operator +(TranscriptCompactionResult a, TranscriptCompactionResult b) => new(
-        a.Transcripts + b.Transcripts, a.Chunks + b.Chunks, a.StoredBefore + b.StoredBefore, a.StoredAfter + b.StoredAfter, a.Failed + b.Failed);
+        a.Transcripts + b.Transcripts, a.Chunks + b.Chunks, a.StoredBefore + b.StoredBefore, a.StoredAfter + b.StoredAfter, a.Failed + b.Failed,
+        a.Stopped || b.Stopped);
 }
 
 /// <summary>How compaction runs (configuration section <c>Compaction</c>).</summary>
@@ -330,7 +362,8 @@ public sealed class CompactionWorker : BackgroundService
                 await using var scope = _scopes.CreateAsyncScope();
                 var result = await scope.ServiceProvider.GetRequiredService<TranscriptCompactor>()
                     .CompactAsync(transcriptId, recompressGzip: false, stoppingToken);
-                activity.Items(result.Chunks).Bytes(result.StoredBefore - result.StoredAfter).Outcome(ProtostarOutcome.Ok);
+                activity.Items(result.Chunks).Bytes(result.StoredBefore - result.StoredAfter)
+                    .Outcome(result.Stopped ? ProtostarOutcome.Skipped : ProtostarOutcome.Ok);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {

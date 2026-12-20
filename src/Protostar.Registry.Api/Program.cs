@@ -196,6 +196,7 @@ builder.Services.AddScoped<SessionDeleteService>();
 // Chunk blobs orphaned by a lost append race are swept on an interval by every instance (safe to overlap,
 // see OrphanChunkBlobSweep), unless ObjectStore:OrphanSweepEnabled is false. Not in the test host, which has
 // no database or store.
+builder.Services.AddScoped<BlobDeletionGuard>();
 builder.Services.AddScoped<OrphanChunkBlobSweep>();
 if (!builder.Environment.IsEnvironment("Testing") &&
     builder.Configuration.GetValue(ObjectStoreOptions.Section + ":" + nameof(ObjectStoreOptions.OrphanSweepEnabled), true))
@@ -333,7 +334,8 @@ if (args is ["migrate", ..])
 // It checks the schema first: a build that does not know the schema cannot tell which blobs are referenced, and would
 // delete live content (registry#271). Unlike the other commands it never migrates, even with Database:Migrate=apply: a
 // command that deletes must not create the schema it judges against. Database:Migrate=off skips the check, as everywhere.
-// It exits 1 when the sweep stopped because the database references no chunk blob at all (OrphanChunkBlobSweep).
+// It exits 1 when the sweep stopped early: the database references no chunk blob at all, or a newer release migrated it
+// while the pass ran (OrphanChunkBlobSweep).
 if (args is ["sweep-orphan-blobs", ..])
 {
     if (!await SchemaMigration.CheckForSweepAsync(app.Services, migrationMode) || !await ObjectStoreFolderCheck.CheckForStartAsync(app.Services))
@@ -381,7 +383,7 @@ if (args is ["compact-sessions", ..])
     Console.WriteLine(
         $"Compacted {result.Chunks} chunks of {result.Transcripts} transcripts from {result.StoredBefore} to {result.StoredAfter} stored bytes " +
         $"({result.Failed} transcripts failed).");
-    return result.Failed == 0 ? 0 : 1;
+    return result is { Failed: 0, Stopped: false } ? 0 : 1;
 }
 
 // Before anything else, so a request that did not come through the front door costs nothing: no sign-in, no rate limit, no

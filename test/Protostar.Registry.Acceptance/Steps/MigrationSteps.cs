@@ -38,6 +38,7 @@ public sealed class MigrationSteps
     }
 
     [Given("the database records a migration this build does not know, {string}")]
+    [When("the database records a migration this build does not know, {string}")]
     public async Task GivenTheDatabaseRecordsAMigrationThisBuildDoesNotKnow(string migration)
     {
         await _scenario.ExecuteAsync(

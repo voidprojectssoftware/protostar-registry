@@ -121,3 +121,31 @@ Feature: A session's small chunks are stored together as soon as it ends, and re
     When the orphan sweep runs with no grace period
     Then it deleted 1 blob, and the store holds 3 chunk blobs
     And downloading the session gives exactly the bytes she uploaded
+
+  Rule: a registry stops compacting once a newer one migrates its database (registry#273)
+
+    Compaction rewrites where a chunk is stored and deletes the old blob at once. A newer release may keep that place
+    somewhere this build does not write, so a migration this build does not know stops it, even one that commits while a
+    compaction is under way.
+
+    Background:
+      Given a running registry
+      And the user "alice" is signed in
+      And alice has backed up a session as 3 hook pushes, each repeating the same tool output
+
+    Scenario: A compaction that starts after the migration changes nothing
+      When the database records a migration this build does not know, "29991231000000_FromTheFuture"
+      And the registry compacts the session
+      Then it stopped, having compacted nothing
+      And the session's 3 chunks are stored in 3 blobs
+      And the store holds 3 chunk blobs
+
+    Scenario: A compaction under way when the migration commits saves and deletes nothing
+      Given the test holds the session's chunks
+      When a compaction of the session starts and waits for the held chunks
+      And the database records a migration this build does not know, "29991231000000_FromTheFuture"
+      And the test lets go of the session's chunks
+      Then that compaction stopped, having compacted nothing
+      And the session's 3 chunks are stored in 3 blobs
+      And the store holds 3 chunk blobs
+      And downloading the session gives exactly the bytes she uploaded

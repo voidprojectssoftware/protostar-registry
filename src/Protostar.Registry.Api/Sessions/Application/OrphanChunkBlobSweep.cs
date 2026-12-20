@@ -26,18 +26,28 @@ namespace Protostar.Registry.Api.Sessions;
 /// runs does not turn the rest of a foreign store into orphans. The guard knows nothing more than that. Once a wrongly
 /// paired database has a session of its own, the next pass sweeps.
 /// </para>
+/// <para>
+/// A deploy can migrate the database while this build still runs, and the newer release may reference blobs where this build
+/// does not look. So each page, after its references are read and before anything is deleted, asks
+/// <see cref="BlobDeletionGuard"/>, and the pass stops at the first page that finds a migration this build does not know
+/// (registry#273). What is left is a migration that commits while one page's orphans are being deleted; the rule on moving
+/// blob references in <c>AGENTS.md</c> covers it.
+/// </para>
 /// </remarks>
 public sealed class OrphanChunkBlobSweep
 {
     private readonly RegistryDbContext _db;
     private readonly IBlobStore _blobs;
+    private readonly BlobDeletionGuard _guard;
     private readonly ObjectStoreOptions _options;
     private readonly ILogger<OrphanChunkBlobSweep> _logger;
 
-    public OrphanChunkBlobSweep(RegistryDbContext db, IBlobStore blobs, IOptions<ObjectStoreOptions> options, ILogger<OrphanChunkBlobSweep> logger)
+    public OrphanChunkBlobSweep(
+        RegistryDbContext db, IBlobStore blobs, BlobDeletionGuard guard, IOptions<ObjectStoreOptions> options, ILogger<OrphanChunkBlobSweep> logger)
     {
         _db = db;
         _blobs = blobs;
+        _guard = guard;
         _options = options.Value;
         _logger = logger;
     }
@@ -59,6 +69,10 @@ public sealed class OrphanChunkBlobSweep
                 .Concat(_db.TranscriptChunks.Select(c => c.BlobKey).OrderBy(key => key).Take(1))
                 .ToListAsync(cancellationToken);
             sawNoReferences |= referenced.Count == 0;
+
+            // After the references, not before: see BlobDeletionGuard.
+            if (!await _guard.KnowsSchemaAsync("The orphaned chunk blob sweep", cancellationToken))
+                return new OrphanChunkBlobSweepResult(listed, deleted, Stopped: true);
 
             var orphans = OrphanChunkBlobPolicy.SelectOrphans(
                 page.Select(b => (b.Key, b.LastModified)), referenced.ToHashSet(StringComparer.Ordinal),
@@ -85,7 +99,7 @@ public sealed class OrphanChunkBlobSweep
 /// <summary>What one sweep pass did.</summary>
 /// <param name="Listed">Chunk blobs the store listed.</param>
 /// <param name="Deleted">Orphans among them that the pass deleted; another instance sweeping at the same time may have deleted some of them first.</param>
-/// <param name="Stopped">Whether the pass stopped early because the database referenced no chunk blob while the store held old ones.</param>
+/// <param name="Stopped">Whether the pass stopped early because the database referenced no chunk blob while the store held old ones, or because a newer registry migrated the database.</param>
 public sealed record OrphanChunkBlobSweepResult(int Listed, int Deleted, bool Stopped);
 
 /// <summary>Runs <see cref="OrphanChunkBlobSweep"/> at startup and then every <see cref="ObjectStoreOptions.OrphanSweepInterval"/>.</summary>

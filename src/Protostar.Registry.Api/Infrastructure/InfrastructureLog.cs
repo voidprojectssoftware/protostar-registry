@@ -28,6 +28,11 @@ internal static partial class InfrastructureLog
         "again, or restore the backup taken before updating to it (on a home server: ./registry.sh rollback).")]
     public static partial void NewerSchema(this ILogger logger, string version, int count, string migrations);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Work} stopped and deletes nothing more: a newer registry than this one ({Version}) migrated this database while " +
+        "this one was running. It has {Count} migration(s) this build does not know: {Migrations}. Blobs this build sees no reference to may be in use. " +
+        "Stop this instance once the newer release serves.")]
+    public static partial void StoppedByNewerSchema(this ILogger logger, string work, string version, int count, string migrations);
+
     /// <remarks>The error is the registry's own sentence naming the setting and the values it takes.</remarks>
     [LoggerMessage(Level = LogLevel.Critical, Message = "{Error}")]
     public static partial void InvalidMigrationMode(this ILogger logger, string error);

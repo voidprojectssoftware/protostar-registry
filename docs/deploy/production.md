@@ -361,6 +361,11 @@ checks as `validate` does, and refuses a database that is empty, behind or newer
 having listed, deleted and changed nothing. With `off` no command looks at the schema, so `sweep-orphan-blobs` and
 `compact-sessions`, which delete blobs, must then come from the release the schema belongs to.
 
+A registry that is still serving when a newer release migrates its database, as in a rolling deploy, stops its orphan sweep
+and its compaction: each checks the applied migrations again before it deletes, logs one warning, and deletes nothing more.
+`sweep-orphan-blobs` and `compact-sessions` do the same part way through, and exit with code 1. With `off` nothing checks, so
+stop the old instances before migrating.
+
 `apply` and `validate` both refuse a database a newer release migrated, as above. The image runs the migration on its
 own, with no .NET SDK needed, given the same settings as the registry (at least `ConnectionStrings__registrydb`):
 

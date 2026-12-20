@@ -68,6 +68,16 @@ latest, with no intermediate versions to install first; a migration changed afte
 existing databases ran. If that ever has to change, it needs an ADR, and `scripts/registry.sh` must enforce the upgrade
 path. CI refuses a branch that changes one (`scripts/check-shipped-migrations.sh`; run it locally before pushing).
 
+A migration that moves where blob references are kept needs two releases, because instances of the release before it keep
+running, sweeping and compacting until the deploy replaces them. `OrphanChunkBlobSweep` and `TranscriptCompactor` stop when
+they see a migration their build does not know (`BlobDeletionGuard`, registry#273), but they can be in the middle of deleting
+when it commits. So:
+
+- The release that adds the new place keeps `TranscriptChunks.BlobKey` filled with every blob a chunk uses. Only the
+  release after it may stop filling it or drop it.
+- Its migration takes `LOCK TABLE "TranscriptChunks" IN SHARE ROW EXCLUSIVE MODE` before it copies the keys, so it waits for
+  a compaction that is saving, and a compaction that starts saving later sees the migration and stops.
+
 `dotnet ef migrations remove` connects to the database to check whether a migration was applied; for an
 unapplied migration, delete its two files and `git checkout` the `RegistryDbContextModelSnapshot.cs`
 instead, then re-add.
