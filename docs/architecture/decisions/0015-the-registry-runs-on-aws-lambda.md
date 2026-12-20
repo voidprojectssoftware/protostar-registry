@@ -65,7 +65,8 @@ EF Core's lock, and the write paths rely on Postgres constraints.
 - Schema step before serving (`Program.cs:386`), default `apply`. With many instances starting together it is safe (EF
   Core's lock) but slow, and a cold start must never run a migration. Lambda runs `Database:Migrate=validate`; the
   deploy runs `migrate` once, before the new image takes traffic.
-- `ObjectStoreFolderCheck` (`Program.cs:391`) does nothing for `s3`.
+- `ObjectStoreFolderCheck` (`Program.cs:391`) does nothing for `s3`. *Update (registry#274):* it is now
+  `ObjectStoreOwnership` and checks the bucket too, with one small `GetObject` on a cold start (ADR 0016).
 - Bucket creation on first use: `S3BlobStore.EnsureBucketAsync` calls `PutBucket` (`Infrastructure/BlobStorage.cs:253,
   265`). On AWS the bucket belongs to Terraform and the function's role should not have `s3:CreateBucket`; with a
   least-privilege role this call fails and takes every put and list down with it. Needs a setting to skip it.

@@ -15,6 +15,7 @@ public sealed class ObjectOnlyS3Proxy : IAsyncDisposable
     private readonly HttpClient _upstream = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
     private readonly string _storeUrl;
     private readonly WebApplication _proxy;
+    private int _turnedAway;
 
     private ObjectOnlyS3Proxy(string storeUrl)
     {
@@ -25,6 +26,12 @@ public sealed class ObjectOnlyS3Proxy : IAsyncDisposable
         _proxy = builder.Build();
         _proxy.Run(ForwardAsync);
     }
+
+    /// <summary>Whether the store answers 503 to everything, as one that is still starting does.</summary>
+    public bool Starting { get; set; }
+
+    /// <summary>How many calls were answered 503.</summary>
+    public int TurnedAway => _turnedAway;
 
     /// <summary>The proxy's base URL, which a registry's <c>ObjectStore:ServiceUrl</c> is pointed at.</summary>
     public string Url => _proxy.Urls.Single();
@@ -62,6 +69,13 @@ public sealed class ObjectOnlyS3Proxy : IAsyncDisposable
 
     private async Task ForwardAsync(HttpContext context)
     {
+        if (Starting)
+        {
+            Interlocked.Increment(ref _turnedAway);
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+
         var request = context.Request;
         var path = (request.Path.Value ?? "/").TrimStart('/');
         var slash = path.IndexOf('/');

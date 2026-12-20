@@ -71,6 +71,10 @@ public static class ObjectStoreOwnership
     /// <summary>How many of the database's blobs are looked for in a store without a marker, one small request each.</summary>
     private const int SampleSize = 10;
 
+    /// <summary>How long a start waits for a store that does not answer.</summary>
+    /// <remarks>An object store started beside the registry (<c>registry.sh update</c>, a rebooted server) takes a few seconds before it serves.</remarks>
+    private static readonly TimeSpan StoreWait = TimeSpan.FromSeconds(30);
+
     /// <summary>Decides what to do about the store from what it and the database hold.</summary>
     /// <param name="recorded">The id this database recorded, or <c>null</c> for none.</param>
     /// <param name="marker">The id the store's marker holds, or <c>null</c> when it has none.</param>
@@ -113,7 +117,7 @@ public static class ObjectStoreOwnership
             Guid? marker;
             try
             {
-                marker = await ReadMarkerAsync(store, cancellationToken);
+                marker = await ReadMarkerOnceAvailableAsync(store, provider, logger, cancellationToken);
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
             {
@@ -283,6 +287,24 @@ public static class ObjectStoreOwnership
         DateTimeOffset? now = DateTimeOffset.UtcNow;
         return db.ObjectStoreRecords.Where(r => r.StoreId == storeId).ExecuteUpdateAsync(
             set => set.SetProperty(r => r.Provider, provider).SetProperty(r => r.MarkedAt, now), cancellationToken);
+    }
+
+    private static async Task<Guid?> ReadMarkerOnceAvailableAsync(IBlobStore store, string provider, ILogger logger, CancellationToken cancellationToken)
+    {
+        var waiting = System.Diagnostics.Stopwatch.StartNew();
+        for (var waited = false; ; waited = true)
+        {
+            try
+            {
+                return await ReadMarkerAsync(store, cancellationToken);
+            }
+            catch (BlobStoreUnavailableException) when (waiting.Elapsed < StoreWait)
+            {
+                if (!waited)
+                    logger.WaitingForObjectStore(Setting(provider), (int)StoreWait.TotalSeconds);
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+            }
+        }
     }
 
     /// <summary>The id the marker holds, <c>null</c> when there is no marker, or <see cref="Guid.Empty"/> for one that holds no id, which matches nothing recorded.</summary>

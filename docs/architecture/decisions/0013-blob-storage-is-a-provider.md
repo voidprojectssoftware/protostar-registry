@@ -93,6 +93,9 @@ test. Native Azure Blob and GCS adapters are written only when someone cannot us
   put as the issue sketched, so `FileSystemBlobStore` stays a plain `IBlobStore` with no database behind it. Taking a
   folder on deliberately (blobs copied in from a bucket or a backup) is the operator command `adopt-object-store-folder`,
   not a setting, so it cannot be left on to wave through the next unmounted volume. Nothing changes for `s3`.
+- *Update (registry#274, 2026-12-20):* buckets have the same marker and the same check, now `ObjectStoreOwnership`, and the
+  command is `adopt-object-store` for both providers ([ADR 0016](./0016-an-object-store-belongs-to-one-database.md)). The
+  adapters read and write the marker.
 - *Update (registry#207, 2026-12-14):* besides the contract suite, the acceptance features that touch blobs (tagged
   `@object-store`: reading and deleting sessions, the orphan sweep, reprocessing) also run in CI with the whole registry
   on the filesystem provider (`PROTOSTAR_ACCEPTANCE_OBJECT_STORE=filesystem`, job `filesystem-features`), and the

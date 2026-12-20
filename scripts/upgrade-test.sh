@@ -3,9 +3,9 @@
 #
 #   scripts/upgrade-test.sh <old image> <new image> [<new version>]
 #
-# Starts <old image> on a fresh Postgres and object store, signs in and pushes a skill through the API, then
-# replaces the registry with <new image> on the same database and checks /health, /v1/meta (the version, when
-# given) and that the same access token still reads the skill. Last, it records a migration the new image does
+# Starts <old image> on a fresh Postgres and object store, signs in and pushes a skill and a session through the API, then
+# replaces the registry with <new image> on the same database and bucket and checks /health, /v1/meta (the version, when
+# given), that the same access token still reads both, and that the database recorded the bucket as its own (registry#274). Last, it records a migration the new image does
 # not know and checks the new image refuses to start on that database and changes nothing.
 #
 # Everything it starts is named after PREFIX (default upgrade-test) and removed at the end. The registry
@@ -86,6 +86,15 @@ marker="upgrade-probe-$(openssl rand -hex 8)"
 printf -- '---\nname: upgrade-probe\ndescription: Stored by the old image.\n---\n%s\n' "$marker" > "$work/SKILL.md"
 curl -sf -H "Authorization: Bearer $token" -F "file=@$work/SKILL.md;filename=SKILL.md" "$base/v1/skills" >/dev/null ||
   fail "the old image did not take the skill."
+session="$(cat /proc/sys/kernel/random/uuid)" machine="$(cat /proc/sys/kernel/random/uuid)"
+printf '{"type":"user","sessionId":"%s","message":{"role":"user","content":"%s"}}\n' "$session" "$marker" > "$work/session.jsonl"
+auth=(-H "Authorization: Bearer $token")
+curl -sf "${auth[@]}" -X PUT --json '{"name":"upgrade","operatingSystem":"linux"}' "$base/v1/machines/$machine" >/dev/null &&
+  curl -sf "${auth[@]}" -X PUT --json "{\"kind\":\"session\",\"machineId\":\"$machine\",\"sourcePath\":\"/tmp/$session.jsonl\"}" \
+    "$base/v1/transcripts/claude-code/$session" >/dev/null &&
+  curl -sf "${auth[@]}" -H "Content-Type: application/octet-stream" --data-binary "@$work/session.jsonl" \
+    "$base/v1/transcripts/claude-code/$session/content?revision=1&offset=0&machineId=$machine" >/dev/null ||
+  fail "the old image did not take the session."
 old_migrations="$(psql_registry 'SELECT count(*) FROM "__EFMigrationsHistory"')"
 echo "Stored skill upgrade-probe ($marker); the database has $old_migrations migrations."
 
@@ -103,7 +112,11 @@ echo "The database has $new_migrations migrations (was $old_migrations)."
 curl -sf -H "Authorization: Bearer $token" "$base/v1/skills/upgrade-probe/files" |
   jq -er '.files[] | select(.path == "SKILL.md") | .content' | base64 -d | grep -q "$marker" ||
   fail "the new image did not return the skill the old one stored, with the old image's token."
-echo "The new image returns the skill, to the token the old image issued."
+curl -sf "${auth[@]}" "$base/v1/transcripts/claude-code/$session/content" | grep -q "$marker" ||
+  fail "the new image did not return the session the old one stored."
+[[ "$(psql_registry "SELECT \"Provider\" FROM \"ObjectStoreFolders\" WHERE \"MarkedAt\" IS NOT NULL")" == s3 ]] ||
+  fail "the new image did not record the old one's bucket as this database's."
+echo "The new image returns the skill and the session, to the token the old image issued, and knows its bucket."
 
 step "Record a migration the new image does not know, and start it again"
 docker rm -f "$registry" >/dev/null

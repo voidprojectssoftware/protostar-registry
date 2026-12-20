@@ -134,11 +134,18 @@ ObjectStore__CreateBucket=false
   bucket's region (default `us-east-1`).
 - **`ObjectStore__ForcePathStyle=false`**: AWS's own addressing, the bucket in the host name. The default `true` is for
   RustFS and other self-hosted stores.
-- **`ObjectStore__CreateBucket=false`**: the bucket belongs to Terraform and must exist before the registry starts. The
+- **`ObjectStore__CreateBucket=false`**: the bucket belongs to Terraform and must exist before the registry starts, which refuses a bucket it cannot read. The
   registry then makes only object calls, so the role needs `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and
   `s3:ListBucket`, and no `s3:CreateBucket`.
 
-The bucket belongs to this database alone: the orphan sweep deletes blobs the database does not reference. See
+The bucket belongs to this database alone: the orphan sweep deletes blobs the database does not reference. The registry
+keeps a marker in the bucket, `.protostar-store-id`, and refuses a bucket whose marker is not its database's. A cold start
+reads it: one `GetObject` of 37 bytes, no write and no listing. Only the first cold start on a bucket without a marker does
+more (at most 13 small calls, one of them a write), and several at once agree on one marker. The deploy's `migrate` does not
+look at the bucket. The scheduled `sweep-orphan-blobs` never marks one, so it exits with code 1 until the function has started
+on it once. After restoring Aurora to a time before the bucket was marked, the registry refuses the bucket until you run
+`adopt-object-store`. Run it the way you run `migrate`, also when the registry refuses a bucket you know is right
+([why it refuses](../self-hosting/object-store.md#if-the-registry-refuses-to-start-on-its-folder-or-bucket)). See
 [Use AWS S3 with a role](../self-hosting/object-store.md#use-aws-s3-with-a-role).
 
 **The filesystem provider is not for Lambda.** `ObjectStore__Provider=filesystem` needs a folder that every instance
