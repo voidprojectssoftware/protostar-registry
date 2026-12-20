@@ -30,8 +30,9 @@ namespace Protostar.Registry.Api.Sessions;
 /// A deploy can migrate the database while this build still runs, and the newer release may reference blobs where this build
 /// does not look. So each page, after its references are read and before anything is deleted, asks
 /// <see cref="BlobDeletionGuard"/>, and the pass stops at the first page that finds a migration this build does not know
-/// (registry#273), or a store whose marker is no longer this database's (registry#274). What is left is a migration that commits while one page's orphans are being deleted; the rule on moving
-/// blob references in <c>AGENTS.md</c> covers it.
+/// (registry#273), or a store whose marker is no longer this database's (registry#274). What is
+/// left is a migration that commits while one page's orphans are being deleted; the rule on moving blob references in
+/// <c>AGENTS.md</c> covers it.
 /// </para>
 /// </remarks>
 public sealed class OrphanChunkBlobSweep

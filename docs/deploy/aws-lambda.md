@@ -134,9 +134,9 @@ ObjectStore__CreateBucket=false
   bucket's region (default `us-east-1`).
 - **`ObjectStore__ForcePathStyle=false`**: AWS's own addressing, the bucket in the host name. The default `true` is for
   RustFS and other self-hosted stores.
-- **`ObjectStore__CreateBucket=false`**: the bucket belongs to Terraform and must exist before the registry starts, which refuses a bucket it cannot read. The
-  registry then makes only object calls, so the role needs `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and
-  `s3:ListBucket`, and no `s3:CreateBucket`.
+- **`ObjectStore__CreateBucket=false`**: the bucket belongs to Terraform and must exist before the registry
+  starts, which refuses a bucket it cannot read. The registry then makes only object calls, so the role needs
+  `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and `s3:ListBucket`, and no `s3:CreateBucket`.
 
 The bucket belongs to this database alone: the orphan sweep deletes blobs the database does not reference. The registry
 keeps a marker in the bucket, `.protostar-store-id`, and refuses a bucket whose marker is not its database's. A cold start
