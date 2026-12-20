@@ -325,7 +325,9 @@ public sealed class TelemetrySteps
         await _scenario.StopAsync();
         var settings = ExportingSettings();
         settings["ObjectStore:ServiceUrl"] = $"http://{_unresolvableHost}:9000";
-        await _scenario.StartAsync(kestrel: true, settings: settings);
+        // The store went away after the registry had started on it: without the marker it would not start at all.
+        var marker = (await _scenario.QueryAsync("""SELECT "StoreId" FROM "ObjectStoreFolders" """)).Single()[0]!;
+        await _scenario.StartAsync(services => RememberedMarkerStore.AddTo(services, marker), settings, kestrel: true);
         await _scenario.SignInAsync("alice");
     }
 
