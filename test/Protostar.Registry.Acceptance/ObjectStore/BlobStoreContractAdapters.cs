@@ -132,7 +132,8 @@ public sealed class RustFsContainer : IAsyncLifetime
         .WithEnvironment("RUSTFS_ACCESS_KEY", AccessKey)
         .WithEnvironment("RUSTFS_SECRET_KEY", SecretKey)
         .WithPortBinding(S3Port, assignRandomHostPort: true)
-        .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(S3Port).ForPath("/health")))
+        // Not /health, which answers 200 while S3 requests still get 503. Serving, S3 refuses an anonymous listing.
+        .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(S3Port).ForPath("/").ForStatusCode(System.Net.HttpStatusCode.Forbidden)))
         .Build();
 
     public string Url => $"http://{_container.Hostname}:{_container.GetMappedPublicPort(S3Port)}";

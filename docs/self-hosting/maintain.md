@@ -103,6 +103,9 @@ object store would point at chunks deleted after the backup. Chunks uploaded aft
 4. Check it: `curl -sk https://<address>/v1/meta` (for the trial, `curl -s http://127.0.0.1:$PORT/v1/meta`) shows the new `version`, and `protostar auth status` still
    says you are signed in. The registry applies any database migration by itself when it starts.
 
+From the release after 0.18 the registry also marks its bucket as its database's at that first start, by itself
+([what it checks](./object-store.md#if-the-registry-refuses-to-start-on-its-folder-or-bucket)).
+
 To go back by hand, follow [Restore](#restore) with the backup from step 1, then start the release you had.
 
 To run the migration as its own step, or read its SQL before it runs, see
@@ -188,6 +191,9 @@ current data**, so only do it when that data is lost or unwanted.
    docker volume create protostar-objectstore
    docker run --rm -v protostar-objectstore:/data -v "$BACKUP":/backup:ro alpine tar xzf /backup/objectstore.tgz -C /data
    ```
+   The database and the object store must come from the same backup. A dump from before the registry marked its object
+   store, beside a store that has the mark, is refused until you
+   [adopt the store](./object-store.md#take-a-folder-or-bucket-on-purpose).
 6. Start the object store and the registry with the same `docker run` commands as when you set up, then check
    `/health` and run `protostar sessions list`.
 7. On each machine that backs up to this registry, run `protostar sessions push --verify` once. The CLI

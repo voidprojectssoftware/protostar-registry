@@ -96,6 +96,19 @@ public sealed class ObjectStoreBucketSteps
     [Then("the registry restarts")]
     public Task WhenTheRegistryRestarts() => StartAsync(_scenario, _bucket);
 
+    [When("the registry restarts while the object store is still starting, which then comes up")]
+    public async Task WhenTheStoreIsStillStarting()
+    {
+        _proxy!.Starting = true;
+        var starting = Task.Run(() => StartAsync(_scenario, _bucket));
+        // More calls than the AWS SDK makes of one request, so the registry itself asked again.
+        while (_proxy.TurnedAway < 12 && !starting.IsCompleted)
+            await Task.Delay(50);
+        Assert.False(starting.IsCompleted, "The registry gave up on a store that was still starting.");
+        _proxy.Starting = false;
+        await starting;
+    }
+
     [When("the registry restarts on an empty bucket")]
     public async Task WhenTheRegistryRestartsOnAnEmptyBucket()
     {
@@ -309,6 +322,8 @@ public sealed class ObjectStoreBucketSteps
         ["ObjectStore:SecretKey"] = RegistryInfrastructure.SecretKey,
         ["ObjectStore:Bucket"] = bucket,
         ["ObjectStore:CreateBucket"] = "false",
+        // So a sweep that should not have run would show: it deletes whatever its database does not reference.
+        ["ObjectStore:OrphanSweepGrace"] = "00:00:00",
     };
 
     private async Task StartAsync(RegistryScenario registry, string bucket)

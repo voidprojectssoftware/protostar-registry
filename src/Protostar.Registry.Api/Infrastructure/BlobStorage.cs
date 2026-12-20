@@ -38,11 +38,15 @@ public interface IBlobStore
     /// The marker is not a blob: no listing returns it, and no key names it, so nothing that sweeps, compacts or serves blobs can
     /// reach it. Only <see cref="ObjectStoreOwnership"/> uses it. One small read.
     /// </remarks>
+    /// <exception cref="BlobStoreUnavailableException">The store did not answer, or said it cannot serve now; it may in a moment.</exception>
     Task<string?> ReadMarkerAsync(CancellationToken cancellationToken);
 
     /// <summary>Writes the store's marker, replacing any it had.</summary>
     Task WriteMarkerAsync(string content, CancellationToken cancellationToken);
 }
+
+/// <summary>The object store did not answer, or said it cannot serve now, as one that is still starting does.</summary>
+public sealed class BlobStoreUnavailableException(Exception innerException) : Exception("The object store is not available.", innerException);
 
 /// <summary>The store's marker (<see cref="IBlobStore.ReadMarkerAsync"/>).</summary>
 public static class BlobStoreMarker
@@ -320,6 +324,10 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
         catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchKey" || (ex.ErrorCode == "NoSuchBucket" && _createsBucket))
         {
             return null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or AmazonServiceException { StatusCode: 0 or >= System.Net.HttpStatusCode.InternalServerError })
+        {
+            throw new BlobStoreUnavailableException(ex);
         }
     }
 

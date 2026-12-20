@@ -62,6 +62,11 @@ Feature: The registry runs only on the bucket that belongs to its database
       Then the registry started
       And alice still reads "before the backup"
 
+    Scenario: A registry started beside an object store that is still starting waits for it
+      Given a registry on a new, empty bucket over an empty database
+      When the registry restarts while the object store is still starting, which then comes up
+      Then the registry started
+
   Rule: what is refused, with nothing changed
 
     Scenario: An empty database beside a bucket full of sessions

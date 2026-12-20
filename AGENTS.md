@@ -208,6 +208,8 @@ Every action is one trace, from the CLI through the registry (ADR 0011, epic pro
   `FileSystem.{Operation}` with `protostar.blob.key`, each with `protostar.bytes` or `protostar.item.count`. Keys are
   recorded because they are made of ids; a key that ever includes a name a user typed must stop being recorded. A new
   adapter runs the contract suite (`test/Protostar.Registry.Acceptance/ObjectStore/BlobStoreContract.cs`).
+- **Every path that uses the object store checks whose it is first,** with `ObjectStoreOwnership.CheckAsync` (ADR 0016): serving
+  and each operator command. Background work that deletes blobs also asks `BlobDeletionGuard` just before it deletes.
 - **Leave the redaction alone:** ServiceDefaults replaces every query value on server and client spans with `Redacted`
   (`Extensions.RedactQuery`; the instrumentations redact only signature keys). No
   `OTEL_DOTNET_EXPERIMENTAL_*_DISABLE_URL_QUERY_REDACTION`, no `EnableSensitiveDataLogging`, no Npgsql

@@ -63,11 +63,11 @@ Transcript content lives in an S3-compatible object store (`s3`, the default) or
 | Variable | Required | Meaning | Example |
 |---|---|---|---|
 | `ObjectStore__Provider` | no (default `s3`) | `s3` for any S3-compatible store, or `filesystem` for a folder. Any other value refuses to start. | `filesystem` |
-| `ObjectStore__Root` | for `filesystem` | The folder blobs are stored in. The image makes `/var/lib/protostar-registry/blobs` writable by its user; mount a volume there. It must belong to this database alone, as a bucket must, and every registry host must see the same folder. The registry refuses to start on a folder it did not write to, such as an unmounted volume ([object store](../self-hosting/object-store.md#if-the-registry-refuses-to-start-on-its-folder)). | `/var/lib/protostar-registry/blobs` |
+| `ObjectStore__Root` | for `filesystem` | The folder blobs are stored in. The image makes `/var/lib/protostar-registry/blobs` writable by its user; mount a volume there. It must belong to this database alone, as a bucket must, and every registry host must see the same folder. The registry refuses to start on a folder it did not write to, such as an unmounted volume ([object store](../self-hosting/object-store.md#if-the-registry-refuses-to-start-on-its-folder-or-bucket)). | `/var/lib/protostar-registry/blobs` |
 | `ObjectStore__ServiceUrl` | for `s3`, unless AWS S3 | The store's base URL. Empty means AWS S3 itself, chosen by `ObjectStore__Region`. | `http://objectstore:9000` |
 | `ObjectStore__AccessKey` | for `s3` with static keys | Access key. For RustFS, the `RUSTFS_ACCESS_KEY` it was started with. Leave it and `ObjectStore__SecretKey` both empty to use the AWS SDK's default credential chain (an AWS role, `AWS_*` variables, a profile). One without the other refuses to start. | 24 random characters |
 | `ObjectStore__SecretKey` | for `s3` with static keys | Secret key. For RustFS, `RUSTFS_SECRET_KEY`. Set with `ObjectStore__AccessKey`, or neither. | 48 random characters |
-| `ObjectStore__Bucket` | no (default `protostar-registry`) | `s3` only. Bucket for transcript content. Created on first use if missing, unless `ObjectStore__CreateBucket` is `false`. It must belong to this database alone (the orphan sweep deletes blobs this database does not reference). | `protostar-registry` |
+| `ObjectStore__Bucket` | no (default `protostar-registry`) | `s3` only. Bucket for transcript content. Created on first use if missing, unless `ObjectStore__CreateBucket` is `false`. It must belong to this database alone (the orphan sweep deletes blobs this database does not reference): the registry keeps a marker in it and refuses to start on another database's bucket ([object store](../self-hosting/object-store.md#if-the-registry-refuses-to-start-on-its-folder-or-bucket)). | `protostar-registry` |
 | `ObjectStore__CreateBucket` | no (default `true`) | `s3` only. Whether the registry creates its bucket on first use. `false` for a bucket something else owns: the registry then makes only object calls (put, get, list and delete objects), so a role with `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and `s3:ListBucket` is enough, and the bucket must exist before it starts. | `false` on AWS |
 | `ObjectStore__ForcePathStyle` | no (default `true`) | `s3` only. Whether the bucket goes in the path (`host/bucket/key`), as RustFS and other self-hosted stores expect. `false` on AWS S3, whose default is the bucket in the host name. | `false` on AWS |
 | `ObjectStore__Region` | no (default `us-east-1`) | `s3` only. Signing region, and with no `ObjectStore__ServiceUrl` the AWS region the bucket is in. Irrelevant to RustFS. | `us-east-1` |
@@ -80,8 +80,9 @@ the store holds chunk blobs older than the grace period, the likely cause is a c
 settings that name the wrong database or store. The sweep then stops with one warning on each pass, and
 `sweep-orphan-blobs` (one pass on demand, then exit) exits with code 1. The cost: a registry whose last session was
 deleted keeps any orphans left in the store until it stores a session again. This catches only a database with no
-sessions. One that has sessions of its own and is pointed at another registry's bucket still deletes that registry's
-blobs, so check the pairing before the registry serves.
+sessions. A registry pointed at a store that is not its database's does not start at all, and neither does a command,
+whatever `Database__Migrate` says ([ADR 0016](../architecture/decisions/0016-an-object-store-belongs-to-one-database.md)). That
+also means the registry needs its object store to start: it waits up to 30 seconds for one that does not answer, then exits.
 
 ### Reprocessing
 
@@ -355,7 +356,7 @@ Kubernetes Job, a pipeline, or a DBA who reviews schema changes first), set `Dat
 | `validate` | Serves only when no migration is pending. Otherwise it logs one `crit` line naming the pending migrations and exits with code 1, changing nothing. |
 | `off` | Does not look at the schema. For a deployment that manages it entirely elsewhere; the newer-schema refusal does not run either. |
 
-The operator commands `compact-sessions`, `reparse-sessions` and `adopt-object-store-folder` do the same before anything
+The operator commands `compact-sessions`, `reparse-sessions` and `adopt-object-store` do the same before anything
 else, and exit with code 1 where the registry would refuse to start. `sweep-orphan-blobs` never migrates: with `apply` it
 checks as `validate` does, and refuses a database that is empty, behind or newer with one `crit` line and exit code 1,
 having listed, deleted and changed nothing. With `off` no command looks at the schema, so `sweep-orphan-blobs` and
