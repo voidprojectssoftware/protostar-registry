@@ -56,7 +56,7 @@ public sealed class OrphanChunkBlobSweep
             var referenced = await _db.TranscriptChunks.AsNoTracking()
                 .Where(c => keys.Contains(c.BlobKey))
                 .Select(c => c.BlobKey)
-                .Concat(_db.TranscriptChunks.Select(c => c.BlobKey).Take(1))
+                .Concat(_db.TranscriptChunks.Select(c => c.BlobKey).OrderBy(key => key).Take(1))
                 .ToListAsync(cancellationToken);
             sawNoReferences |= referenced.Count == 0;
 

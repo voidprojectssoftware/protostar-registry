@@ -65,6 +65,7 @@ public sealed class OrphanSweepSteps
     {
         Assert.True(_command.ExitCode == 0, $"The command exited {_command.ExitCode}: {_command.Output}");
         Assert.Contains($"deleted {deleted} orphans.", _command.Output);
+        Assert.DoesNotContain("\"LogLevel\":\"Warning\"", _command.Output);
     }
 
     [Then("the command refuses, naming {string}")]
