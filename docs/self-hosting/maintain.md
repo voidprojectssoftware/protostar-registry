@@ -103,7 +103,7 @@ object store would point at chunks deleted after the backup. Chunks uploaded aft
 4. Check it: `curl -sk https://<address>/v1/meta` (for the trial, `curl -s http://127.0.0.1:$PORT/v1/meta`) shows the new `version`, and `protostar auth status` still
    says you are signed in. The registry applies any database migration by itself when it starts.
 
-From the release after 0.18 the registry also marks its bucket as its database's at that first start, by itself
+Since registry#274 the registry also marks its bucket as its database's the first time it starts on it, by itself
 ([what it checks](./object-store.md#if-the-registry-refuses-to-start-on-its-folder-or-bucket)).
 
 To go back by hand, follow [Restore](#restore) with the backup from step 1, then start the release you had.
