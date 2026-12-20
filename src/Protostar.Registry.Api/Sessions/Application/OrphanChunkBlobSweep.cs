@@ -18,6 +18,14 @@ namespace Protostar.Registry.Api.Sessions;
 /// every instance reaches the same verdict about a key, and deleting a key another instance already deleted
 /// succeeds. What protects a blob whose row has not committed yet is the grace period, not locking.
 /// </para>
+/// <para>
+/// To a database that references no chunk blob at all, every blob is an orphan, and the likely reason is that the
+/// registry was pointed at the wrong database or the wrong store. So the pass then deletes nothing and stops at the first
+/// blob it would have deleted (registry#271). The same statement that finds a page's referenced keys answers whether there
+/// are any, so both come from one snapshot, and one page that saw none stops the pass for good: a session pushed while it
+/// runs does not turn the rest of a foreign store into orphans. The guard knows nothing more than that. Once a wrongly
+/// paired database has a session of its own, the next pass sweeps.
+/// </para>
 /// </remarks>
 public sealed class OrphanChunkBlobSweep
 {
@@ -39,18 +47,28 @@ public sealed class OrphanChunkBlobSweep
     {
         var listed = 0;
         var deleted = 0;
+        var sawNoReferences = false;
         await foreach (var page in _blobs.ListAsync(TranscriptChunk.BlobKeyPrefix, cancellationToken))
         {
             listed += page.Count;
             var keys = page.Select(b => b.Key).ToList();
+            // Plus any one key of the whole table, in the same statement: an empty answer means the database references nothing.
             var referenced = await _db.TranscriptChunks.AsNoTracking()
                 .Where(c => keys.Contains(c.BlobKey))
                 .Select(c => c.BlobKey)
+                .Concat(_db.TranscriptChunks.Select(c => c.BlobKey).Take(1))
                 .ToListAsync(cancellationToken);
+            sawNoReferences |= referenced.Count == 0;
 
             var orphans = OrphanChunkBlobPolicy.SelectOrphans(
                 page.Select(b => (b.Key, b.LastModified)), referenced.ToHashSet(StringComparer.Ordinal),
                 DateTimeOffset.UtcNow, _options.OrphanSweepGrace);
+            if (sawNoReferences && orphans.Count > 0)
+            {
+                _logger.OrphanSweepStopped(deleted);
+                return new OrphanChunkBlobSweepResult(listed, deleted, Stopped: true);
+            }
+
             foreach (var key in orphans)
             {
                 await _blobs.DeleteAsync(key, cancellationToken);
@@ -60,14 +78,15 @@ public sealed class OrphanChunkBlobSweep
         }
 
         _logger.OrphanSweepFinished(listed, deleted);
-        return new OrphanChunkBlobSweepResult(listed, deleted);
+        return new OrphanChunkBlobSweepResult(listed, deleted, Stopped: false);
     }
 }
 
 /// <summary>What one sweep pass did.</summary>
 /// <param name="Listed">Chunk blobs the store listed.</param>
 /// <param name="Deleted">Orphans among them that the pass deleted; another instance sweeping at the same time may have deleted some of them first.</param>
-public sealed record OrphanChunkBlobSweepResult(int Listed, int Deleted);
+/// <param name="Stopped">Whether the pass stopped early because the database referenced no chunk blob while the store held old ones.</param>
+public sealed record OrphanChunkBlobSweepResult(int Listed, int Deleted, bool Stopped);
 
 /// <summary>Runs <see cref="OrphanChunkBlobSweep"/> at startup and then every <see cref="ObjectStoreOptions.OrphanSweepInterval"/>.</summary>
 /// <remarks>A failed pass is logged and the next one runs on schedule; one bad pass should not stop sweeping for the life of the process.</remarks>
@@ -94,7 +113,7 @@ public sealed class OrphanChunkBlobSweepService : BackgroundService
             {
                 await using var scope = _scopes.CreateAsyncScope();
                 var result = await scope.ServiceProvider.GetRequiredService<OrphanChunkBlobSweep>().RunAsync(stoppingToken);
-                activity.Items(result.Deleted).Outcome(ProtostarOutcome.Ok);
+                activity.Items(result.Deleted).Outcome(result.Stopped ? ProtostarOutcome.Skipped : ProtostarOutcome.Ok);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {

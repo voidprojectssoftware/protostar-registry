@@ -199,7 +199,8 @@ tasks from EventBridge Scheduler), with the function's settings:
 Each command is an argument to the image's entry point (`dotnet Protostar.Registry.Api.dll <command>`), does one pass
 and exits without serving HTTP. `sweep-orphan-blobs` runs even with `ObjectStore__OrphanSweepEnabled=false`.
 All three honour `Database__Migrate=validate`, so they refuse a schema the deploy has not migrated yet, or one a newer
-release migrated, and change nothing. See [Reprocessing](./production.md#reprocessing) and [Compaction](./production.md#compaction).
+release migrated, and change nothing. `sweep-orphan-blobs` also exits with code 1, deleting nothing, when the database
+references no session content but the bucket holds some ([why](./production.md#object-store-see-adr-0001-and-adr-0013)). See [Reprocessing](./production.md#reprocessing) and [Compaction](./production.md#compaction).
 
 ## Telemetry
 

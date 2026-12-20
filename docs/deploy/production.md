@@ -75,6 +75,14 @@ Transcript content lives in an S3-compatible object store (`s3`, the default) or
 | `ObjectStore__OrphanSweepInterval` | no (default `06:00:00`) | How often the sweep runs. | `06:00:00` |
 | `ObjectStore__OrphanSweepGrace` | no (default `1.00:00:00`) | How old an unreferenced blob must be before it is deleted. | `1.00:00:00` |
 
+**A sweep with nothing to compare against deletes nothing.** When the database references no transcript chunk at all but
+the store holds chunk blobs older than the grace period, the likely cause is a connection string or `ObjectStore__*`
+settings that name the wrong database or store. The sweep then stops with one warning on each pass, and
+`sweep-orphan-blobs` (one pass on demand, then exit) exits with code 1. The cost: a registry whose last session was
+deleted keeps any orphans left in the store until it stores a session again. This catches only a database with no
+sessions. One that has sessions of its own and is pointed at another registry's bucket still deletes that registry's
+blobs, so check the pairing before the registry serves.
+
 ### Reprocessing
 
 When a release improves how the registry reads sessions (a parser or redaction fix), stored sessions are reread
@@ -347,10 +355,11 @@ Kubernetes Job, a pipeline, or a DBA who reviews schema changes first), set `Dat
 | `validate` | Serves only when no migration is pending. Otherwise it logs one `crit` line naming the pending migrations and exits with code 1, changing nothing. |
 | `off` | Does not look at the schema. For a deployment that manages it entirely elsewhere; the newer-schema refusal does not run either. |
 
-The operator commands that read or change sessions and blobs (`compact-sessions`, `sweep-orphan-blobs`,
-`reparse-sessions`, `adopt-object-store-folder`) do the same before anything else, and exit with code 1 where the registry
-would refuse to start. With `off` they do not look either, so `sweep-orphan-blobs` and `compact-sessions`, which delete
-blobs, must then come from the release the schema belongs to.
+The operator commands `compact-sessions`, `reparse-sessions` and `adopt-object-store-folder` do the same before anything
+else, and exit with code 1 where the registry would refuse to start. `sweep-orphan-blobs` never migrates: with `apply` it
+checks as `validate` does, and refuses a database that is empty, behind or newer with one `crit` line and exit code 1,
+having listed, deleted and changed nothing. With `off` no command looks at the schema, so `sweep-orphan-blobs` and
+`compact-sessions`, which delete blobs, must then come from the release the schema belongs to.
 
 `apply` and `validate` both refuse a database a newer release migrated, as above. The image runs the migration on its
 own, with no .NET SDK needed, given the same settings as the registry (at least `ConnectionStrings__registrydb`):

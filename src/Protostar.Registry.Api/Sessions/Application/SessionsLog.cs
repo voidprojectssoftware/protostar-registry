@@ -10,6 +10,11 @@ internal static partial class SessionsLog
     [LoggerMessage(Level = LogLevel.Information, Message = "Orphaned chunk blob sweep listed {Listed} blobs and deleted {Deleted}")]
     public static partial void OrphanSweepFinished(this ILogger logger, int listed, int deleted);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Orphaned chunk blob sweep stopped, having deleted {Deleted} blobs: this database references no chunk blob " +
+        "at all, but the object store holds chunk blobs older than the grace period. Most likely this database and this store do not belong " +
+        "together: check the connection string and the ObjectStore settings. If they do (the last session was deleted), the blobs are swept once a session is stored again")]
+    public static partial void OrphanSweepStopped(this ILogger logger, int deleted);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "Orphaned chunk blob sweep failed; retrying in {Interval}")]
     public static partial void OrphanSweepFailed(this ILogger logger, Exception exception, TimeSpan interval);
 
