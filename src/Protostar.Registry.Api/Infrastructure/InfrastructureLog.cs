@@ -11,6 +11,12 @@ internal static partial class InfrastructureLog
         "Refusing to start, and nothing was changed. Apply them first (run this image with the argument migrate), or set it to apply.")]
     public static partial void MigrationsMissing(this ILogger logger, string setting, int count, string migrations);
 
+    [LoggerMessage(Level = LogLevel.Critical, Message = "The database is missing {Count} migration(s) this build needs: {Migrations}. Refusing to sweep: " +
+        "the command deletes what the database does not reference, so it never migrates one, and nothing was listed, deleted or changed. " +
+        "If the database should not be empty or behind, check that the connection string names this registry's database. Otherwise migrate it first " +
+        "(start the registry, or run this image with the argument migrate).")]
+    public static partial void SweepNeedsCurrentSchema(this ILogger logger, int count, string migrations);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "The database is up to date; nothing to apply.")]
     public static partial void NothingToMigrate(this ILogger logger);
 

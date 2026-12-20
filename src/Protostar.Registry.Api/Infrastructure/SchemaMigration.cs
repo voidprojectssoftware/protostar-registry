@@ -82,6 +82,31 @@ public static class SchemaMigration
         return false;
     }
 
+    /// <summary>Checks the schema before the <c>sweep-orphan-blobs</c> command, or logs why the command will not run. Never migrates.</summary>
+    /// <remarks>
+    /// <see cref="MigrationMode.Apply"/> only checks here, as <see cref="MigrationMode.Validate"/> does. The sweep deletes
+    /// what the database does not reference, and a schema the command had just created references nothing, so pointed at an
+    /// empty database by mistake it would empty the store (registry#271).
+    /// </remarks>
+    /// <returns><see langword="false"/> when the database is empty, behind or newer; nothing was changed.</returns>
+    public static async Task<bool> CheckForSweepAsync(IServiceProvider services, MigrationMode mode, CancellationToken cancellationToken = default)
+    {
+        if (mode == MigrationMode.Off)
+            return true;
+
+        await using var scope = services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<RegistryDbContext>().Database;
+        var logger = Logger(scope.ServiceProvider);
+        if (!await RefuseNewerSchemaAsync(database, logger, cancellationToken))
+            return false;
+
+        var pending = (await database.GetPendingMigrationsAsync(cancellationToken)).ToList();
+        if (pending.Count == 0)
+            return true;
+        logger.SweepNeedsCurrentSchema(pending.Count, string.Join(", ", pending));
+        return false;
+    }
+
     /// <summary>The <c>migrate</c> operator command: applies pending migrations and returns the exit code.</summary>
     /// <remarks>It applies whatever <see cref="ModeSetting"/> says, because running it is the operator asking for exactly this.</remarks>
     public static async Task<int> MigrateCommandAsync(IServiceProvider services, CancellationToken cancellationToken = default)
