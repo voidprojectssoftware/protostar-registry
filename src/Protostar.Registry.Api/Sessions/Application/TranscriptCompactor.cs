@@ -126,7 +126,7 @@ public sealed class TranscriptCompactor
     public async Task<TranscriptCompactionResult> CompactAsync(Guid transcriptId, bool recompressGzip, CancellationToken cancellationToken)
     {
         _db.ChangeTracker.Clear();
-        if (!await _guard.KnowsSchemaAsync(Work, cancellationToken))
+        if (!await _guard.MayDeleteAsync(Work, cancellationToken))
             return new TranscriptCompactionResult(0, 0, 0, 0, 0, Stopped: true);
 
         var ownerId = await _db.Transcripts.Where(t => t.Id == transcriptId).Select(t => t.OwnerId).SingleOrDefaultAsync(cancellationToken);
@@ -256,7 +256,7 @@ public sealed class TranscriptCompactor
 /// <param name="StoredBefore">What those chunks took in the store before, compressed.</param>
 /// <param name="StoredAfter">What they take now.</param>
 /// <param name="Failed">Transcripts that failed and were left as they were.</param>
-/// <param name="Stopped">Whether it stopped early because a newer registry migrated the database.</param>
+/// <param name="Stopped">Whether it stopped early because a newer registry migrated the database or the store is no longer this database's.</param>
 public sealed record TranscriptCompactionResult(int Transcripts, int Chunks, long StoredBefore, long StoredAfter, int Failed, bool Stopped = false)
 {
     public static TranscriptCompactionResult operator +(TranscriptCompactionResult a, TranscriptCompactionResult b) => new(

@@ -59,7 +59,8 @@ public static class RegistryInfrastructure
             .WithEnvironment("RUSTFS_ACCESS_KEY", ObjectStoreAccessKey)
             .WithEnvironment("RUSTFS_SECRET_KEY", ObjectStoreSecretKey)
             .WithPortBinding(S3Port, assignRandomHostPort: true)
-            .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(S3Port).ForPath("/health")))
+            // Not /health, which answers 200 while S3 requests still get 503. Serving, S3 refuses an anonymous listing.
+            .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(S3Port).ForPath("/").ForStatusCode(System.Net.HttpStatusCode.Forbidden)))
             .Build();
 
         _collector = TelemetryCollector.Build(Label);
