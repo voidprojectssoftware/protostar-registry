@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.17.0...v0.18.0) (2026-12-20)
+
+
+### Features
+
+* refuse requests that did not come through the front door ([#268](https://github.com/voidprojectssoftware/protostar-registry/issues/268)) ([#269](https://github.com/voidprojectssoftware/protostar-registry/issues/269)) ([98f9043](https://github.com/voidprojectssoftware/protostar-registry/commit/98f90430b1826e90931bff0eac3ac90b5b5d2cc0))
+
 ## [0.17.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.16.0...v0.17.0) (2026-12-16)
 
 
