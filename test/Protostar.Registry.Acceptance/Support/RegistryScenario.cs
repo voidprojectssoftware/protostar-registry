@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -39,6 +40,7 @@ public sealed class RegistryScenario
     private readonly ScenarioObjectStore _objectStore = new();
     private RegistryFactory? _factory;
     private RegistryFactory? _secondFactory;
+    private IReadOnlyDictionary<string, string> _settings = new Dictionary<string, string>();
     private bool _databaseCreated;
 
     /// <summary>This scenario's bucket on the shared object store, when the run's provider is <c>s3</c> (<see cref="ScenarioObjectStore"/>).</summary>
@@ -101,8 +103,45 @@ public sealed class RegistryScenario
     {
         if (!_databaseCreated)
             await CreateDatabaseAsync();
+        _settings = settings ?? new Dictionary<string, string>();
         _factory = new RegistryFactory(Database, _objectStore, services, settings, kestrel);
         _factory.StartServer();
+    }
+
+    /// <summary>Runs an operator command as an operator does, <c>dotnet Protostar.Registry.Api.dll &lt;command&gt;</c>, and waits for it to exit.</summary>
+    /// <remarks>
+    /// A process of its own, because <c>WebApplicationFactory</c> cannot pass Program a command. It gets the settings the
+    /// scenario's registry last started with, as environment variables, and may run while that registry serves.
+    /// </remarks>
+    /// <param name="command">The command, such as <c>sweep-orphan-blobs</c>.</param>
+    /// <param name="settings">Settings to add or override for this command only; <c>null</c> for none.</param>
+    /// <returns>The exit code, and standard output and error together.</returns>
+    public async Task<(int ExitCode, string Output)> RunCommandAsync(string command, IReadOnlyDictionary<string, string>? settings = null)
+    {
+        var start = new ProcessStartInfo("dotnet")
+        {
+            ArgumentList = { typeof(Program).Assembly.Location, command },
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            Environment = { ["ASPNETCORE_ENVIRONMENT"] = "Production", ["DOTNET_ENVIRONMENT"] = "Production" },
+        };
+        foreach (var (key, value) in RegistryFactory.HostSettings(Database, _objectStore, _settings).Concat(settings ?? new Dictionary<string, string>()))
+            start.Environment[key.Replace(":", "__")] = value;
+
+        using var process = Process.Start(start)!;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        try
+        {
+            var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
+            var error = process.StandardError.ReadToEndAsync(timeout.Token);
+            await process.WaitForExitAsync(timeout.Token);
+            return (process.ExitCode, await output + await error);
+        }
+        finally
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
     }
 
     /// <summary>The second registry, over the same database and object store as the first. Throws until <see cref="StartSecondInstance"/> has run.</summary>

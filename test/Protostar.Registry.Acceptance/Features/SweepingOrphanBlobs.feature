@@ -23,3 +23,48 @@ Feature: Content no session references is swept from the object store
     And the store holds a chunk blob that no session references
     When the orphan sweep runs
     Then the unreferenced blob is still there
+
+  Rule: the sweep-orphan-blobs command checks the schema before it deletes anything (registry#271)
+
+    A build that does not know the database's schema cannot tell which blobs are referenced. The command does what
+    Database:Migrate says first, as compact-sessions does: apply (the default) migrates, validate refuses a database
+    that is behind, both refuse one a newer registry migrated, and off does not look.
+
+    Background:
+      Given a running registry whose orphan sweep grace period is zero
+      And the store holds a chunk blob that no session references
+
+    Scenario: On a current database the command sweeps
+      When the operator runs sweep-orphan-blobs
+      Then the command succeeds, having deleted 1 orphan
+      And the unreferenced blob is gone
+
+    Scenario Outline: On a database a newer registry migrated the command deletes nothing
+      Given the database records a migration this build does not know, "29991231000000_FromTheFuture"
+      When the operator runs sweep-orphan-blobs with Database:Migrate set to "<mode>"
+      Then the command refuses, naming "29991231000000_FromTheFuture"
+      And the unreferenced blob is still there
+
+      Examples:
+        | mode     |
+        | apply    |
+        | validate |
+
+    Scenario: With validate, on a database that is behind, the command deletes nothing
+      Given the database lacks this build's latest migration
+      When the operator runs sweep-orphan-blobs with Database:Migrate set to "validate"
+      Then the command refuses, naming this build's latest migration
+      And the unreferenced blob is still there
+
+    Scenario: By default, on a database that is behind, the command migrates and then sweeps
+      Given the database lacks this build's latest migration
+      When the operator runs sweep-orphan-blobs
+      Then the command succeeds, having deleted 1 orphan
+      And the database has every migration this build ships
+      And the unreferenced blob is gone
+
+    Scenario: With off the command sweeps without looking at the schema
+      Given the database records a migration this build does not know, "29991231000000_FromTheFuture"
+      When the operator runs sweep-orphan-blobs with Database:Migrate set to "off"
+      Then the command succeeds, having deleted 1 orphan
+      And the unreferenced blob is gone

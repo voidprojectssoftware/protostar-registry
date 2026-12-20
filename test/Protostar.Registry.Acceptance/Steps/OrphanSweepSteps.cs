@@ -14,6 +14,8 @@ public sealed class OrphanSweepSteps
     private readonly RegistryScenario _scenario;
     private string? _sessionKey;
     private string? _orphanKey;
+    private IReadOnlyList<string>? _migrationsBefore;
+    private (int ExitCode, string Output) _command;
 
     public OrphanSweepSteps(RegistryScenario scenario) => _scenario = scenario;
 
@@ -37,9 +39,46 @@ public sealed class OrphanSweepSteps
     [When("the orphan sweep runs")]
     public async Task WhenTheOrphanSweepRuns()
     {
-        // The pass the background service and the sweep-orphan-blobs command run.
+        // The pass alone, as the background service runs it; the command's own steps are below.
         await using var scope = _scenario.Factory.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<OrphanChunkBlobSweep>().RunAsync(CancellationToken.None);
+    }
+
+    [Given("the database lacks this build's latest migration")]
+    public async Task GivenTheDatabaseLacksTheLatestMigration() => await _scenario.MigrateToAsync(_scenario.ShippedMigrations()[^2]);
+
+    [When("the operator runs sweep-orphan-blobs")]
+    public Task WhenTheOperatorSweeps() => SweepAsync(null);
+
+    [When("the operator runs sweep-orphan-blobs with Database:Migrate set to {string}")]
+    public Task WhenTheOperatorSweepsWithMigrate(string mode) => SweepAsync(new Dictionary<string, string> { ["Database:Migrate"] = mode });
+
+    [Then("the command succeeds, having deleted {int} orphan(s)")]
+    public void ThenTheCommandSucceeds(int deleted)
+    {
+        Assert.True(_command.ExitCode == 0, $"The command exited {_command.ExitCode}: {_command.Output}");
+        Assert.Contains($"deleted {deleted} orphans.", _command.Output);
+    }
+
+    [Then("the command refuses, naming {string}")]
+    public async Task ThenTheCommandRefusesNaming(string migration)
+    {
+        Assert.True(_command.ExitCode == 1, $"The command exited {_command.ExitCode}: {_command.Output}");
+        Assert.Contains(migration, _command.Output);
+        Assert.DoesNotContain("Listed", _command.Output);
+        Assert.Equal(_migrationsBefore, await _scenario.AppliedMigrationsAsync());
+    }
+
+    [Then("the command refuses, naming this build's latest migration")]
+    public Task ThenTheCommandRefusesNamingTheLatest() => ThenTheCommandRefusesNaming(_scenario.ShippedMigrations()[^1]);
+
+    [Then("the database has every migration this build ships")]
+    public async Task ThenTheDatabaseIsCurrent() => Assert.Equal(_scenario.ShippedMigrations(), await _scenario.AppliedMigrationsAsync());
+
+    private async Task SweepAsync(IReadOnlyDictionary<string, string>? settings)
+    {
+        _migrationsBefore = await _scenario.AppliedMigrationsAsync();
+        _command = await _scenario.RunCommandAsync("sweep-orphan-blobs", settings);
     }
 
     [Then("the unreferenced blob is gone")]

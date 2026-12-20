@@ -347,6 +347,11 @@ Kubernetes Job, a pipeline, or a DBA who reviews schema changes first), set `Dat
 | `validate` | Serves only when no migration is pending. Otherwise it logs one `crit` line naming the pending migrations and exits with code 1, changing nothing. |
 | `off` | Does not look at the schema. For a deployment that manages it entirely elsewhere; the newer-schema refusal does not run either. |
 
+The operator commands that read or change sessions and blobs (`compact-sessions`, `sweep-orphan-blobs`,
+`reparse-sessions`, `adopt-object-store-folder`) do the same before anything else, and exit with code 1 where the registry
+would refuse to start. With `off` they do not look either, so `sweep-orphan-blobs` and `compact-sessions`, which delete
+blobs, must then come from the release the schema belongs to.
+
 `apply` and `validate` both refuse a database a newer release migrated, as above. The image runs the migration on its
 own, with no .NET SDK needed, given the same settings as the registry (at least `ConnectionStrings__registrydb`):
 

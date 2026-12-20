@@ -330,9 +330,11 @@ if (args is ["migrate", ..])
 // Operator and test entry point: `dotnet Protostar.Registry.Api.dll sweep-orphan-blobs` runs one sweep pass
 // with this host's configuration and exits, without serving HTTP. Deliberately not an endpoint. It runs even
 // when ObjectStore:OrphanSweepEnabled is false, so only point it at a bucket that belongs to this database.
+// It prepares the schema first, as compact-sessions does: a build that does not know the schema cannot tell which
+// blobs are referenced, and would delete live content (registry#271). Database:Migrate=off skips that here as everywhere.
 if (args is ["sweep-orphan-blobs", ..])
 {
-    if (!await ObjectStoreFolderCheck.CheckForStartAsync(app.Services))
+    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode) || !await ObjectStoreFolderCheck.CheckForStartAsync(app.Services))
         return 1;
     await using var scope = app.Services.CreateAsyncScope();
     var result = await scope.ServiceProvider.GetRequiredService<OrphanChunkBlobSweep>().RunAsync(CancellationToken.None);

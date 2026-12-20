@@ -77,23 +77,8 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        var certificates = RegistryInfrastructure.Certificates;
         builder.UseEnvironment(Environments.Production);
-        builder.UseSetting("ConnectionStrings:registrydb", RegistryInfrastructure.ConnectionString(_database));
-        foreach (var (key, value) in _objectStore.Settings())
-            builder.UseSetting(key, value);
-        builder.UseSetting("ObjectStore:OrphanSweepEnabled", "false");
-        builder.UseSetting("Reprocessing:Enabled", "false");
-        builder.UseSetting("Compaction:Enabled", "false");
-        builder.UseSetting("OpenIddict:SigningCertificate:Path", certificates.SigningPath);
-        builder.UseSetting("OpenIddict:SigningCertificate:Password", certificates.Password);
-        builder.UseSetting("OpenIddict:EncryptionCertificate:Path", certificates.EncryptionPath);
-        builder.UseSetting("OpenIddict:EncryptionCertificate:Password", certificates.Password);
-        builder.UseSetting("Logging:LogLevel:Default", "Warning");
-        // TestServer has no request body size feature, so every upload would warn that its limit was not applied.
-        builder.UseSetting("Logging:LogLevel:Microsoft.AspNetCore.Routing.EndpointRoutingMiddleware", "Error");
-
-        foreach (var (key, value) in _settings)
+        foreach (var (key, value) in HostSettings(_database, _objectStore, _settings))
             builder.UseSetting(key, value);
 
         builder.ConfigureLogging(logging => logging.AddProvider(Logs));
@@ -104,6 +89,31 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
             InstanceLocalKeyStorage.AddTo(services);
             _services?.Invoke(services);
         });
+    }
+
+    /// <summary>The configuration of a scenario's registry: the production settings over its database and object store, then <paramref name="settings"/>.</summary>
+    /// <remarks>Shared with <see cref="RegistryScenario.RunCommandAsync"/>, so an operator command runs with its registry's own settings.</remarks>
+    public static IReadOnlyDictionary<string, string> HostSettings(
+        string database, ScenarioObjectStore objectStore, IReadOnlyDictionary<string, string> settings)
+    {
+        var certificates = RegistryInfrastructure.Certificates;
+        var all = new Dictionary<string, string>(objectStore.Settings())
+        {
+            ["ConnectionStrings:registrydb"] = RegistryInfrastructure.ConnectionString(database),
+            ["ObjectStore:OrphanSweepEnabled"] = "false",
+            ["Reprocessing:Enabled"] = "false",
+            ["Compaction:Enabled"] = "false",
+            ["OpenIddict:SigningCertificate:Path"] = certificates.SigningPath,
+            ["OpenIddict:SigningCertificate:Password"] = certificates.Password,
+            ["OpenIddict:EncryptionCertificate:Path"] = certificates.EncryptionPath,
+            ["OpenIddict:EncryptionCertificate:Password"] = certificates.Password,
+            ["Logging:LogLevel:Default"] = "Warning",
+            // TestServer has no request body size feature, so every upload would warn that its limit was not applied.
+            ["Logging:LogLevel:Microsoft.AspNetCore.Routing.EndpointRoutingMiddleware"] = "Error",
+        };
+        foreach (var (key, value) in settings)
+            all[key] = value;
+        return all;
     }
 
     private static X509Certificate2 LocalhostCertificate()
