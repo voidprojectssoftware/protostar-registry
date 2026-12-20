@@ -149,7 +149,8 @@ Memory 1024 MB to start (CPU scales with memory), timeout 300 s, reserved concur
 `RESPONSE_STREAM`. CloudFront gives the custom domain (an ACM certificate in us-east-1 and one DNS-only CNAME in
 Cloudflare, as `docs.voidprojects.ai` does), keeps streaming, and adds a secret origin header, `Protostar-Origin-Secret`, that the
 registry checks against `OriginSecret__Current` (and `OriginSecret__Previous` during a rotation) so the bare function URL
-answers 403 to everything but the readiness check on `/alive` (registry#268). Caching off, all methods, all headers, cookies and query strings forwarded;
+answers 403 to everything but the readiness check on `/alive` (registry#268). Caching off, all methods, all headers,
+cookies and query strings forwarded;
 origin response timeout raised to 60 s to cover a cold start on a resuming database.
 
 **Database: Aurora PostgreSQL Serverless v2 (PostgreSQL 18), minimum 0 ACU (auto-pause), maximum 2 ACU,** one writer, no

@@ -29,7 +29,7 @@ Feature: A registry with an origin secret answers only what came through its fro
 
   Scenario: A refused request gets a bare 403, its body is not read and no database connection is opened
     Given a running registry whose origin secret is "right-secret"
-    When these requests arrive without the origin secret, each with a browser cookie, a token and a body
+    When these requests arrive without the origin secret, each with a forged browser cookie, a token and a body
       | method | path                              |
       | GET    | /health                           |
       | GET    | /v1/meta                          |
@@ -53,7 +53,7 @@ Feature: A registry with an origin secret answers only what came through its fro
 
   Scenario: The readiness check answers without the secret, and cannot be used to reach the database
     Given a running registry whose origin secret is "right-secret"
-    When the readiness check on "/alive" arrives without the origin secret, with a browser cookie and a token
+    When the readiness check on "/alive" arrives without the origin secret, with a forged browser cookie and a token
     Then it was answered 200
     And the registry opened no database connection for it
 

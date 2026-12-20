@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Text;
 using Microsoft.AspNetCore.Http;
@@ -64,14 +65,14 @@ public sealed class OriginSecretSteps : IAsyncDisposable
         });
     }
 
-    [When("these requests arrive without the origin secret, each with a browser cookie, a token and a body")]
+    [When("these requests arrive without the origin secret, each with a forged browser cookie, a token and a body")]
     public async Task WhenRequestsArriveWithoutTheSecret(DataTable requests)
     {
         _requests = requests.Rows.Select(r => new Request(r["method"], r["path"])).ToList();
         await SendAllAsync(secret: null);
     }
 
-    [When("the readiness check on {string} arrives without the origin secret, with a browser cookie and a token")]
+    [When("the readiness check on {string} arrives without the origin secret, with a forged browser cookie and a token")]
     public async Task WhenTheReadinessCheckArrives(string path)
     {
         _requests = [new Request("GET", path)];
@@ -214,11 +215,10 @@ public sealed class OriginSecretSteps : IAsyncDisposable
         await _scenario.StartAsync(settings: settings);
     }
 
-    // Straight into TestServer, because an HttpClient's own sending of the body would hide whether the registry read it. The cookie is
-    // a real sign-in's, so a registry that looks at it has a session to check.
+    // Straight into TestServer, because an HttpClient's own sending of the body would hide whether the registry read it.
     private async Task SendAllAsync(string? secret)
     {
-        var cookie = await SignedInCookieAsync();
+        var cookie = await ForgedCookieAsync();
         _answers = [];
         _connectionsBefore = _database!.Connections;
         foreach (var request in _requests)
@@ -257,13 +257,20 @@ public sealed class OriginSecretSteps : IAsyncDisposable
         _connectionsAfter = _database.Connections;
     }
 
-    // The test-only sign-in runs in front of the registry's pipeline, so it needs no origin secret.
-    private async Task<string> SignedInCookieAsync()
+    // A sign-in cookie that names a Data Protection key nobody has, which anyone can make. A registry that looks at it reads its keys
+    // from the database again, in case another instance added that key; a real cookie's key is already in memory and would show
+    // nothing. The test-only sign-in that makes the real one runs in front of the registry's pipeline, so it needs no origin secret.
+    private async Task<string> ForgedCookieAsync()
     {
         using var http = _scenario.Factory.CreateDefaultClient(new Uri("https://localhost"));
         var response = await http.GetAsync($"{AcceptanceSignIn.Path}?login=ada");
         response.EnsureSuccessStatusCode();
-        return string.Join("; ", response.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0]));
+        var (name, value) = response.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0].Split('=', 2)).Select(c => (c[0], c[1])).Single();
+
+        // Four bytes of header, then the key's id.
+        var ticket = Base64Url.DecodeFromChars(value);
+        Guid.NewGuid().TryWriteBytes(ticket.AsSpan(4));
+        return $"{name}={Base64Url.EncodeToString(ticket)}";
     }
 
     public async ValueTask DisposeAsync()

@@ -97,8 +97,8 @@ public static class OriginSecretMiddleware
     /// <para>
     /// Exactly <c>/alive</c> is exempt, for the Lambda Web Adapter's readiness check, which does not come through the front
     /// door. Routing also matches <c>/alive/</c> and <c>/ALIVE</c>; those are refused. An exempt request runs the liveness
-    /// endpoint here and goes no further: authentication would otherwise look at a cookie or token anyone sent with it, and
-    /// that can read the database.
+    /// endpoint here and goes no further: authentication would otherwise look at a cookie anyone sent with it, and one naming
+    /// an unknown Data Protection key makes the registry read its keys from the database.
     /// </para>
     /// <para>The header is taken off an accepted request, so nothing after this can log it or pass it on.</para>
     /// </remarks>
