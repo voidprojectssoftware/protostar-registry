@@ -21,6 +21,7 @@ token certificates do not fit in it (below).
 # Host
 ASPNETCORE_ENVIRONMENT=Production                     # the image's default
 PublicOrigin=https://registry.example.com
+OriginSecret__Current=...                             # from a secret store; CloudFront sends it as Protostar-Origin-Secret
 
 # Database
 ConnectionStrings__registrydb=Host=<aurora endpoint>;Port=5432;Database=registry;Username=registry;Password=...;GSS Encryption Mode=Disable;Pooling=false
@@ -78,6 +79,21 @@ configured scheme and host before anything else runs, only `X-Forwarded-For` is 
 No `ForwardedHeaders__KnownProxies` is needed: loopback is always trusted. The GitHub OAuth app's callback is
 `<PublicOrigin>/signin-github`. See [One configured public origin](./production.md#one-configured-public-origin).
 
+## Origin secret
+
+```bash
+OriginSecret__Current=...      # openssl rand -hex 32
+OriginSecret__Previous=...     # only while rotating
+```
+
+The function URL is public, so without this anyone who learns it can skip CloudFront. Give CloudFront's origin a custom
+header `Protostar-Origin-Secret` with the same value; CloudFront replaces a header of that name a client sends. The
+registry then answers a bare `403` to every request without it, before sign-in, rate limits and any database work, so a
+refused request does not wake a paused Aurora. Only exactly `/alive` answers without it, for the adapter's readiness check
+(`AWS_LWA_READINESS_CHECK_PATH=/alive`, spelled exactly so). Both values can be accepted at once, so the secret can be
+rotated without an outage: the steps are in
+[Only through the front door](./production.md#only-through-the-front-door). Set but empty refuses to start.
+
 ## Token certificates
 
 ```bash
@@ -90,8 +106,8 @@ OpenIddict__EncryptionCertificate__Password=...
 There is no volume to mount PFX files from, so each certificate is given as the PFX file's bytes in base64
 (`base64 -w0 signing.pfx`) in place of `__Path`. Set one of `__Path` or `__Base64` for each certificate, not both. Two
 base64 PFX files do not fit in a function's 4 KB of environment variables, so they come from a secret store (ADR 0015
-names Secrets Manager) and reach the registry's configuration from there. The registry has no AWS configuration
-provider of its own: getting the secrets into configuration is the deployment's job. Generate the certificates with
+names Secrets Manager). The registry does not read one itself: the deployment's image fetches the secrets before it starts
+the registry and passes them as the process's environment variables, which that limit does not cover. Generate the certificates with
 `scripts/generate-token-certificates.sh` as for any deployment, and back them up. See
 [Token signing and encryption keys](./production.md#token-signing-and-encryption-keys).
 

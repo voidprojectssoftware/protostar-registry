@@ -21,7 +21,9 @@ namespace Microsoft.Extensions.Hosting;
 public static class Extensions
 {
     private const string HealthEndpointPath = "/health";
-    private const string AlivenessEndpointPath = "/alive";
+
+    /// <summary>Where the liveness check answers: the process alone, never the database.</summary>
+    public const string AlivenessEndpointPath = "/alive";
 
     /// <summary>Adds service discovery, resilience, health checks and OpenTelemetry.</summary>
     /// <param name="builder">The host builder.</param>
