@@ -109,3 +109,36 @@ Feature: Content no session references is swept from the object store
       When alice backs up a session after the sweep has judged its first page, before the page with the unreferenced blob
       Then the sweep stopped, having deleted nothing
       And the unreferenced blob is still there
+
+  Rule: a registry stops sweeping once a newer one migrates its database (registry#273)
+
+    The schema is checked when a registry starts, but a deploy can migrate the database while the old instance still
+    serves. A newer release may reference blobs where the old one does not look, so each page of a pass checks again
+    before it deletes. Database:Migrate=off does not look at the schema, as everywhere.
+
+    Scenario: A serving registry whose database a newer one migrates deletes nothing on its next pass
+      Given a registry serving with its background sweep running every second
+      And the user "alice" is signed in
+      And alice backs up a session before the sweep, in which she typed "still here after the deploy"
+      When the database records a migration this build does not know, "29991231000000_FromTheFuture"
+      And the store gains a chunk blob that no session references
+      Then the next background pass warns once that a newer registry migrated the database
+      And the unreferenced blob is still there
+
+    Scenario: A pass already running stops at the next page
+      Given a running registry whose orphan sweep grace period is zero
+      And the user "alice" is signed in
+      And alice backs up a session before the sweep, in which she typed "still here after the deploy"
+      And the store holds a chunk blob that no session references
+      When a sweep deletes an orphan on its first page, and the database records a migration this build does not know before the page with the unreferenced blob
+      Then the sweep stopped, having deleted only the first page's orphan
+      And the unreferenced blob is still there
+
+    Scenario: With off the background sweep keeps sweeping
+      Given a running registry
+      And the user "alice" is signed in
+      And alice backs up a session before the sweep, in which she typed "still here after the deploy"
+      And the store holds a chunk blob that no session references
+      And the database records a migration this build does not know, "29991231000000_FromTheFuture"
+      When the registry restarts with Database:Migrate set to "off" and its background sweep running every second
+      Then the background sweep soon deletes the unreferenced blob

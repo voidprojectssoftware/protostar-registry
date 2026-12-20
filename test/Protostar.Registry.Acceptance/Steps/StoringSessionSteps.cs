@@ -165,6 +165,12 @@ public sealed class StoringSessionSteps
         Assert.Equal(0, _compaction.Failed);
     }
 
+    [Then("it stopped, having compacted nothing")]
+    public void ThenItStopped() => Assert.Equal(new TranscriptCompactionResult(0, 0, 0, 0, 0, Stopped: true), _compaction);
+
+    [Then("that compaction stopped, having compacted nothing")]
+    public async Task ThenThatCompactionStopped() => Assert.Equal(new TranscriptCompactionResult(0, 0, 0, 0, 0, Stopped: true), await _waiting!);
+
     [Then("it compacted nothing")]
     public void ThenNothing() => Assert.Equal(new TranscriptCompactionResult(0, 0, 0, 0, 0), _compaction);
 
@@ -210,6 +216,7 @@ public sealed class StoringSessionSteps
         await using var scope = _scenario.Factory.Services.CreateAsyncScope();
         var sweep = new OrphanChunkBlobSweep(
             scope.ServiceProvider.GetRequiredService<RegistryDbContext>(), scope.ServiceProvider.GetRequiredService<IBlobStore>(),
+            scope.ServiceProvider.GetRequiredService<BlobDeletionGuard>(),
             Options.Create(new ObjectStoreOptions { OrphanSweepGrace = TimeSpan.Zero }), NullLogger<OrphanChunkBlobSweep>.Instance);
         _sweep = await sweep.RunAsync(CancellationToken.None);
     }

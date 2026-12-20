@@ -16,12 +16,22 @@ public sealed class OrphanSweepSteps
 {
     private const string DoNotBelongTogether = "this database and this store do not belong together";
 
+    private const string NewerRegistry = "a newer registry than this one";
+
+    private static readonly Dictionary<string, string> SweepingEverySecond = new()
+    {
+        ["ObjectStore:OrphanSweepGrace"] = "00:00:00",
+        ["ObjectStore:OrphanSweepEnabled"] = "true",
+        ["ObjectStore:OrphanSweepInterval"] = "00:00:01",
+    };
+
     private readonly RegistryScenario _scenario;
     private readonly RegistryScenario _empty = new();
     private string? _sessionKey;
     private string? _orphanKey;
     private IReadOnlyList<string>? _migrationsBefore;
     private (int ExitCode, string Output) _command;
+    private string? _firstPageKey;
     private OrphanChunkBlobSweepResult? _pass;
 
     public OrphanSweepSteps(RegistryScenario scenario) => _scenario = scenario;
@@ -35,12 +45,16 @@ public sealed class OrphanSweepSteps
         _sessionKey = await _scenario.User("alice").BackUpSessionAsync(prompt);
 
     [Given("the store holds a chunk blob that no session references")]
-    public async Task GivenAnUnreferencedChunkBlob()
+    [When("the store gains a chunk blob that no session references")]
+    public async Task GivenAnUnreferencedChunkBlob() => _orphanKey = await PutOrphanAsync();
+
+    private async Task<string> PutOrphanAsync()
     {
         // Shaped like a real chunk's key, as a put whose row never committed leaves it.
-        _orphanKey = $"{TranscriptChunk.BlobKeyPrefix}{Guid.NewGuid():N}/{Guid.NewGuid():N}/r1/0000000000000000-{Guid.NewGuid():N}.jsonl.gz";
+        var key = $"{TranscriptChunk.BlobKeyPrefix}{Guid.NewGuid():N}/{Guid.NewGuid():N}/r1/0000000000000000-{Guid.NewGuid():N}.jsonl.gz";
         await using var scope = _scenario.Factory.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<IBlobStore>().PutAsync(_orphanKey, "orphan"u8.ToArray(), CancellationToken.None);
+        await scope.ServiceProvider.GetRequiredService<IBlobStore>().PutAsync(key, "orphan"u8.ToArray(), CancellationToken.None);
+        return key;
     }
 
     [When("the orphan sweep runs")]
@@ -129,12 +143,70 @@ public sealed class OrphanSweepSteps
     public async Task WhenAliceBacksUpDuringTheSweep()
     {
         await using var scope = _scenario.Factory.Services.CreateAsyncScope();
-        var store = new TwoPageStore(scope.ServiceProvider.GetRequiredService<IBlobStore>(), () => GivenAliceHasBackedUpASession("pushed during the sweep"));
+        var store = new TwoPageStore(
+            scope.ServiceProvider.GetRequiredService<IBlobStore>(),
+            new StoredBlob(TranscriptChunk.BlobKeyPrefix + "young", DateTimeOffset.UtcNow.AddHours(1)), () => GivenAliceHasBackedUpASession("pushed during the sweep"));
         var sweep = new OrphanChunkBlobSweep(
-            scope.ServiceProvider.GetRequiredService<RegistryDbContext>(), store,
+            scope.ServiceProvider.GetRequiredService<RegistryDbContext>(), store, scope.ServiceProvider.GetRequiredService<BlobDeletionGuard>(),
             Options.Create(new ObjectStoreOptions { OrphanSweepGrace = TimeSpan.Zero }), NullLogger<OrphanChunkBlobSweep>.Instance);
         _pass = await sweep.RunAsync(CancellationToken.None);
         Assert.NotNull(_sessionKey);
+    }
+
+    [Given("a registry serving with its background sweep running every second")]
+    public Task GivenARegistrySweepingEverySecond() => _scenario.StartAsync(settings: SweepingEverySecond);
+
+    [When("the registry restarts with Database:Migrate set to {string} and its background sweep running every second")]
+    public async Task WhenTheRegistryRestartsSweeping(string mode)
+    {
+        await _scenario.StopAsync();
+        await _scenario.StartAsync(settings: new Dictionary<string, string>(SweepingEverySecond) { ["Database:Migrate"] = mode });
+    }
+
+    [Then("the next background pass warns once that a newer registry migrated the database")]
+    public async Task ThenTheNextPassWarnsOnce()
+    {
+        // The second warning from now ends a pass that began after everything the scenario did; a pass without the check
+        // would have deleted the blob instead.
+        var before = Warnings();
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (Warnings() < before + 2 && (await ChunkBlobsAsync()).Contains(_orphanKey!) && DateTime.UtcNow < deadline)
+            await Task.Delay(50);
+        Assert.Contains(_orphanKey!, await ChunkBlobsAsync());
+        Assert.True(Warnings() >= before + 2, "No pass warned.");
+        Assert.All(_scenario.Factory.Logs.Entries, entry => Assert.Contains(NewerRegistry, entry.Message));
+
+        int Warnings() => _scenario.Factory.Logs.Entries.Count(entry => entry.Level == LogLevel.Warning && entry.Message.Contains(NewerRegistry));
+    }
+
+    [Then("the background sweep soon deletes the unreferenced blob")]
+    public async Task ThenTheBackgroundSweepDeletes()
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while ((await ChunkBlobsAsync()).Contains(_orphanKey!) && DateTime.UtcNow < deadline)
+            await Task.Delay(50);
+        await ThenTheUnreferencedBlobIsGone();
+    }
+
+    [When("a sweep deletes an orphan on its first page, and the database records a migration this build does not know before the page with the unreferenced blob")]
+    public async Task WhenTheDatabaseIsMigratedDuringTheSweep()
+    {
+        _firstPageKey = await PutOrphanAsync();
+        await using var scope = _scenario.Factory.Services.CreateAsyncScope();
+        var store = new TwoPageStore(
+            scope.ServiceProvider.GetRequiredService<IBlobStore>(), new StoredBlob(_firstPageKey, DateTimeOffset.UtcNow.AddHours(-1)),
+            () => _scenario.ExecuteAsync("""INSERT INTO "__EFMigrationsHistory" VALUES ('29991231000000_FromTheFuture', '10.0.8')"""));
+        var sweep = new OrphanChunkBlobSweep(
+            scope.ServiceProvider.GetRequiredService<RegistryDbContext>(), store, scope.ServiceProvider.GetRequiredService<BlobDeletionGuard>(),
+            Options.Create(new ObjectStoreOptions { OrphanSweepGrace = TimeSpan.Zero }), NullLogger<OrphanChunkBlobSweep>.Instance);
+        _pass = await sweep.RunAsync(CancellationToken.None);
+    }
+
+    [Then("the sweep stopped, having deleted only the first page's orphan")]
+    public async Task ThenTheSweepStoppedAfterOnePage()
+    {
+        Assert.Equal((1, true), (_pass!.Deleted, _pass.Stopped));
+        Assert.DoesNotContain(_firstPageKey!, await ChunkBlobsAsync());
     }
 
     [Then("the sweep stopped, having deleted nothing")]
@@ -172,22 +244,24 @@ public sealed class OrphanSweepSteps
         return keys;
     }
 
-    /// <summary>The real store, listed as two pages: one blob too young to sweep, then, after <c>betweenPages</c>, everything stored.</summary>
+    /// <summary>The real store, listed as two pages: a given blob, then, after <c>betweenPages</c>, everything stored.</summary>
     private sealed class TwoPageStore : IBlobStore
     {
         private readonly IBlobStore _store;
+        private readonly StoredBlob _firstPage;
         private readonly Func<Task> _betweenPages;
 
-        public TwoPageStore(IBlobStore store, Func<Task> betweenPages)
+        public TwoPageStore(IBlobStore store, StoredBlob firstPage, Func<Task> betweenPages)
         {
             _store = store;
+            _firstPage = firstPage;
             _betweenPages = betweenPages;
         }
 
         public async Task<BlobPage> ListPageAsync(string prefix, string? continuationToken, CancellationToken cancellationToken)
         {
             if (continuationToken is null)
-                return new BlobPage([new StoredBlob(prefix + "young", DateTimeOffset.UtcNow.AddHours(1))], "second");
+                return new BlobPage([_firstPage], "second");
             await _betweenPages();
             return await _store.ListPageAsync(prefix, null, cancellationToken);
         }
