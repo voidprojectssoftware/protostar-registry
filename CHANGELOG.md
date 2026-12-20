@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.19.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.18.0...v0.19.0) (2026-12-20)
+
+
+### Features
+
+* **api:** the registry refuses a bucket that does not belong to its database ([#274](https://github.com/voidprojectssoftware/protostar-registry/issues/274)) ([#278](https://github.com/voidprojectssoftware/protostar-registry/issues/278)) ([28588b0](https://github.com/voidprojectssoftware/protostar-registry/commit/28588b09eeed20b78298ac695705a71b15d2eb47))
+
+
+### Bug Fixes
+
+* **api:** an old instance stops sweeping and compacting once a newer registry migrates its database ([#273](https://github.com/voidprojectssoftware/protostar-registry/issues/273)) ([#276](https://github.com/voidprojectssoftware/protostar-registry/issues/276)) ([d6fb617](https://github.com/voidprojectssoftware/protostar-registry/commit/d6fb6179b4a51d6ddaa5f1818659f167e6cfa519))
+* **api:** sweep-orphan-blobs checks the schema, and a sweep never empties a store its database does not know ([#271](https://github.com/voidprojectssoftware/protostar-registry/issues/271)) ([#272](https://github.com/voidprojectssoftware/protostar-registry/issues/272)) ([d45ed3f](https://github.com/voidprojectssoftware/protostar-registry/commit/d45ed3f23071e7d073bc1fffcaa9d0e28050a722))
+
 ## [0.18.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.17.0...v0.18.0) (2026-12-20)
 
 
