@@ -82,8 +82,8 @@ public sealed class RegistryDbContext(DbContextOptions<RegistryDbContext> option
 
     public DbSet<ConfigurationTombstone> ConfigurationTombstones => Set<ConfigurationTombstone>();
 
-    /// <summary>The folder the <c>filesystem</c> object store keeps this database's blobs in, by its marker's id; one row at most.</summary>
-    public DbSet<ObjectStoreFolder> ObjectStoreFolders => Set<ObjectStoreFolder>();
+    /// <summary>The folder or bucket this database's blobs are in, by its marker's id; one row at most.</summary>
+    public DbSet<ObjectStoreRecord> ObjectStoreRecords => Set<ObjectStoreRecord>();
 
     /// <summary>ASP.NET Core's Data Protection key ring, shared by every instance of the registry (ADR 0015).</summary>
     /// <remarks>

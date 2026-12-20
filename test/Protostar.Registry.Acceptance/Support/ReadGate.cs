@@ -57,5 +57,9 @@ public sealed class ReadGate
             inner.ListPageAsync(prefix, continuationToken, cancellationToken);
 
         public Task DeleteAsync(string key, CancellationToken cancellationToken) => inner.DeleteAsync(key, cancellationToken);
+
+        public Task<string?> ReadMarkerAsync(CancellationToken cancellationToken) => inner.ReadMarkerAsync(cancellationToken);
+
+        public Task WriteMarkerAsync(string content, CancellationToken cancellationToken) => inner.WriteMarkerAsync(content, cancellationToken);
     }
 }

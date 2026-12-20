@@ -1,14 +1,9 @@
-using System.Collections.Concurrent;
-using System.Net;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+using Protostar.Registry.Acceptance.Support;
 using Protostar.Registry.Api.Infrastructure;
 using Xunit;
 
@@ -77,13 +72,11 @@ public sealed class ObjectOnlyS3BlobStoreContract : BlobStoreContract, IClassFix
 public sealed class ObjectOnlyS3Fixture : IAsyncLifetime
 {
     private readonly RustFsContainer _rustFs = new();
-    private readonly ConcurrentQueue<(string Bucket, string Call, bool Refused)> _calls = new();
-    private readonly HttpClient _upstream = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
-    private WebApplication? _proxy;
+    private ObjectOnlyS3Proxy? _proxy;
     private AmazonS3Client? _admin;
 
     /// <summary>The proxy's base URL, which the store under test is pointed at.</summary>
-    public string ProxyUrl { get; private set; } = "";
+    public string ProxyUrl => _proxy!.Url;
 
     /// <summary>The settings for a store with no keys on <paramref name="bucket"/> through the proxy.</summary>
     public static Dictionary<string, string?> Settings(string proxyUrl, string bucket, bool createBucket) => new()
@@ -103,10 +96,10 @@ public sealed class ObjectOnlyS3Fixture : IAsyncLifetime
     }
 
     /// <summary>The calls on <paramref name="bucket"/> the proxy refused, as <c>METHOD /path?query</c>.</summary>
-    public IReadOnlyList<string> RefusedFor(string bucket) => _calls.Where(c => c.Bucket == bucket && c.Refused).Select(c => c.Call).ToList();
+    public IReadOnlyList<string> RefusedFor(string bucket) => _proxy!.RefusedFor(bucket);
 
     /// <summary>The calls on <paramref name="bucket"/> the proxy forwarded.</summary>
-    public IReadOnlyList<string> ForwardedFor(string bucket) => _calls.Where(c => c.Bucket == bucket && !c.Refused).Select(c => c.Call).ToList();
+    public IReadOnlyList<string> ForwardedFor(string bucket) => _proxy!.ForwardedFor(bucket);
 
     public async Task InitializeAsync()
     {
@@ -119,13 +112,7 @@ public sealed class ObjectOnlyS3Fixture : IAsyncLifetime
         Environment.SetEnvironmentVariable("AWS_ACCESS_KEY_ID", RustFsContainer.AccessKey);
         Environment.SetEnvironmentVariable("AWS_SECRET_ACCESS_KEY", RustFsContainer.SecretKey);
 
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Logging.ClearProviders();
-        _proxy = builder.Build();
-        _proxy.Run(ForwardAsync);
-        await _proxy.StartAsync();
-        ProxyUrl = _proxy.Urls.Single();
+        _proxy = await ObjectOnlyS3Proxy.StartAsync(_rustFs.Url);
     }
 
     public async Task DisposeAsync()
@@ -135,64 +122,6 @@ public sealed class ObjectOnlyS3Fixture : IAsyncLifetime
         if (_proxy is not null)
             await _proxy.DisposeAsync();
         _admin?.Dispose();
-        _upstream.Dispose();
         await _rustFs.DisposeAsync();
-    }
-
-    /// <summary>
-    /// Whether a path-style request is one a role limited to objects may make: any request on a key, or a plain
-    /// <c>ListObjectsV2</c> on the bucket (<c>s3:ListBucket</c>). Everything else on the bucket itself is refused.
-    /// </summary>
-    private static bool IsObjectLevel(HttpRequest request, string key)
-    {
-        if (key.Length > 0)
-            return request.Method is "GET" or "PUT" or "DELETE" or "HEAD";
-        return request.Method == "GET" && request.Query["list-type"] == "2";
-    }
-
-    private async Task ForwardAsync(HttpContext context)
-    {
-        var request = context.Request;
-        var path = (request.Path.Value ?? "/").TrimStart('/');
-        var slash = path.IndexOf('/');
-        var bucket = slash < 0 ? path : path[..slash];
-        var key = slash < 0 ? "" : path[(slash + 1)..];
-        var call = $"{request.Method} {request.Path}{request.QueryString}";
-
-        if (!IsObjectLevel(request, key))
-        {
-            _calls.Enqueue((bucket, call, true));
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            context.Response.ContentType = "application/xml";
-            await context.Response.WriteAsync(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>");
-            return;
-        }
-
-        _calls.Enqueue((bucket, call, false));
-
-        // Forwarded byte for byte, Host included, so RustFS checks the client's own signature.
-        using var forward = new HttpRequestMessage(new HttpMethod(request.Method), _rustFs.Url + request.Path + request.QueryString);
-        if (request.ContentLength is not null || request.Headers.ContainsKey("Transfer-Encoding") || request.Method is "PUT" or "POST")
-            forward.Content = new StreamContent(request.Body);
-        foreach (var (name, values) in request.Headers)
-        {
-            if (name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
-                continue;
-            if (!forward.Headers.TryAddWithoutValidation(name, values.ToArray()))
-                forward.Content?.Headers.TryAddWithoutValidation(name, values.ToArray());
-        }
-        forward.Headers.Host = request.Host.Value;
-
-        using var response = await _upstream.SendAsync(forward, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
-        context.Response.StatusCode = (int)response.StatusCode;
-        foreach (var (name, values) in response.Headers.Concat(response.Content.Headers))
-        {
-            if (name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
-                continue;
-            context.Response.Headers[name] = values.ToArray();
-        }
-        if (request.Method != "HEAD" && response.StatusCode != HttpStatusCode.NoContent)
-            await response.Content.CopyToAsync(context.Response.Body, context.RequestAborted);
     }
 }

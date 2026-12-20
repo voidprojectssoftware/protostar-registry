@@ -790,10 +790,19 @@ namespace Protostar.Registry.Api.Migrations
                     b.ToTable("Users");
                 });
 
-            modelBuilder.Entity("Protostar.Registry.Api.Infrastructure.ObjectStoreFolder", b =>
+            modelBuilder.Entity("Protostar.Registry.Api.Infrastructure.ObjectStoreRecord", b =>
                 {
                     b.Property<int>("Id")
                         .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("MarkedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("filesystem");
 
                     b.Property<DateTimeOffset>("RecordedAt")
                         .HasColumnType("timestamp with time zone");
@@ -803,7 +812,7 @@ namespace Protostar.Registry.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("ObjectStoreFolders", t =>
+                    b.ToTable("ObjectStoreFolders", null, t =>
                         {
                             t.HasCheckConstraint("CK_ObjectStoreFolders_OnlyOne", "\"Id\" = 1");
                         });

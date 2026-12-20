@@ -63,6 +63,22 @@ public sealed class RegistryScenario
         _databaseCreated = true;
     }
 
+    /// <summary>Creates this scenario's database as a copy of <paramref name="database"/>, as a dump restored elsewhere is. No registry may be running on it.</summary>
+    public async Task CreateDatabaseFromAsync(string database)
+    {
+        await using (var pooled = new NpgsqlConnection(RegistryInfrastructure.ConnectionString(database)))
+            NpgsqlConnection.ClearPool(pooled);
+        await using var connection = new NpgsqlConnection(RegistryInfrastructure.AdminConnectionString);
+        await connection.OpenAsync();
+        // Postgres copies only a database nobody is connected to; a host's last connections may still be closing.
+        await using var close = new NpgsqlCommand("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = @database", connection);
+        close.Parameters.AddWithValue("database", database);
+        await close.ExecuteNonQueryAsync();
+        await using var command = new NpgsqlCommand($"CREATE DATABASE \"{Database}\" TEMPLATE \"{database}\"", connection);
+        await command.ExecuteNonQueryAsync();
+        _databaseCreated = true;
+    }
+
     /// <summary>How many tables this scenario's database has in its <c>public</c> schema.</summary>
     public async Task<long> CountTablesAsync()
     {

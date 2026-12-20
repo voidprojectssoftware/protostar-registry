@@ -30,7 +30,7 @@ namespace Protostar.Registry.Api.Sessions;
 /// A deploy can migrate the database while this build still runs, and the newer release may reference blobs where this build
 /// does not look. So each page, after its references are read and before anything is deleted, asks
 /// <see cref="BlobDeletionGuard"/>, and the pass stops at the first page that finds a migration this build does not know
-/// (registry#273). What is left is a migration that commits while one page's orphans are being deleted; the rule on moving
+/// (registry#273), or a store whose marker is no longer this database's (registry#274). What is left is a migration that commits while one page's orphans are being deleted; the rule on moving
 /// blob references in <c>AGENTS.md</c> covers it.
 /// </para>
 /// </remarks>
@@ -71,7 +71,7 @@ public sealed class OrphanChunkBlobSweep
             sawNoReferences |= referenced.Count == 0;
 
             // After the references, not before: see BlobDeletionGuard.
-            if (!await _guard.KnowsSchemaAsync("The orphaned chunk blob sweep", cancellationToken))
+            if (!await _guard.MayDeleteAsync("The orphaned chunk blob sweep", cancellationToken))
                 return new OrphanChunkBlobSweepResult(listed, deleted, Stopped: true);
 
             var orphans = OrphanChunkBlobPolicy.SelectOrphans(
@@ -99,7 +99,7 @@ public sealed class OrphanChunkBlobSweep
 /// <summary>What one sweep pass did.</summary>
 /// <param name="Listed">Chunk blobs the store listed.</param>
 /// <param name="Deleted">Orphans among them that the pass deleted; another instance sweeping at the same time may have deleted some of them first.</param>
-/// <param name="Stopped">Whether the pass stopped early because the database referenced no chunk blob while the store held old ones, or because a newer registry migrated the database.</param>
+/// <param name="Stopped">Whether the pass stopped early because the database referenced no chunk blob while the store held old ones, because a newer registry migrated the database, or because the store is no longer this database's.</param>
 public sealed record OrphanChunkBlobSweepResult(int Listed, int Deleted, bool Stopped);
 
 /// <summary>Runs <see cref="OrphanChunkBlobSweep"/> at startup and then every <see cref="ObjectStoreOptions.OrphanSweepInterval"/>.</summary>

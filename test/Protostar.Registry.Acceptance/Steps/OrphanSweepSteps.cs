@@ -271,5 +271,9 @@ public sealed class OrphanSweepSteps
         public Task CopyToAsync(string key, Stream destination, CancellationToken cancellationToken) => _store.CopyToAsync(key, destination, cancellationToken);
 
         public Task DeleteAsync(string key, CancellationToken cancellationToken) => _store.DeleteAsync(key, cancellationToken);
+
+        public Task<string?> ReadMarkerAsync(CancellationToken cancellationToken) => _store.ReadMarkerAsync(cancellationToken);
+
+        public Task WriteMarkerAsync(string content, CancellationToken cancellationToken) => _store.WriteMarkerAsync(content, cancellationToken);
     }
 }

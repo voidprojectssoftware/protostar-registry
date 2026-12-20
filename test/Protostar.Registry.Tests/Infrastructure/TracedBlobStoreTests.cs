@@ -148,6 +148,14 @@ public sealed class TracedBlobStoreTests : IDisposable
 
         public Task DeleteAsync(string key, CancellationToken cancellationToken) => Done();
 
+        public async Task<string?> ReadMarkerAsync(CancellationToken cancellationToken)
+        {
+            await Done();
+            return null;
+        }
+
+        public Task WriteMarkerAsync(string content, CancellationToken cancellationToken) => Done();
+
         private Task Done() => Fail ? Task.FromException(new IOException("canary-store-message")) : Task.CompletedTask;
     }
 }

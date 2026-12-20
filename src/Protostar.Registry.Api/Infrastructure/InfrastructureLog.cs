@@ -37,19 +37,42 @@ internal static partial class InfrastructureLog
     [LoggerMessage(Level = LogLevel.Critical, Message = "{Error}")]
     public static partial void InvalidMigrationMode(this ILogger logger, string error);
 
-    [LoggerMessage(Level = LogLevel.Critical, Message = "The folder ObjectStore:Root names has no store marker, but {Holder}: the volume looks unmounted, or this is " +
+    [LoggerMessage(Level = LogLevel.Critical, Message = "The folder ObjectStore:Root names has no store marker, and {Reason}: the volume looks unmounted, or this is " +
         "not the folder this registry wrote to. Refusing to start, and nothing was changed. Mount the registry's folder there. If this is " +
         "the right folder on purpose (blobs copied in from a bucket or a backup), run this image once with the argument {Command}, then start it.")]
-    public static partial void ObjectStoreFolderUnmarked(this ILogger logger, string holder, string command);
+    public static partial void ObjectStoreFolderUnmarked(this ILogger logger, string reason, string command);
 
-    [LoggerMessage(Level = LogLevel.Critical, Message = "The folder ObjectStore:Root names belongs to another registry database: its store marker holds {MarkerId}, " +
-        "and this database recorded {RecordedId}. Refusing to start, and nothing was changed. Mount this registry's own folder there. If this " +
-        "is the right folder on purpose, run this image once with the argument {Command}, then start it.")]
-    public static partial void ObjectStoreFolderForeign(this ILogger logger, Guid markerId, string recordedId, string command);
+    [LoggerMessage(Level = LogLevel.Critical, Message = "The bucket ObjectStore:Bucket names has no store marker, and {Reason}: it does not look like this database's " +
+        "bucket. Refusing to start, and nothing was changed. Check that ObjectStore:Bucket, ObjectStore:ServiceUrl and the connection string name " +
+        "the same registry's bucket and database. If this is the right bucket on purpose (restored from a backup, or its content was copied in), " +
+        "run this image once with the argument {Command}, then start it.")]
+    public static partial void ObjectStoreBucketUnmarked(this ILogger logger, string reason, string command);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "A new install: the folder ObjectStore:Root names is this database's object store, store id {StoreId}.")]
-    public static partial void ObjectStoreFolderTaken(this ILogger logger, Guid storeId);
+    [LoggerMessage(Level = LogLevel.Critical, Message = "The {Store} names belongs to another registry database: its store marker holds {MarkerId}, " +
+        "and this database recorded {RecordedId}. Refusing to start, and nothing in it was changed. Give this registry its own, or, if this " +
+        "is the right one on purpose (this database was restored from a backup), run this image once with the argument {Command}, then start it.")]
+    public static partial void ObjectStoreForeign(this ILogger logger, string store, string markerId, string recordedId, string command);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The operator adopted the folder ObjectStore:Root names as this database's object store, store id {StoreId}.")]
-    public static partial void ObjectStoreFolderAdopted(this ILogger logger, Guid storeId);
+    [LoggerMessage(Level = LogLevel.Critical, Message = "The store marker of the {Store} names could not be read, so the registry cannot tell whether it is this " +
+        "database's. Refusing to start, and nothing was changed. Check that the object store is running and reachable, that it exists, and that the " +
+        "credentials may read and list it.")]
+    public static partial void ObjectStoreUnreadable(this ILogger logger, Exception exception, string store);
+
+    [LoggerMessage(Level = LogLevel.Critical, Message = "The {Store} names has no store marker yet. A command that deletes does not decide whose it is: start the " +
+        "registry on it once, then run this again. Nothing was listed for deletion or changed.")]
+    public static partial void ObjectStoreNotTakenYet(this ILogger logger, string store);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "A new install: the {Store} names is this database's object store, store id {StoreId}.")]
+    public static partial void ObjectStoreTaken(this ILogger logger, string store, Guid storeId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "The {Store} names had no store marker and holds {Found} of {Sampled} blobs checked of those this database " +
+        "references, so it is this database's object store. It now has a marker, store id {StoreId}.")]
+    public static partial void ObjectStoreRecognisedByContent(this ILogger logger, string store, int found, int sampled, Guid storeId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The operator adopted the {Store} names as this database's object store, store id {StoreId}.")]
+    public static partial void ObjectStoreAdopted(this ILogger logger, string store, Guid storeId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Work} stopped and deletes nothing more: the object store's marker no longer holds the id this database recorded. " +
+        "Another registry was given the store, or it was emptied or unmounted. Stop this instance; its next start says what is wrong.")]
+    public static partial void StoppedByForeignStore(this ILogger logger, string work);
 }
