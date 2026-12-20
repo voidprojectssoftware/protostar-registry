@@ -181,6 +181,24 @@ public abstract class BlobStoreContract : IDisposable
         await Assert.ThrowsAnyAsync<Exception>(() => ReadAsync("missing/key"));
     }
 
+    [Fact]
+    public async Task The_marker_reads_back_and_is_no_blob()
+    {
+        Assert.Null(await Store.ReadMarkerAsync(CancellationToken.None));
+
+        await Store.WriteMarkerAsync("first", CancellationToken.None);
+        await Store.WriteMarkerAsync("second", CancellationToken.None);
+        await Store.PutAsync("a/blob", Bytes("x"), CancellationToken.None);
+
+        Assert.Equal("second", await Store.ReadMarkerAsync(CancellationToken.None));
+        Assert.Equal(["a/blob"], (await ListAllAsync("")).Select(b => b.Key));
+        Assert.Empty(await ListAllAsync(BlobStoreMarker.Name));
+        await Assert.ThrowsAsync<ArgumentException>(() => Store.PutAsync(BlobStoreMarker.Name, Bytes("x"), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => ReadAsync(BlobStoreMarker.Name));
+        await Assert.ThrowsAsync<ArgumentException>(() => Store.DeleteAsync(BlobStoreMarker.Name, CancellationToken.None));
+        Assert.Equal("second", await Store.ReadMarkerAsync(CancellationToken.None));
+    }
+
     protected static ReadOnlyMemory<byte> Bytes(string text) => Encoding.UTF8.GetBytes(text);
 
     protected async Task<string> ReadAsync(string key)

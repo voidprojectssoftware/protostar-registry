@@ -150,6 +150,28 @@ public sealed class FileSystemBlobStore : IBlobStore
         return Task.CompletedTask;
     }
 
+    /// <inheritdoc />
+    public async Task<string?> ReadMarkerAsync(CancellationToken cancellationToken)
+    {
+        var path = Path.Combine(_root, BlobStoreMarker.Name);
+        return File.Exists(path) ? await File.ReadAllTextAsync(path, cancellationToken) : null;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Written beside and renamed over, as a blob is, so a crash never leaves half a marker.</remarks>
+    public async Task WriteMarkerAsync(string content, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(_root);
+        var temp = Path.Combine(_root, $"{BlobStoreMarker.Name}.{Guid.NewGuid():N}{TempSuffix}");
+        await using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+        {
+            await file.WriteAsync(System.Text.Encoding.ASCII.GetBytes(content), cancellationToken);
+            file.Flush(flushToDisk: true);
+        }
+
+        File.Move(temp, Path.Combine(_root, BlobStoreMarker.Name), overwrite: true);
+    }
+
     /// <summary>The file a key is stored in, after refusing any key that is not one the registry could have made.</summary>
     private string PathOf(string key)
     {

@@ -108,6 +108,40 @@ public sealed class TracedBlobStore : IBlobStore
         }
     }
 
+    /// <inheritdoc />
+    /// <remarks>A get of the marker's key; a store without a marker is an answer, not a failure.</remarks>
+    public async Task<string?> ReadMarkerAsync(CancellationToken cancellationToken)
+    {
+        using var activity = Start(Operation.CopyTo, BlobStoreMarker.Name);
+        try
+        {
+            var content = await _inner.ReadMarkerAsync(cancellationToken);
+            activity.Bytes(content?.Length ?? 0);
+            return content;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task WriteMarkerAsync(string content, CancellationToken cancellationToken)
+    {
+        using var activity = Start(Operation.Put, BlobStoreMarker.Name);
+        activity.Bytes(content.Length);
+        try
+        {
+            await _inner.WriteMarkerAsync(content, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
     private enum Operation { Put, CopyTo, ListPage, Delete }
 
     // The span name is a constant per operation and adapter, never built from the key.

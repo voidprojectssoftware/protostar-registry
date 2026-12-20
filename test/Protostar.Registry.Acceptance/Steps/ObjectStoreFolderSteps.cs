@@ -35,7 +35,7 @@ public sealed class ObjectStoreFolderSteps
     public async Task ThenTheFolderHoldsAStoreMarker()
     {
         var recorded = Assert.Single(await _scenario.QueryAsync("""SELECT "StoreId" FROM "ObjectStoreFolders" """))[0];
-        var marker = await File.ReadAllTextAsync(Path.Combine(_folder, ObjectStoreFolderCheck.MarkerName));
+        var marker = await File.ReadAllTextAsync(Path.Combine(_folder, BlobStoreMarker.Name));
         Assert.Equal(recorded, marker.Trim());
     }
 
@@ -64,7 +64,7 @@ public sealed class ObjectStoreFolderSteps
         foreach (var file in Directory.EnumerateFiles(_folder, "*", SearchOption.AllDirectories))
         {
             var relative = Path.GetRelativePath(_folder, file);
-            if (relative == ObjectStoreFolderCheck.MarkerName)
+            if (relative == BlobStoreMarker.Name)
                 continue;
             var target = Path.Combine(_copiedFolder, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -97,7 +97,7 @@ public sealed class ObjectStoreFolderSteps
         // The command's own code, over the refused host's services, which hold the same configuration a `docker run ...
         // adopt-object-store-folder` would.
         using var output = new StringWriter();
-        Assert.Equal(0, await ObjectStoreFolderCheck.AdoptAsync(_scenario.Factory.Services, output));
+        Assert.Equal(0, await ObjectStoreOwnership.AdoptAsync(_scenario.Factory.Services, ObjectStoreOwnership.AdoptFolderCommand, output));
         Assert.Contains("Adopted", output.ToString());
     }
 
@@ -146,7 +146,7 @@ public sealed class ObjectStoreFolderSteps
             "The registry started on a folder that is not its own.");
         var refusal = Assert.Single(_scenario.Factory.Logs.Entries, entry => entry.Level == LogLevel.Critical).ToString();
         Assert.Contains(reason, refusal);
-        Assert.Contains(ObjectStoreFolderCheck.AdoptCommand, refusal);
+        Assert.Contains(ObjectStoreOwnership.AdoptCommand, refusal);
     }
 
     private string NewFolder()

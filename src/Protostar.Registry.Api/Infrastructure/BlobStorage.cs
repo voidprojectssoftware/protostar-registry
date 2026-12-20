@@ -32,6 +32,23 @@ public interface IBlobStore
 
     /// <summary>Deletes the blob at <paramref name="key"/>. Deleting a blob that is already gone succeeds.</summary>
     Task DeleteAsync(string key, CancellationToken cancellationToken);
+
+    /// <summary>The content of the store's marker, which says which database the store belongs to, or <c>null</c> when it has none.</summary>
+    /// <remarks>
+    /// The marker is not a blob: no listing returns it, and no key names it, so nothing that sweeps, compacts or serves blobs can
+    /// reach it. Only <see cref="ObjectStoreOwnership"/> uses it. One small read.
+    /// </remarks>
+    Task<string?> ReadMarkerAsync(CancellationToken cancellationToken);
+
+    /// <summary>Writes the store's marker, replacing any it had.</summary>
+    Task WriteMarkerAsync(string content, CancellationToken cancellationToken);
+}
+
+/// <summary>The store's marker (<see cref="IBlobStore.ReadMarkerAsync"/>).</summary>
+public static class BlobStoreMarker
+{
+    /// <summary>The marker's name at the root of the folder or bucket. It starts with <c>.</c>, which no blob key's segment does.</summary>
+    public const string Name = ".protostar-store-id";
 }
 
 /// <summary>A blob as the store lists it.</summary>
@@ -123,7 +140,7 @@ public sealed class ObjectStoreOptions
     public string Provider { get; set; } = ObjectStoreProviders.S3;
 
     /// <summary>The folder blobs are stored in, for the <c>filesystem</c> provider. Created at the first start if missing.</summary>
-    /// <remarks>It holds a hidden marker naming the database it belongs to; the registry refuses to start on a folder whose marker is missing or another database's (<see cref="ObjectStoreFolderCheck"/>).</remarks>
+    /// <remarks>It holds a hidden marker naming the database it belongs to; the registry refuses to start on a folder whose marker is missing or another database's (<see cref="ObjectStoreOwnership"/>).</remarks>
     public string? Root { get; set; }
 
     /// <summary>The store's base URL, for example <c>http://localhost:9000</c>. Empty means AWS itself, chosen by <see cref="Region"/>.</summary>
@@ -143,6 +160,7 @@ public sealed class ObjectStoreOptions
     public string? SecretKey { get; set; }
 
     /// <summary>The bucket transcript content is stored in, for the <c>s3</c> provider. Created on first use if missing and <see cref="CreateBucket"/> is true.</summary>
+    /// <remarks>It holds a marker naming the database it belongs to; the registry refuses to start on a bucket that is not its database's (<see cref="ObjectStoreOwnership"/>).</remarks>
     public string Bucket { get; set; } = "protostar-registry";
 
     /// <summary>Whether the <c>s3</c> provider addresses the bucket in the path (<c>host/bucket/key</c>) rather than the host name. Default true.</summary>
@@ -156,7 +174,7 @@ public sealed class ObjectStoreOptions
     /// <remarks>
     /// When false the store calls only object operations (put, get, list and delete objects) and never a bucket-level
     /// one, so it runs under a least-privilege role on a bucket something else owns, such as Terraform. The bucket
-    /// must then exist before the registry stores anything.
+    /// must then exist before the registry starts.
     /// </remarks>
     public bool CreateBucket { get; set; } = true;
 
@@ -174,8 +192,8 @@ public sealed class ObjectStoreOptions
     /// <summary>Whether this instance sweeps orphaned transcript chunk blobs in the background. Default true.</summary>
     /// <remarks>
     /// The sweep treats every blob that this instance's database does not reference as unreferenced, so it is
-    /// only correct when the bucket belongs to that one database. Turn it off where several databases share a
-    /// bucket, as the local Aspire stacks of different checkouts do.
+    /// only correct when the store belongs to that one database. The registry refuses any other store whether this is on
+    /// or not (<see cref="ObjectStoreOwnership"/>).
     /// </remarks>
     public bool OrphanSweepEnabled { get; set; } = true;
 
@@ -216,6 +234,7 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
     private readonly string _bucket;
     private readonly SemaphoreSlim _bucketGate = new(1, 1);
     private bool _bucketReady;
+    private readonly bool _createsBucket;
 
     public S3BlobStore(IOptions<ObjectStoreOptions> options)
     {
@@ -237,11 +256,15 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
             ? new AmazonS3Client(new BasicAWSCredentials(o.AccessKey, o.SecretKey), config)
             : new AmazonS3Client(config);
         _bucket = o.Bucket;
+        _createsBucket = o.CreateBucket;
         _bucketReady = !o.CreateBucket;
     }
 
     /// <inheritdoc />
-    public async Task PutAsync(string key, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
+    public Task PutAsync(string key, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) =>
+        PutObjectAsync(BlobKey(key), content, "application/gzip", cancellationToken);
+
+    private async Task PutObjectAsync(string key, ReadOnlyMemory<byte> content, string contentType, CancellationToken cancellationToken)
     {
         await EnsureBucketAsync(cancellationToken);
         using var stream = new MemoryStream(content.ToArray(), writable: false);
@@ -250,7 +273,7 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
             BucketName = _bucket,
             Key = key,
             InputStream = stream,
-            ContentType = "application/gzip",
+            ContentType = contentType,
             AutoCloseStream = false,
         }, cancellationToken);
     }
@@ -258,7 +281,7 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
     /// <inheritdoc />
     public async Task CopyToAsync(string key, Stream destination, CancellationToken cancellationToken)
     {
-        using var response = await _s3.GetObjectAsync(_bucket, key, cancellationToken);
+        using var response = await _s3.GetObjectAsync(_bucket, BlobKey(key), cancellationToken);
         await response.ResponseStream.CopyToAsync(destination, cancellationToken);
     }
 
@@ -271,6 +294,7 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
 
         // The SDK leaves S3Objects null, not empty, when a page has no keys.
         var blobs = (response.S3Objects ?? [])
+            .Where(o => o.Key != BlobStoreMarker.Name)
             .Select(o => new StoredBlob(o.Key, new DateTimeOffset(o.LastModified!.Value.ToUniversalTime(), TimeSpan.Zero)))
             .ToList();
         return new BlobPage(blobs, response.IsTruncated == true ? response.NextContinuationToken : null);
@@ -280,8 +304,32 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
     public async Task DeleteAsync(string key, CancellationToken cancellationToken)
     {
         // S3 answers a delete of a missing key with success, which is what makes concurrent sweeps safe to repeat.
-        await _s3.DeleteObjectAsync(_bucket, key, cancellationToken);
+        await _s3.DeleteObjectAsync(_bucket, BlobKey(key), cancellationToken);
     }
+
+    /// <inheritdoc />
+    /// <remarks>It makes no bucket: one that is missing and may be created later has no marker. A missing bucket that must exist fails.</remarks>
+    public async Task<string?> ReadMarkerAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var response = await _s3.GetObjectAsync(_bucket, BlobStoreMarker.Name, cancellationToken);
+            using var reader = new StreamReader(response.ResponseStream);
+            return await reader.ReadToEndAsync(cancellationToken);
+        }
+        catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchKey" || (ex.ErrorCode == "NoSuchBucket" && _createsBucket))
+        {
+            return null;
+        }
+    }
+
+    /// <inheritdoc />
+    public Task WriteMarkerAsync(string content, CancellationToken cancellationToken) =>
+        PutObjectAsync(BlobStoreMarker.Name, System.Text.Encoding.ASCII.GetBytes(content), "text/plain", cancellationToken);
+
+    /// <summary>The key, after refusing the one the marker has.</summary>
+    private static string BlobKey(string key) =>
+        key == BlobStoreMarker.Name ? throw new ArgumentException("A blob key cannot be the store marker's.", nameof(key)) : key;
 
     public void Dispose()
     {

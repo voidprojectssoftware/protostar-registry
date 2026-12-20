@@ -334,11 +334,13 @@ if (args is ["migrate", ..])
 // It checks the schema first: a build that does not know the schema cannot tell which blobs are referenced, and would
 // delete live content (registry#271). Unlike the other commands it never migrates, even with Database:Migrate=apply: a
 // command that deletes must not create the schema it judges against. Database:Migrate=off skips the check, as everywhere.
+// Whatever Database:Migrate says, it runs only on a store this database already recognises, and never takes one
+// (ObjectStoreOwnership).
 // It exits 1 when the sweep stopped early: the database references no chunk blob at all, or a newer release migrated it
 // while the pass ran (OrphanChunkBlobSweep).
 if (args is ["sweep-orphan-blobs", ..])
 {
-    if (!await SchemaMigration.CheckForSweepAsync(app.Services, migrationMode) || !await ObjectStoreFolderCheck.CheckForStartAsync(app.Services))
+    if (!await SchemaMigration.CheckForSweepAsync(app.Services, migrationMode) || !await ObjectStoreOwnership.CheckAsync(app.Services, mayTake: false))
         return 1;
     await using var scope = app.Services.CreateAsyncScope();
     var result = await scope.ServiceProvider.GetRequiredService<OrphanChunkBlobSweep>().RunAsync(CancellationToken.None);
@@ -351,7 +353,7 @@ if (args is ["sweep-orphan-blobs", ..])
 // this is for doing it on demand. `reindex-search` (registry#67) is the same pass under its earlier name.
 if (args is ["reparse-sessions" or "reindex-search", ..])
 {
-    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode) || !await ObjectStoreFolderCheck.CheckForStartAsync(app.Services))
+    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode) || !await ObjectStoreOwnership.CheckAsync(app.Services))
         return 1;
     var (transcripts, search) = await ReprocessingService.RunPassAsync(app.Services, CancellationToken.None);
     Console.WriteLine(
@@ -360,14 +362,15 @@ if (args is ["reparse-sessions" or "reindex-search", ..])
     return 0;
 }
 
-// Operator entry point: `dotnet Protostar.Registry.Api.dll adopt-object-store-folder` takes the folder ObjectStore:Root
-// names as this database's object store, after the registry refused it at start (ObjectStoreFolderCheck, ADR 0013).
-// A command, not a setting, so it cannot be left on and stop the check from catching the next unmounted volume.
-if (args is [ObjectStoreFolderCheck.AdoptCommand, ..])
+// Operator entry point: `dotnet Protostar.Registry.Api.dll adopt-object-store` takes the configured folder or bucket as this
+// database's object store, after the registry refused it at start (ObjectStoreOwnership, ADR 0016). A command, not a
+// setting, so it cannot be left on and stop the check from catching the next unmounted volume or wrong bucket.
+// `adopt-object-store-folder` is its earlier name, for folders only.
+if (args is [ObjectStoreOwnership.AdoptCommand or ObjectStoreOwnership.AdoptFolderCommand, ..])
 {
     if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
         return 1;
-    return await ObjectStoreFolderCheck.AdoptAsync(app.Services, Console.Out);
+    return await ObjectStoreOwnership.AdoptAsync(app.Services, args[0], Console.Out);
 }
 
 // Operator entry point, like reparse-sessions: `dotnet Protostar.Registry.Api.dll compact-sessions` compacts every
@@ -375,7 +378,7 @@ if (args is [ObjectStoreFolderCheck.AdoptCommand, ..])
 // registry never does on its own (ADR 0014). It deletes each blob it replaced as it goes.
 if (args is ["compact-sessions", ..])
 {
-    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode) || !await ObjectStoreFolderCheck.CheckForStartAsync(app.Services))
+    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode) || !await ObjectStoreOwnership.CheckAsync(app.Services))
         return 1;
     await using var scope = app.Services.CreateAsyncScope();
     var result = await scope.ServiceProvider.GetRequiredService<TranscriptCompactor>()
@@ -420,9 +423,12 @@ app.UseUploadLimits();
 if (!app.Environment.IsEnvironment("Testing") && !await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
     return 1;
 
-// Then, with the schema current, refuse a filesystem object store whose folder is not this database's: an unmounted
-// volume, or another registry's folder (ObjectStoreFolderCheck, ADR 0013). A new install takes its folder here.
-if (!app.Environment.IsEnvironment("Testing") && !await ObjectStoreFolderCheck.CheckForStartAsync(app.Services))
+// Then, with the schema current, refuse an object store that is not this database's: an unmounted volume, an emptied
+// bucket, or another registry's folder or bucket (ObjectStoreOwnership, ADR 0016). A new install takes its store here, and an
+// install from before buckets had markers takes the bucket its blobs are in. On a recognised store this is one small read.
+// Not skipped by Database:Migrate=off. The migrate command does not look at the store at all: where migrating is its own
+// step, that step often has only the connection string.
+if (!app.Environment.IsEnvironment("Testing") && !await ObjectStoreOwnership.CheckAsync(app.Services))
     return 1;
 
 if (app.Environment.IsDevelopment())
