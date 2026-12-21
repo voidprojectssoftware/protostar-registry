@@ -356,6 +356,11 @@ Kubernetes Job, a pipeline, or a DBA who reviews schema changes first), set `Dat
 | `validate` | Serves only when no migration is pending. Otherwise it logs one `crit` line naming the pending migrations and exits with code 1, changing nothing. |
 | `off` | Does not look at the schema. For a deployment that manages it entirely elsewhere; the newer-schema refusal does not run either. |
 
+The registry checks this, and that the [object store](#object-store-see-adr-0001-and-adr-0013) is its own, before it serves. Leave that
+as it is on a server. `Startup__Checks=first-use` (default `start`) makes it wait for the first request that needs the database, for a
+[deployment on AWS Lambda](./aws-lambda.md#startup-checks), where every cold start would otherwise wake a paused database; a
+refused registry then stays up and answers `503`.
+
 The operator commands `compact-sessions`, `reparse-sessions` and `adopt-object-store` do the same before anything
 else, and exit with code 1 where the registry would refuse to start. `sweep-orphan-blobs` never migrates: with `apply` it
 checks as `validate` does, and refuses a database that is empty, behind or newer with one `crit` line and exit code 1,

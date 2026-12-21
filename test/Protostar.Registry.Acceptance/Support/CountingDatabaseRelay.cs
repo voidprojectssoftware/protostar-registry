@@ -40,6 +40,9 @@ public sealed class CountingDatabaseRelay : IAsyncDisposable
     /// <summary>How many connections have been opened through the relay.</summary>
     public int Connections => Volatile.Read(ref _connections);
 
+    /// <summary>Whether the database is still waking: a connection is accepted and hears nothing until this is false again, as with a paused Aurora.</summary>
+    public bool Asleep { get; set; }
+
     private async Task AcceptAsync()
     {
         try
@@ -63,6 +66,8 @@ public sealed class CountingDatabaseRelay : IAsyncDisposable
         {
             try
             {
+                while (Asleep)
+                    await Task.Delay(20, _stop.Token);
                 await server.ConnectAsync(_host, _port, _stop.Token);
                 var (near, far) = (client.GetStream(), server.GetStream());
                 // Either side closing ends the connection; disposing both ends the other copy.

@@ -1,0 +1,122 @@
+@object-store
+Feature: A registry that checks on first use opens no database connection until a request needs one
+  As someone paying for a database that sleeps when nobody uses it
+  I want a new instance to leave it alone until a request needs it, and to check it before touching it
+  So that a cold start does not wake it, and nothing is read or written that the checks at start would have protected
+
+  Startup:Checks=first-use, for AWS Lambda (registry#287, ADR 0017 section 8). The schema check and the check that the object
+  store is this database's (ADR 0016) run once, before the first connection or the first call to the store in that instance.
+  The registry reaches its database here through a relay that counts connections, with pooling off, as on Lambda.
+
+  Rule: a cold start costs no connection, and the first request that needs the database costs one more than it does later
+
+    Scenario: What the first request to a new instance opens
+      Given a database and object store the registry has used, and alice's token and browser
+      Then the first request to a new instance opens this many database connections, checking at start and on first use
+        | request                                           | at start | first use |
+        | none                                              | 6        | 0         |
+        | GET /alive                                        | 6        | 0         |
+        | GET /v1/meta                                      | 6        | 0         |
+        | GET /login                                        | 6        | 0         |
+        | GET /.well-known/openid-configuration             | 6        | 0         |
+        | GET /.well-known/jwks                             | 6        | 0         |
+        | GET /v1/skills without a token                    | 6        | 0         |
+        | GET /v1/skills with a made-up JWT                 | 6        | 0         |
+        | POST /mcp without a token                         | 6        | 0         |
+        | GET /health                                       | 7        | 2         |
+        | GET /v1/skills with a made-up access token        | 7        | 2         |
+        | GET /v1/projects with alice's token               | 9        | 4         |
+        | GET /login with alice's cookie                    | 6        | 2         |
+        | GET /login with a made-up cookie                  | 7        | 3         |
+        | GET the CLI's sign-in, signed out                 | 7        | 3         |
+
+    # Listing projects opens 3 connections of its own.
+    Scenario: Requests that arrive together share one run of the checks
+      Given a database and object store the registry has used, and alice's token and browser
+      And a new instance that checks on first use
+      When 12 of alice's requests arrive at once
+      Then all of them are answered
+      And the store's marker was read once
+      And the database saw 37 connections
+
+  Rule: everything the checks at start do is done
+
+    Scenario: A new install, migrated as its own step, is taken and seeded by its first requests
+      Given an empty database the operator has migrated, with validate and first-use set
+      When a new instance that checks on first use serves it
+      Then alice can sign in with the CLI, store a session and read it back
+      And the database and the object store hold the same store id
+
+    Scenario: Someone who asks while the database is still waking gets an answer once it wakes
+      Given a database and object store the registry has used, and alice's token and browser
+      And a new instance that checks on first use, over a database that is still waking
+      When alice asks for her projects, and the database wakes once it has 1 connection waiting
+      Then alice is answered
+
+    Scenario Outline: A check that could not be completed is tried again by the next request
+      Given a database and object store the registry has used, and alice's token and browser
+      And a new instance that checks on first use, over a <what> that does not answer
+      Then alice's request is answered 503 "registry-starting", with Retry-After
+      When it answers again
+      Then alice's next request is answered
+
+      Examples:
+        | what         |
+        | database     |
+        | object store |
+
+  Rule: nothing touches a database or an object store the checks refuse
+
+    Scenario Outline: Every way in is refused, nothing is written, and the log says why
+      Given a database and object store the registry has used, and alice's token and browser
+      And <problem>
+      And a new instance that checks on first use
+      When every kind of request that needs the database arrives
+      Then each is answered 503 "startup-refused"
+      And "/alive" and "/v1/meta" still answer 200
+      And the log holds one critical line saying "<why>"
+      And the database and the object store are as they were
+      And all of them together opened 1 database connection
+      When the problem is fixed and a minute has passed
+      Then alice's next request is answered
+
+      Examples:
+        | problem                                       | why                                  |
+        | a newer registry has migrated the database    | migrated by a newer registry         |
+        | the database lacks a migration                | is missing 1 migration(s)            |
+        | the object store belongs to another database  | belongs to another registry database |
+
+    Scenario: A refusal stands, whoever asks
+      Given a database and object store the registry has used, and alice's token and browser
+      And the object store belongs to another database
+      And a new instance that checks on first use
+      When 12 of alice's requests arrive at once
+      Then all of them are refused
+      And the log holds one critical line saying "belongs to another registry database"
+
+    Scenario: Background work is refused too
+      Given a database and object store the registry has used, and alice's token and browser
+      And the object store holds a blob the database does not reference
+      And the object store belongs to another database
+      When a new instance that checks on first use starts with its sweep, compaction and reprocessing on
+      Then each of the three logs that it was refused
+      And the database and the object store are as they were
+
+    Scenario: A path nobody thought of is refused, because the connection and the store are what is shut
+      Given a database and object store the registry has used, and alice's token and browser
+      And the object store belongs to another database
+      And a new instance that checks on first use
+      Then code outside any request cannot open a connection, sync or async, or call the object store
+      And the database and the object store are as they were
+
+  Rule: only serving waits for the first use
+
+    Scenario: The operator's commands check for themselves, whatever Startup:Checks says
+      Given a database and object store the registry has used, and alice's token and browser
+      And the object store belongs to another database
+      When the operator runs "compact-sessions" with first-use set
+      Then the command exits 1, having said "belongs to another registry database"
+
+    Scenario: A value Startup:Checks does not take stops the registry
+      When the registry is started with Startup:Checks set to "later"
+      Then it does not start, and the error says "it takes start or first-use"

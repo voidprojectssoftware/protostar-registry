@@ -65,6 +65,15 @@ internal static partial class InfrastructureLog
         "registry on it once, then run this again. Nothing was listed for deletion or changed.")]
     public static partial void ObjectStoreNotTakenYet(this ILogger logger, string store);
 
+    /// <remarks>The check's own Critical line, just before it, says what was wrong.</remarks>
+    [LoggerMessage(Level = LogLevel.Error, Message = "The startup checks refused this registry's database or object store. This instance answers 503 to every " +
+        "request that needs either, and reads and writes nothing. After {Seconds} seconds the next such request checks again.")]
+    public static partial void StartupChecksRefused(this ILogger logger, int seconds);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The startup checks could not be completed: the database or the object store did not answer as expected. Requests that need " +
+        "either are answered 503 and nothing is read or written until a later request completes the checks.")]
+    public static partial void StartupChecksNotCompleted(this ILogger logger, Exception? exception);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "A new install: the {Store} names is this database's object store, store id {StoreId}.")]
     public static partial void ObjectStoreTaken(this ILogger logger, string store, Guid storeId);
 

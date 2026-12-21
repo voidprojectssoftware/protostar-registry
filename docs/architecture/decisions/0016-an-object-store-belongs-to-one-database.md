@@ -18,7 +18,8 @@ database. Buckets had nothing, and there are buckets in use that have no marker.
 **Both providers follow one rule (`ObjectStoreOwnership`).** The store holds a marker, `.protostar-store-id` at its root, with
 a random id. The database records the same id (the one row of `ObjectStoreFolders`, which now also says which provider it is
 about and whether the marker was seen). The registry runs only when they agree. This is checked before serving and before
-every command that uses the store, whatever `Database:Migrate` says: `off` skips schema checks only.
+every command that uses the store, whatever `Database:Migrate` says: `off` skips schema checks only. With `Startup:Checks=first-use`
+(ADR 0017, section 8) it is checked before the first use of the database or the store instead, and a refusal answers `503`.
 
 | The database recorded | The store's marker | Content | Result |
 |---|---|---|---|
