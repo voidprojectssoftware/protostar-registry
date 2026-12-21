@@ -153,19 +153,21 @@ pushed; a transcript chunk over 4,000,000 bytes compressed is refused until the 
 
 ### Sign-in
 
-GitHub is the only sign-in this release has. Unless you say otherwise, any GitHub account that reaches the registry may join. A
-registry that sets only the two GitHub variables needs nothing else. To choose who joins, see [Invites](#invites).
+This release has two ways in: GitHub, and a passkey ([Passkeys](#passkeys)). Unless you say otherwise, the registry offers GitHub
+and any GitHub account that reaches it may join. A registry that sets only the two GitHub variables needs nothing else. To choose who
+joins, see [Invites](#invites).
 
 | Variable | Required | Meaning | Example |
 |---|---|---|---|
 | `GitHub__ClientId` | yes | Client id of the GitHub OAuth app for this deployment. Without it the registry boots, but nobody can sign in, and a warning in its log says so. | `Ov23li...` |
 | `GitHub__ClientSecret` | yes | That app's client secret. | `...` |
-| `SignIn__Providers` | no, leave unset | The sign-in methods to offer, separated by commas, in the order the sign-in page shows them. Unset means `github`. `passkey` and `password` are planned (ADR 0017) and not available yet. | `github` |
+| `SignIn__Providers` | no | The sign-in methods to offer, separated by commas, in the order the sign-in page shows them: `passkey`, `github`, or both. Unset means `github`. `password` is planned (ADR 0017) and not available yet. | `passkey,github` |
 | `GitHub__Registration` | no | Who may join with GitHub. `open`: any GitHub account. `invite`: only someone with an [invite](#invites). Unset, it is `open` when `SignIn__Providers` is unset too, and `invite` otherwise. Someone who has an account signs in either way. | `invite` |
+| `PublicOrigin` | yes with `passkey` (or `OpenIddict__Issuer`) | The registry's fixed https address. Passkeys belong to its host name. See [Passkeys](#passkeys). | `https://registry.example.com` |
 
 A provider or registration this release does not have stops startup with a message naming the setting, so a registry is
-never open to more people than its settings say. So does listing `github` without its client id and secret. One
-line in the log at startup says what is offered and who may join.
+never open to more people than its settings say. So does listing `github` without its client id and secret, and listing `passkey`
+without a fixed https host name. One line in the log at startup says what is offered and who may join.
 
 The GitHub OAuth app's **Authorization callback URL** is:
 
@@ -219,6 +221,34 @@ people's data, and not reset their sign-in. No account is an administrator until
 - Both prepare the schema as `Database__Migrate` says first, and exit with code 1 when they did nothing. They do not use the object store.
 - **Changing a running registry to `invite`:** an instance that still has the old setting goes on letting anyone join, so the
   change is complete once every old instance has stopped.
+
+### Passkeys
+
+```
+SignIn__Providers=passkey,github
+GitHub__Registration=invite
+PublicOrigin=https://registry.example.com
+```
+
+With `passkey` listed, someone with an invite can join without a GitHub account: they choose a name, and their phone, computer or
+password manager makes a passkey for the registry. They sign in with it from then on, from the sign-in page's "Continue with a passkey".
+**Joining with a passkey always needs an invite**, whatever `GitHub__Registration` says. With `passkey` alone, the registry offers no
+GitHub sign-in and needs no GitHub app.
+
+- **The host name is fixed.** A passkey belongs to the registry's host name (its RP ID), which the registry takes from `PublicOrigin`,
+  else `OpenIddict__Issuer`, never from a request. It must be a name, not an IP address, and https (`http://localhost` works for
+  development). Without one, startup stops with a message naming the setting.
+- **Changing the host name later disables every passkey.** Browsers offer a passkey only on the host it was made for, so after a move
+  every passkey account is locked out until it has a new way in. There is no way to sign in to such an account in this release
+  (recovery codes come with registry#285). Choose the name before the first person joins, and keep it.
+- **A name** is 1 to 39 letters A to Z and digits, with a single dash, dot or underscore between them. It is unique whatever its
+  case, among passkey accounts and the GitHub names the registry has seen. It cannot be changed. `make-admin` takes it, as it takes a
+  GitHub name.
+- **The pages need JavaScript** for the passkey prompt. Without it they say so, and offer GitHub when it is listed.
+- **With `SignIn__Key` set**, starting a passkey sign-in or join, and refusing an answer that names no account the key made, touch no
+  database ([Sign-in key](#sign-in-key)).
+- **Deploying it over the release before** (0.19.0): its instances serve the migrated database, but cannot read a passkey sign-in's
+  cookie, and answer such a browser's sign-in with an error until the deploy replaces them. They make no account from it.
 
 ### Sign-in key
 

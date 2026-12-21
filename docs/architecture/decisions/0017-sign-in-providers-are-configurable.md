@@ -162,6 +162,7 @@ An administrator cannot read other people's data and cannot reset their sign-in.
   redirect to GitHub, same open registration. To add passkeys they set `SignIn__Providers=passkey,github`. That also makes
   new GitHub accounts need an invite, unless they set `GitHub__Registration=open`.
 - GitHub keeps refreshing the name of an account it made. It does not rename an account whose owner chose a name.
+- A passkey account has no GitHub id. Its cookie never carries the account id where the release before reads a GitHub id (registry#284).
 
 ### 6. The CLI and claude.ai need no change
 
@@ -197,6 +198,33 @@ could replay them for up to five minutes. Identity's own cookie has the same lim
 
 Passkeys are discoverable (`residentKey: required`) and need user verification. Attestation is not checked: any
 authenticator is accepted.
+
+**As built (registry#284).** What this section left open was decided as follows.
+
+- **A ceremony is single use, not only short.** The cost above is closed: a passkey keeps the time the last ceremony that used it
+  began, and a ceremony that began at or before that time is refused, in the same save (a concurrency token), so a copied cookie and
+  answer sign nobody in a second time. A join's state, sent again, meets its used invite or its known credential id.
+- **The state is bound to its purpose.** The join and the sign-in each have their own cookie (`__Host-` prefixed) and their own Data
+  Protection purpose, so one never opens as the other. The time it began is sealed in it and checked on the server, not only by the
+  cookie's age; the browser's prompt gives up after 4 minutes, before the state does.
+- **The origin is checked exactly:** the client data must name `PublicOrigin`'s origin, say it was not in another site's frame,
+  and have no top origin. The RP ID is set (`ServerDomain`), never taken from the request.
+- **Joining is three pages:** the invite (the join page, as for GitHub), then a name, then one button that makes the passkey. The
+  account's id is chosen when the passkey's options are made and sealed into the state as its user handle: 16 bytes of the id, and with
+  `SignIn__Key` a 16-byte tag (`ProofKind.PasskeyHandle`). The account, its passkey and the invite's used mark are one save.
+- **A name** is 1 to 39 letters A to Z and digits, with a single `-`, `.` or `_` between them, and is not a Guid. ASCII only, so no
+  letter from another script can look like someone else's name. It keeps its case for showing and is unique without it: a unique
+  column for chosen names, and a check against the GitHub names the registry has seen. A GitHub account that joins later with the same
+  name is not refused (GitHub owns those names); `make-admin` then lists both and takes an id.
+- **What is stored:** the credential id (unique), the public key, the counter, the transports, whether it may be and is backed up,
+  when it was made and last used. Not the attestation object or the client data.
+- **The counter:** the handler refuses an answer whose counter did not go up when either count is not zero, which can mean a
+  copied authenticator. A synced passkey that always answers 0 is accepted.
+- **The handler swallows exceptions** and reports them as a failed verification, so the store it reads is filled before it runs,
+  from the one query the registry makes. A database fault is then a fault, not a passkey that "did not verify".
+- **The cookie of a passkey sign-in** names the account and has no GitHub id where the release before looks for one, so an instance of
+  that release answers such a browser with an error and makes no account from it.
+- **A registry that does not offer passkeys** answers each passkey address `404`.
 
 ### 8. On the hosted registry, no proof means no database
 
