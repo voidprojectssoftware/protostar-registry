@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using OpenTelemetry;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
@@ -27,6 +28,13 @@ namespace Protostar.Registry.ServiceDefaults;
 /// the same flush; ASP.NET Core ends that span once the response has completed. A request
 /// whose server span is not recorded (sampled out, or a health check) flushes in <c>OnCompleted</c>.
 /// </para>
+/// <para>
+/// It flushes from the host's start until it has stopped, and does nothing after. .NET's activity listeners are process-wide,
+/// so until the host's tracer provider is disposed its processor also sees the requests of any other host in the process, and
+/// a request that outlasts the shutdown timeout ends while its own host is being disposed. A service provider refuses every
+/// resolution from the moment its disposal begins, so a flush never resolves anything (registry#294).
+/// What is left at shutdown is exported by the providers' own disposal.
+/// </para>
 /// </remarks>
 public sealed class RequestTelemetryFlush
 {
@@ -36,12 +44,13 @@ public sealed class RequestTelemetryFlush
     /// <summary>How long each provider's flush may take, as a <see cref="TimeSpan"/>: <c>Telemetry:FlushTimeout</c>, 5 seconds by default.</summary>
     public const string TimeoutSetting = "Telemetry:FlushTimeout";
 
-    private readonly IServiceProvider _services;
     private readonly int _timeoutMilliseconds;
 
-    public RequestTelemetryFlush(IServiceProvider services, IConfiguration configuration)
+    // Null before the host starts and once it has stopped.
+    private volatile Providers? _providers;
+
+    public RequestTelemetryFlush(IConfiguration configuration)
     {
-        _services = services;
         var timeout = TimeSpan.TryParse(configuration[TimeoutSetting], out var configured) && configured > TimeSpan.Zero ? configured : TimeSpan.FromSeconds(5);
         _timeoutMilliseconds = (int)Math.Min(int.MaxValue, timeout.TotalMilliseconds);
     }
@@ -56,14 +65,23 @@ public sealed class RequestTelemetryFlush
         (uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
          (IPAddress.TryParse(uri.Host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address)));
 
-    /// <summary>Makes each provider export what it holds now, each bounded by <c>Telemetry:FlushTimeout</c>.</summary>
+    /// <summary>Turns the flush on until the host has stopped.</summary>
+    /// <remarks>The providers are resolved here, not in the constructor: the tracer provider holds the processor that holds this.</remarks>
+    internal void Start(IServiceProvider services)
+    {
+        _providers = new Providers(services.GetService<TracerProvider>(), services.GetService<LoggerProvider>(), services.GetService<MeterProvider>());
+        services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopped.Register(() => _providers = null);
+    }
+
+    /// <summary>Makes each provider export what it holds now, each bounded by <c>Telemetry:FlushTimeout</c>; does nothing once the host has stopped.</summary>
     /// <remarks>The library does not hold a metric export to the timeout: one that is not answered takes <c>OTEL_EXPORTER_OTLP_TIMEOUT</c>.</remarks>
     public void Flush()
     {
-        // Resolved here, not in the constructor: the tracer provider holds the processor that holds this.
-        _services.GetService<TracerProvider>()?.ForceFlush(_timeoutMilliseconds);
-        _services.GetService<LoggerProvider>()?.ForceFlush(_timeoutMilliseconds);
-        _services.GetService<MeterProvider>()?.ForceFlush(_timeoutMilliseconds);
+        if (_providers is not { } providers)
+            return;
+        providers.Tracer?.ForceFlush(_timeoutMilliseconds);
+        providers.Logger?.ForceFlush(_timeoutMilliseconds);
+        providers.Meter?.ForceFlush(_timeoutMilliseconds);
     }
 
     /// <summary>Whether a request's server span is recorded, so <see cref="ServerSpanFlushProcessor"/> flushes when it ends.</summary>
@@ -75,6 +93,8 @@ public sealed class RequestTelemetryFlush
         activity.Kind == ActivityKind.Server && activity.Source.Name == AspNetCoreSource;
 
     private const string AspNetCoreSource = "Microsoft.AspNetCore";
+
+    private sealed record Providers(TracerProvider? Tracer, LoggerProvider? Logger, MeterProvider? Meter);
 }
 
 /// <summary>Flushes when a request's server span ends, which is after its response completed.</summary>
@@ -92,12 +112,13 @@ internal sealed class ServerSpanFlushProcessor : BaseProcessor<Activity>
     }
 }
 
-/// <summary>Puts the <c>OnCompleted</c> flush first in the pipeline, for requests whose server span is not recorded.</summary>
+/// <summary>Turns the flush on as the host starts, and puts the <c>OnCompleted</c> flush first in the pipeline, for requests whose server span is not recorded.</summary>
 internal sealed class RequestTelemetryFlushStartupFilter : IStartupFilter
 {
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
     {
         var flush = app.ApplicationServices.GetRequiredService<RequestTelemetryFlush>();
+        flush.Start(app.ApplicationServices);
         app.Use((context, nextMiddleware) =>
         {
             context.Response.OnCompleted(() =>
