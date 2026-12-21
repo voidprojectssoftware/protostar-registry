@@ -9,8 +9,9 @@ namespace Protostar.Registry.Api.Identity;
 public sealed class AccessTokenService
 {
     private readonly RegistryDbContext _db;
+    private readonly ProofTags _tags;
 
-    public AccessTokenService(RegistryDbContext db) => _db = db;
+    public AccessTokenService(RegistryDbContext db, ProofTags tags) => (_db, _tags) = (db, tags);
 
     /// <summary>Creates a token for <paramref name="caller"/>, taking over the machine of their last token of the same name.</summary>
     /// <remarks>
@@ -61,7 +62,7 @@ public sealed class AccessTokenService
         if (earlier?.IsUsable(now) == true)
             return null;
 
-        var created = AccessToken.Create(ownerId, name, readOnly, lifetime, earlier?.MachineId, now);
+        var created = AccessToken.Create(ownerId, name, readOnly, lifetime, earlier?.MachineId, now, _tags);
 
         // An expired token holds its name in the unique index until it is revoked. Saved first, so the insert finds it free.
         earlier?.Revoke(now);

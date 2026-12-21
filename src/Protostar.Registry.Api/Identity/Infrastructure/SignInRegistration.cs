@@ -21,13 +21,14 @@ public static class SignInRegistration
     /// request's scheme and host, so behind a proxy that is the public origin once forwarded headers apply, or
     /// <c>PublicOrigin</c> when it is set (<see cref="Infrastructure.PublicOrigin"/>).
     /// </remarks>
-    /// <exception cref="InvalidOperationException">The sign-in settings cannot be honored (<see cref="SignInSettings.From"/>).</exception>
+    /// <exception cref="InvalidOperationException">The sign-in settings cannot be honored (<see cref="SignInSettings.From"/>, <see cref="SignInKey.From"/>).</exception>
     public static IServiceCollection AddRegistrySignIn(
         this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
         var settings = SignInSettings.From(configuration);
         var providers = AuthProviders.For(settings, environment);
         services.AddSingleton(settings);
+        services.AddSingleton(SignInKey.From(configuration)?.Tags ?? ProofTags.None);
         services.AddSingleton(providers);
         services.AddScoped<AccountService>();
         services.AddHostedService<SignInStartupLog>();

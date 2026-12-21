@@ -30,6 +30,21 @@ Feature: A registry that checks on first use opens no database connection until 
         | GET /login with a made-up cookie                  | 7        | 3         |
         | GET the CLI's sign-in, signed out                 | 7        | 3         |
 
+    # With SignIn__Key (registry#283) a cookie is opened, and a made-up credential refused, without the database.
+    Scenario: What it opens when the registry has a sign-in key
+      Given a database and object store the registry has used with a sign-in key, and alice's token and browser
+      Then the first request to a new instance opens this many database connections, checking at start and on first use
+        | request                                                  | at start | first use |
+        | none                                                     | 5        | 0         |
+        | GET /login with alice's cookie                           | 5        | 0         |
+        | GET /login with a made-up cookie                         | 5        | 0         |
+        | GET /login with an altered cookie                        | 5        | 0         |
+        | GET /signin-github with a made-up state                  | 5        | 0         |
+        | GET /v1/skills with a made-up access token               | 5        | 0         |
+        | GET /v1/skills with a made-up tagged access token        | 5        | 0         |
+        | POST /mcp with a made-up tagged access token             | 5        | 0         |
+        | GET /v1/access-tokens/current with alice's access token  | 8        | 4         |
+
     # Listing projects opens 3 connections of its own.
     Scenario: Requests that arrive together share one run of the checks
       Given a database and object store the registry has used, and alice's token and browser

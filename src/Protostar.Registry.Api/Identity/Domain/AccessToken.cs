@@ -54,16 +54,17 @@ public sealed class AccessToken
     /// <param name="lifetime">How long it lives, from <see cref="MinLifetime"/> to <see cref="MaxLifetime"/>.</param>
     /// <param name="machineId">The machine id of an earlier token of this name, to take over; <c>null</c> for a new machine.</param>
     /// <param name="now">The time of creation.</param>
+    /// <param name="tags">What the value is tagged with; <see cref="ProofTags.None"/> for no tag.</param>
     /// <exception cref="ArgumentException">The name or the lifetime is not allowed.</exception>
     public static (AccessToken Token, AccessTokenSecret Secret) Create(
-        Guid ownerId, string name, bool readOnly, TimeSpan lifetime, Guid? machineId, DateTimeOffset now)
+        Guid ownerId, string name, bool readOnly, TimeSpan lifetime, Guid? machineId, DateTimeOffset now, ProofTags tags)
     {
         if (NameProblem(name) is { } nameProblem)
             throw new ArgumentException(nameProblem, nameof(name));
         if (LifetimeProblem(lifetime) is { } lifetimeProblem)
             throw new ArgumentException(lifetimeProblem, nameof(lifetime));
 
-        var secret = AccessTokenSecret.Generate();
+        var secret = AccessTokenSecret.Generate(tags);
         var token = new AccessToken
         {
             Id = Guid.NewGuid(),

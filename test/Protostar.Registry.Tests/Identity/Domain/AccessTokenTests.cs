@@ -7,7 +7,7 @@ public sealed class AccessTokenTests
     private static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch;
 
     private static (AccessToken Token, AccessTokenSecret Secret) Create(string name = "ci", TimeSpan? lifetime = null, Guid? machineId = null) =>
-        AccessToken.Create(Guid.NewGuid(), name, readOnly: false, lifetime ?? AccessToken.DefaultLifetime, machineId, Now);
+        AccessToken.Create(Guid.NewGuid(), name, readOnly: false, lifetime ?? AccessToken.DefaultLifetime, machineId, Now, ProofTags.None);
 
     [Fact]
     public void A_value_has_the_prefix_and_43_random_letters_and_digits()
