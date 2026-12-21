@@ -1,3 +1,4 @@
+@sign-in-key
 Feature: Signing in to the MCP endpoint with the browser
   As a developer
   I want to add my registry to an MCP client such as Claude Code and sign in with the browser

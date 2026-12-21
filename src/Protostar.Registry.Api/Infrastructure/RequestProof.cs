@@ -9,8 +9,8 @@ namespace Protostar.Registry.Api.Infrastructure;
 /// <para>
 /// Proof is set where it is checked, never by a route: when the sign-in cookie opens (<c>OnValidatePrincipal</c>), when GitHub's answer to a
 /// sealed state has been exchanged (<c>OnCreatingTicket</c>), when a tag made with the key proves an access token, invite, recovery code or
-/// passkey handle (<see cref="Identity.ProofTags.Proves"/>), when the signature of a client's token validates, and when a code or refresh
-/// token sent to <c>/connect/token</c> decrypts (<see cref="Identity.TokenProof"/>).
+/// passkey handle (<see cref="Identity.ProofTags.Proves"/>), when the signature of a client's token validates, and when an authorization code
+/// sent to <c>/connect/token</c> carries its tag or a refresh token decrypts (<see cref="Identity.TokenProof"/>).
 /// </para>
 /// <para>
 /// <see cref="ProofGuardInterceptor"/> asks before every connection. Code outside a request (background work, the operator's commands, the

@@ -1,3 +1,4 @@
+@sign-in-key
 Feature: Each user sees only their own data
   As a developer backing up my work to a shared registry
   I want nothing I back up to be visible to another user

@@ -265,7 +265,8 @@ hosted registry touches the database only for a request that carries something t
   every passkey sign-in, so a forged one is refused first. In the experiment a forged handle caused no read and a real one
   worked.
 - One guard refuses to open a database connection for a request without proof: a sealed cookie or state, a tagged code
-  or handle, a valid signed token, or a code or refresh token that decrypts. A route somebody forgets fails closed.
+  or handle, a valid signed token, or a code or refresh token that decrypts (a code turned out to need a tag; see as built). A route
+  somebody forgets fails closed.
 - A signed-out browser at `/connect/authorize` goes to the sign-in page before the client is looked up. **Cost:** a
   misconfigured client is told so after sign-in, not before.
 - `/health` is refused; `/alive` stays.
@@ -286,6 +287,32 @@ the docs tell to leave the key unset. The registry warns at startup, the refusal
 brings the old ones back.
 
 Self-hosters leave it unset. Their keys stay in Postgres, nothing is tagged, and a database that never sleeps loses nothing.
+
+**As built (registry#286).** What this section left open was decided as follows.
+
+- **The guard is an EF Core connection interceptor** (`ProofGuardInterceptor`), asked before `StartupGate`'s, so a request without proof does
+  not start the startup checks either. It refuses when the current request carries no proof; code outside a request (background work,
+  operator commands) has none and is not asked. A refusal is answered `401` with the problem `proof-required`, and logged as a warning
+  naming the route pattern, because it means a route queries before checking anything.
+- **Proof is set where it is checked**, never by a route: the sign-in cookie's `OnValidatePrincipal`; GitHub's `OnCreatingTicket`, after
+  its code was exchanged for the state the registry sealed; `ProofTags.Proves`, the one place every tag is checked; and OpenIddict's token
+  validation, right after a signature validates, in the server and in validation. A sealed passkey state or form cookie is not proof on
+  its own, because anyone can get one by asking: what follows it is the tag on the handle, the invite or the code.
+- **Codes are tags, not decryption.** OpenIddict 7 makes every authorization code a reference to a row, which it would look up whatever it
+  was sent, and `/connect/token` looks up the client before it reads the code. So with the key every code ends in a 16-byte tag
+  (`ProofKind.AuthorizationCode`), checked first at `/connect/token` and taken off before OpenIddict's lookup. A refresh token is a JWT the
+  registry signed and encrypted, and is checked by decrypting it first. Either one that does not prove is `invalid_grant`, without a lookup.
+  Any other token that is not a JWT is refused before OpenIddict would look it up as a reference (`/connect/userinfo`). **Cost:** a code
+  made by one release and exchanged on the other, during the deploy that adds this, is refused, and that sign-in starts again.
+- **`/health` needs a token** (read-only will do) rather than answering without the database. Answering without it would say "healthy"
+  of a registry whose schema or bucket the checks refuse, and the deploy's smoke test exists to notice exactly that. With a token, the checks
+  run and a refusal is answered as everywhere else. `/alive` stays open.
+- **The signed-out redirect** at `/connect/authorize` is the same one the endpoint makes, the only provider or the sign-in page, so a
+  GitHub-only registry still goes straight to GitHub. `prompt=none` from a signed-out browser is sent to sign in too, since the registry cannot
+  check the redirect address it would answer to without the client.
+- **Checked by enumeration.** A scenario asks every endpoint the registry maps, with nothing, made-up cookies and made-up tokens, and
+  fails on a connection, a `5xx` or a `proof-required`; another adds a route that forgets and sees it refused. Without the key nothing changes,
+  and the table of what each request opens without the key is the same as before.
 
 **What remains:** someone with a real GitHub account can wake the database by completing a GitHub sign-in, because the
 registry must look them up. They are identified by then. Flooding the function itself is a matter for the front door (a
