@@ -21,7 +21,8 @@ read-only token can only use endpoints marked as readable.**
 ### The token
 
 - The value is `protostar_pat_` followed by 43 random letters and digits (256 bits, from the system's random number
-  generator). The prefix lets secret scanners and our own `SecretRedactor` recognise it.
+  generator). The prefix lets secret scanners and our own `SecretRedactor` recognise it. With `SignIn__Key` set, 32 hexadecimal digits follow: a tag that shows the registry made
+  it, so that a made-up one is refused without a lookup ([ADR 0017](./0017-sign-in-providers-are-configurable.md), section 8).
 - It is returned once, by `POST /v1/access-tokens`. The registry stores its SHA-256. A slow or salted hash would add
   nothing: the value is random, so there is no dictionary to run, and the hash has to be looked up on every request.
 - It is accepted in the `Authorization: Bearer` header only, never in a query string, which ends up in logs.
