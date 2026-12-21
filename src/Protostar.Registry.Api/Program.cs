@@ -139,8 +139,9 @@ builder.Services.AddOpenIddict()
 builder.Services.AddRegistrySignIn(builder.Configuration, builder.Environment);
 
 // Data Protection keys (the cookies and antiforgery tokens above) live in the database, encrypted with the token
-// encryption certificate, so every instance and every restart shares them (ADR 0015).
-builder.Services.AddRegistryDataProtection(tokenCertificates);
+// encryption certificate, so every instance and every restart shares them (ADR 0015). With SignIn:Key they are made from
+// that instead, and no cookie, real or made up, makes the registry read them (ADR 0017 section 8).
+builder.Services.AddRegistryDataProtection(tokenCertificates, SignInKey.From(builder.Configuration));
 
 // Behind a TLS-terminating proxy, believe X-Forwarded-* from the configured proxies only, so the issuer,
 // discovery document and redirects carry the public https origin.

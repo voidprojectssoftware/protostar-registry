@@ -200,6 +200,16 @@ hosted registry touches the database only for a request that carries something t
 disables every passkey, code and access token, so it is kept like the token certificates. It protects cookies too, so a leaked key
 does have to be replaced.
 
+**`SignIn__PreviousKey`** makes that possible without disabling them (registry#283). Tags made with it are still accepted; nothing sealed
+with it is. Whoever has a leaked key can make a cookie for any user, but with a tag can only cause a lookup, because the value behind
+it is random and still looked up. So browsers sign in again, and passkeys, codes and access tokens go on working. **Cost:** until it is
+removed, whoever has the old key can wake the database, and passkeys made with it need it for as long as they are used.
+
+**Turning the key on refuses access tokens made before it** (registry#283). They have no tag, and accepting them would mean looking up whatever
+anyone sends. A setting to accept them for a while was considered and left out: it would undo the key while it was on, for registries that
+the docs tell to leave the key unset. The registry warns at startup, the refusal says to make a new token, and removing the key
+brings the old ones back.
+
 Self-hosters leave it unset. Their keys stay in Postgres, nothing is tagged, and a database that never sleeps loses nothing.
 
 **What remains:** someone with a real GitHub account can wake the database by completing a GitHub sign-in, because the

@@ -21,4 +21,12 @@ internal static partial class IdentityLog
     /// <remarks>Not a fault: the person cancelled, or the address was opened without a sign-in it belongs to.</remarks>
     [LoggerMessage(Level = LogLevel.Information, Message = "A browser came back from GitHub without a sign-in to finish: {Reason}.")]
     public static partial void GitHubSignInNotCompleted(this ILogger logger, string reason);
+
+    /// <remarks>
+    /// A warning because it is the only notice an operator gets who turned the key on for a registry with users: which tokens have no
+    /// tag cannot be told from what the database holds.
+    /// </remarks>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Access tokens made without {Settings} are refused, because a sign-in key is set. " +
+        "Whoever has one from before then makes a new one. Browsers signed in before then sign in again.")]
+    public static partial void SignInKeySet(this ILogger logger, string settings);
 }

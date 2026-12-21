@@ -17,8 +17,8 @@ namespace Protostar.Registry.Api.Identity;
 /// does so for a sign-in this browser did not begin too: the link does nothing that opening the authorize request itself would not.
 /// </para>
 /// <para>
-/// Nothing from the callback's query string and no exception message is on the page. The log gets the failure, and GitHub's error
-/// code only when it is one GitHub documents, since the query string can hold anything.
+/// Nothing from the callback's query string and no exception message is on the page. The log gets GitHub's error code only when it is
+/// one GitHub documents, and the exception only when it is not made of the query string, which can hold anything.
 /// </para>
 /// </remarks>
 public static class GitHubCallback
@@ -60,8 +60,11 @@ public static class GitHubCallback
                     "This sign-in cannot be finished",
                     "It took too long, was already used, or was started in another browser.");
 
-            var error = context.Failure?.Data["error"] as string ?? context.Request.Query["error"].ToString();
-            Log(context).GitHubSignInFailed(context.Failure, KnownErrors.Contains(error) ? error : "none that is known");
+            // With an error in the address, the exception's message is that error, its description and its address: text anyone who
+            // starts a sign-in can write. Without one, the exception is about the registry's own call to GitHub, and says what went wrong.
+            var sent = context.Request.Query["error"].ToString();
+            var error = sent.Length > 0 ? sent : context.Failure?.Data["error"] as string;
+            Log(context).GitHubSignInFailed(sent.Length > 0 ? null : context.Failure, KnownErrors.Contains(error) ? error! : "none that is known");
             // 503 and not 502, which some front doors replace with a page of their own.
             return AnswerAsync(context, "github-failed", StatusCodes.Status503ServiceUnavailable, state,
                 "GitHub did not finish the sign-in",

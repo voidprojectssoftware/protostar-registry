@@ -167,10 +167,12 @@ public sealed class RegistryScenario
     /// <summary>Starts a second registry, on TestServer, over this scenario's database and object store: one more instance of one deployment.</summary>
     /// <remarks>Started after the first has migrated the database and returned, as a deployment scales out.</remarks>
     /// <param name="services">Test-only services to add to the second host; <c>null</c> for the registry as it ships.</param>
-    public void StartSecondInstance(Action<Microsoft.Extensions.DependencyInjection.IServiceCollection>? services = null)
+    /// <param name="settings">Settings to add or override on the second host; <c>null</c> for none.</param>
+    public void StartSecondInstance(
+        Action<Microsoft.Extensions.DependencyInjection.IServiceCollection>? services = null, IReadOnlyDictionary<string, string>? settings = null)
     {
         _ = Factory;
-        _secondFactory = new RegistryFactory(Database, _objectStore, services);
+        _secondFactory = new RegistryFactory(Database, _objectStore, services, settings);
         _secondFactory.StartServer();
     }
 

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using AspNet.Security.OAuth.GitHub;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OAuth;
@@ -21,13 +22,14 @@ public static class SignInRegistration
     /// request's scheme and host, so behind a proxy that is the public origin once forwarded headers apply, or
     /// <c>PublicOrigin</c> when it is set (<see cref="Infrastructure.PublicOrigin"/>).
     /// </remarks>
-    /// <exception cref="InvalidOperationException">The sign-in settings cannot be honored (<see cref="SignInSettings.From"/>).</exception>
+    /// <exception cref="InvalidOperationException">The sign-in settings cannot be honored (<see cref="SignInSettings.From"/>, <see cref="SignInKey.From"/>).</exception>
     public static IServiceCollection AddRegistrySignIn(
         this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
         var settings = SignInSettings.From(configuration);
         var providers = AuthProviders.For(settings, environment);
         services.AddSingleton(settings);
+        services.AddSingleton(SignInKey.From(configuration)?.Tags ?? ProofTags.None);
         services.AddSingleton(providers);
         services.AddScoped<AccountService>();
         services.AddHostedService<SignInStartupLog>();
@@ -57,6 +59,10 @@ public static class SignInRegistration
 
             GitHubCallback.AnswerFailuresWithPages(options);
         });
+
+        // At Information the GitHub handler logs a failed callback's message, which is made of text anyone can put in its address.
+        // GitHubCallback logs what an operator needs of it.
+        services.AddLogging(logging => logging.AddFilter(typeof(GitHubAuthenticationHandler).FullName, LogLevel.Warning));
 
         if (providers.OffersDevelopmentSignIn)
             authentication.AddScheme<AuthenticationSchemeOptions, DevelopmentSignInHandler>(DevelopmentSignInHandler.SchemeName, null);

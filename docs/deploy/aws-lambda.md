@@ -38,6 +38,9 @@ OpenIddict__EncryptionCertificate__Password=...
 GitHub__ClientId=...
 GitHub__ClientSecret=...
 
+# Sign-in key (from a secret store), before the first account
+SignIn__Key=...
+
 # Object store
 ObjectStore__Provider=s3
 ObjectStore__Bucket=<bucket>
@@ -112,13 +115,33 @@ the registry and passes them as the process's environment variables, which that 
 `scripts/generate-token-certificates.sh` as for any deployment, and back them up. See
 [Token signing and encryption keys](./production.md#token-signing-and-encryption-keys).
 
-## Data Protection keys
+## Sign-in key
 
-Nothing to set, and no volume. The keys that protect the browser sign-in cookie, in-flight GitHub sign-ins and the
-consent form are kept in Postgres, in the `DataProtectionKeys` table, encrypted with the token encryption certificate,
-so every instance shares them and a recycled instance signs nobody out. With `Startup__Checks=first-use` an instance reads
-them for the first request that brings a protected cookie or is given one, not as it starts. See
-[Data that must persist](./production.md#data-that-must-persist).
+```bash
+SignIn__Key=...              # openssl rand -base64 32
+SignIn__PreviousKey=...      # only after replacing it
+```
+
+**Set it before the first account is made.** Set later, it refuses every access token made before it, and people have those in
+configuration files. Keep it in the secret store with the token certificates, and back it up like them.
+
+Without it, anyone can wake a paused Aurora with one made-up cookie or `protostar_pat_` token, and keep it awake with one every five
+minutes. With it, the registry refuses both without a connection, on every instance. It replaces the Data Protection keys that are otherwise kept in
+Postgres, so browser sign-ins, GitHub sign-ins in progress and the consent form open without the database too, and a recycled instance signs
+nobody out.
+
+| First request to a new instance, with `Startup__Checks=first-use` | Connections without the key | With it |
+|---|---|---|
+| `/login` with a made-up cookie | 3 | 0 |
+| `/login` with a real cookie | 2 | 0 |
+| An API call with a made-up access token | 2 | 0 |
+
+**What still wakes the database:** `/health`, `/connect/authorize` from a signed-out browser, and `/connect/token` with a made-up
+code or refresh token. The key does not cover those.
+
+The scheduled tasks do not need it: `migrate`, `compact-sessions`, `sweep-orphan-blobs` and `reparse-sessions` make and check no credentials. Given a
+malformed one, they stop like the function does. What else changes, and what to do if the key leaks, is in
+[The sign-in key](./production.md#the-sign-in-key). Set but empty refuses to start.
 
 ## Object store
 
@@ -194,7 +217,7 @@ Startup__Checks=first-use
 ```
 
 Before it serves, a registry normally checks its schema and that the object store is its database's, adds its own sign-in
-clients if they are missing and reads its Data Protection keys: 6 database connections, whatever the first request asks for. Any
+clients if they are missing and reads its Data Protection keys: 6 database connections (5 with a sign-in key, which replaces those keys), whatever the first request asks for. Any
 connection wakes a paused Aurora for at least five minutes. With `first-use` an instance starts without one, and
 does the same checks before the first connection or bucket call that a request needs. Everything it does then shares 1 connection,
 so the first such request opens one more than later ones do. Requests that ask for nothing in the database (`/alive`,

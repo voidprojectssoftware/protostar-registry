@@ -63,6 +63,20 @@ Feature: Every page of a sign-in is safe to show, and a sign-in that GitHub did 
         | GitHub refuses the code                                  | 503    | GitHub did not finish the sign-in   |
         | GitHub gives no profile                                  | 503    | GitHub did not finish the sign-in   |
 
+    Scenario Outline: With a sign-in key, which seals the state instead of the database's keys, the CLI's sign-in goes on as well
+      Given a registry with a sign-in key, whose GitHub is served here
+      And the CLI's sign-in has sent a browser to GitHub
+      When <what happens>
+      Then it is shown a page with the status <status> and the heading "<heading>"
+      When the browser tries again from that page and signs in at GitHub
+      Then the CLI is sent a code for the request it was waiting with, and exchanges it
+
+      Examples:
+        | what happens                                         | status | heading                           |
+        | the person presses Cancel at GitHub                  | 400    | Sign-in cancelled                 |
+        | another browser opens the callback                   | 400    | This sign-in cannot be finished   |
+        | GitHub cannot be reached when the browser comes back | 503    | GitHub did not finish the sign-in |
+
     Scenario Outline: A callback whose state is not the registry's has nothing to go on with
       Given a registry whose GitHub is served here
       When a browser opens "<address>"
@@ -77,14 +91,19 @@ Feature: Every page of a sign-in is safe to show, and a sign-in that GitHub did 
         | /signin-github?error=access_denied&error_description=REPEATED       |
         | /signin-github?error=REPEATED&error_description=REPEATED&state=junk |
 
-    Scenario: The operator's log says why GitHub did not finish a sign-in, and never what a callback made up
-      Given a registry whose GitHub is served here
+    Scenario Outline: The operator's log says why GitHub did not finish a sign-in, and never what a callback made up
+      Given a registry that logs as a deployment does and exports its telemetry, whose GitHub is served here
       And the CLI's sign-in has sent a browser to GitHub
-      When GitHub refuses the code
-      Then the registry has warned about GitHub with the error code "incorrect_client_credentials"
-      Given the CLI's sign-in has sent a browser to GitHub
-      When GitHub answers the callback with an error
-      Then the registry has warned about GitHub with the error code "none that is known"
+      When <what happens>
+      Then the registry has warned about GitHub with the error code "<code>" and <exception>
+      And no log record, console line or exported telemetry holds the callback's text, the code, the token or the client secret
+
+      Examples:
+        | what happens                                         | code                         | exception                |
+        | GitHub answers the callback with an error            | none that is known           | no exception             |
+        | GitHub cannot be reached when the browser comes back | none that is known           | an HttpRequestException  |
+        | GitHub refuses the code                              | incorrect_client_credentials | an exception             |
+        | GitHub gives no profile                              | none that is known           | an HttpRequestException  |
 
     Scenario: A registry with another way to sign in offers it as well
       Given a registry in Development, with its dev sign-in, whose GitHub is served here

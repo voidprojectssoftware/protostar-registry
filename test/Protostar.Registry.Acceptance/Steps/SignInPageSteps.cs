@@ -16,7 +16,7 @@ namespace Protostar.Registry.Acceptance.Steps;
 /// <summary>Steps for SignInPages.feature: what the registry's pages hold, and what a browser is shown when GitHub did not finish a sign-in.</summary>
 [Binding]
 [Scope(Feature = "Every page of a sign-in is safe to show, and a sign-in that GitHub did not finish says what to do next")]
-public sealed partial class SignInPageSteps(RegistryScenario scenario)
+public sealed partial class SignInPageSteps(RegistryScenario scenario) : IAsyncDisposable
 {
     // Written out, not taken from the registry's code: ADR 0017 section 9 gives it.
     private const string Policy =
@@ -34,9 +34,14 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario)
     private string? _state;
     private HttpResponseMessage? _last;
     private string _page = "";
+    private RecordingOtlpEndpoint? _telemetry;
 
     [Given("a registry whose GitHub is served here")]
     public Task GivenARegistry() => StartAsync(new Dictionary<string, string>());
+
+    [Given("a registry with a sign-in key, whose GitHub is served here")]
+    public Task GivenARegistryWithAKey() =>
+        StartAsync(new Dictionary<string, string> { ["SignIn:Key"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)) });
 
     [Given("a registry in Development, with its dev sign-in, whose GitHub is served here")]
     public Task GivenADevelopmentRegistry() => StartAsync(new Dictionary<string, string> { [HostDefaults.EnvironmentKey] = Environments.Development });
@@ -49,6 +54,30 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario)
             _gitHub.AddTo(services);
             services.AddSingleton<Api.Identity.ClientMetadataDocumentHandler>(new ServedClientMetadataDocuments());
         }, settings);
+    }
+
+    // Other features write to the same console at the same time, but none of them writes what is looked for here.
+    [Given("a registry that logs as a deployment does and exports its telemetry, whose GitHub is served here")]
+    public async Task GivenARegistryThatTells()
+    {
+        CapturedConsole.Install();
+        _telemetry = new RecordingOtlpEndpoint();
+        await _telemetry.StartAsync(answers: true);
+        await StartAsync(new Dictionary<string, string>
+        {
+            // What appsettings.json has; the suite's own registry is quieter.
+            ["Logging:LogLevel:Default"] = "Information",
+            ["OTEL_EXPORTER_OTLP_ENDPOINT"] = _telemetry.Url,
+            ["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf",
+            ["OTEL_BSP_SCHEDULE_DELAY"] = "100",
+            ["OTEL_BLRP_SCHEDULE_DELAY"] = "100",
+        });
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_telemetry is not null)
+            await _telemetry.DisposeAsync();
     }
 
     // ── the pages ─────────────────────────────────────────────────────────────────
@@ -138,7 +167,7 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario)
     public Task WhenCancelled() => ComeBackAsync(new() { ["error"] = "access_denied", ["error_description"] = Made, ["error_uri"] = Made });
 
     [When("GitHub answers the callback with an error")]
-    public Task WhenGitHubAnswersWithAnError() => ComeBackAsync(new() { ["error"] = Made, ["error_description"] = Made });
+    public Task WhenGitHubAnswersWithAnError() => ComeBackAsync(new() { ["error"] = Made, ["error_description"] = Made, ["error_uri"] = Made });
 
     [When("another browser opens the callback")]
     public Task WhenAnotherBrowserComesBack()
@@ -154,7 +183,7 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario)
     public Task WhenGitHubRefuses() => ComeBackWhileAsync(request => request.RequestUri!.AbsolutePath == "/login/oauth/access_token"
         ? new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent($$"""{"error":"incorrect_client_credentials","error_description":"{{Made}}"}""", Encoding.UTF8, "application/json"),
+            Content = new StringContent($$"""{"error":"incorrect_client_credentials","error_description":"The client_id and/or client_secret passed are incorrect."}""", Encoding.UTF8, "application/json"),
         }
         : null);
 
@@ -209,12 +238,39 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario)
         Assert.True(tokens.IsSuccessStatusCode, await tokens.Content.ReadAsStringAsync());
     }
 
-    [Then("the registry has warned about GitHub with the error code {string}")]
-    public void ThenTheRegistryHasWarned(string code)
+    [Then("^the registry has warned about GitHub with the error code \"(.*)\" and (no exception|an exception|an HttpRequestException)$")]
+    public void ThenTheRegistryHasWarned(string code, string exception)
     {
-        var warning = scenario.Factory.Logs.Entries.Last(entry => entry.Level >= LogLevel.Warning);
+        var warning = Assert.Single(scenario.Factory.Logs.Entries, entry => entry.EventId.Name == "GitHubSignInFailed");
         Assert.Equal($"GitHub did not finish a sign-in. Its error code: {code}.", warning.Message);
-        Assert.NotNull(warning.Exception);
+        Assert.Equal(exception != "no exception", warning.Exception is not null);
+        if (exception == "an HttpRequestException")
+            Assert.IsType<HttpRequestException>(warning.Exception!.InnerException ?? warning.Exception);
+    }
+
+    [Then("no log record, console line or exported telemetry holds the callback's text, the code, the token or the client secret")]
+    public async Task ThenNothingIsTold()
+    {
+        // The span ends after the answer has gone out, so a request made since then is waited for.
+        var marker = "marker" + Guid.NewGuid().ToString("N");
+        await Browser().GetAsync("/" + marker);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (_telemetry!.CountHolding(Encoding.UTF8.GetBytes(marker)) == 0 && DateTime.UtcNow < deadline)
+        {
+            CollectedTelemetry.Flush(scenario.Factory.Services);
+            await Task.Delay(50);
+        }
+
+        Assert.True(_telemetry.CountHolding("/signin-github"u8) > 0, "The callback's span was not exported.");
+        Assert.True(_telemetry.CountHolding("GitHub did not finish a sign-in"u8) > 0, "The warning was not exported.");
+        Assert.Contains(CapturedConsole.Lines, line => line.Contains("GitHub did not finish a sign-in"));
+        // In this suite the code GitHub gives is also the token it exchanges it for.
+        foreach (var kept in new[] { Made, "acceptance-secret" })
+        {
+            Assert.DoesNotContain(scenario.Factory.Logs.Entries, entry => entry.Message.Contains(kept) || entry.Exception?.ToString().Contains(kept) == true);
+            Assert.DoesNotContain(CapturedConsole.Lines, line => line.Contains(kept));
+            Assert.Equal(0, _telemetry.CountHolding(Encoding.UTF8.GetBytes(kept)));
+        }
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────────
