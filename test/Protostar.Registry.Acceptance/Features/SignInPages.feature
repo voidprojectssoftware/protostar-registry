@@ -3,12 +3,12 @@ Feature: Every page of a sign-in is safe to show, and a sign-in that GitHub did 
   I want its pages to hold nothing another site could use, and a page I can act on when something goes wrong
   So that I can trust the pages, and a slip at GitHub does not make me start over
 
-  The pages share one Content-Security-Policy, which allows nothing inline, and one style file (ADR 0017 section 9,
-  registry#281). A callback from GitHub that fails gets a page. When the sign-in's sealed state opens, that page offers to try
+  The pages share one Content-Security-Policy, which allows nothing inline, one style file and one script file (ADR 0017
+  section 9, registry#281). A callback from GitHub that fails gets a page. When the sign-in's sealed state opens, that page offers to try
   again with the request that was waiting, so the CLI's sign-in goes on where it was. GitHub's own answers are served in place of
   the internet; the state, the cookies, the callback and the pages are the real ones.
 
-  Rule: every page has the strict policy, holds nothing inline, is never cached or framed, and finds its style file
+  Rule: every page has the strict policy, holds nothing inline, is never cached or framed, and finds its files
 
     Scenario Outline: A page without a sign-in
       Given a registry whose GitHub is served here
@@ -22,6 +22,8 @@ Feature: Every page of a sign-in is safe to show, and a sign-in that GitHub did 
         | /login?returnUrl=%2F%22%3E%3Cscript%3Ealert(1)%3C/script%3E  | 200    | protostar                      |
         | /login/challenge?provider=<script>alert(1)</script> | 400    | Choose another way to sign in  |
         | /signin-github                                      | 400    | Start the sign-in again        |
+        | /join                                               | 200    | Join this registry             |
+        | /join?returnUrl=%2F%22%3E%3Cscript%3Ealert(1)%3C/script%3E  | 200    | Join this registry             |
 
     Scenario: The pages of an approval
       Given a registry whose GitHub is served here
@@ -34,6 +36,27 @@ Feature: Every page of a sign-in is safe to show, and a sign-in that GitHub did 
       And the page is as strict as every page of the registry
       When she approves claude.ai and opens her approved clients
       Then it is shown a page with the status 200 and the heading "Approved clients"
+      And the page is as strict as every page of the registry
+
+    Scenario: The pages of joining and inviting
+      Given a registry that needs an invite, whose GitHub is served here
+      When someone called "<b>mallory</b>" on GitHub signs in without an invite
+      Then it is shown a page with the status 403 and the heading "You need an invite"
+      And the page is as strict as every page of the registry
+      When a browser gives the join page "<script>alert(1)</script>" as an invite
+      Then it is shown a page with the status 400 and the heading "Join this registry"
+      And the page is as strict as every page of the registry
+      When "alice" joins with an administrator's invite
+      Then it is shown a page with the status 200 and the heading "You have an account"
+      And the page is as strict as every page of the registry
+      When she makes an invite
+      Then it is shown a page with the status 200 and the heading "Invites"
+      And the page is as strict as every page of the registry
+      When she makes an invite with a form that is not from this sign-in
+      Then it is shown a page with the status 400 and the heading "Start again"
+      And the page is as strict as every page of the registry
+      When someone who joined with an invite opens the page of invites
+      Then it is shown a page with the status 403 and the heading "Only administrators can invite"
       And the page is as strict as every page of the registry
 
     Scenario: A request that OpenIddict refuses is plain text under the same policy

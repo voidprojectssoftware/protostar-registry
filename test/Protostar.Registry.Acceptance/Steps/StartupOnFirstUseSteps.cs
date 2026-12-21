@@ -34,6 +34,7 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
     private string _token = "";
     private string _mcpToken = "";
     private string _accessToken = "";
+    private string _invite = "";
     private string? _signInKey;
     private string _cookie = "";
     private string _session = "";
@@ -63,6 +64,8 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
         _token = alice.Http.DefaultRequestHeaders.Authorization!.Parameter!;
         _mcpToken = await scenario.IssueTokenAsync("alice", "protostar-mcp", "openid registry", resource: "https://localhost/mcp");
         _session = await alice.BackUpSessionAsync("hello");
+        await using (var scope = scenario.Factory.Services.CreateAsyncScope())
+            _invite = (await scope.ServiceProvider.GetRequiredService<InviteService>().MakeForOperatorAsync(false, CancellationToken.None)).Code.Value;
         using var browser = scenario.Factory.CreateDefaultClient(scenario.BaseAddress);
         var signedIn = await browser.GetAsync($"{AcceptanceSignIn.Path}?login=alice");
         _cookie = signedIn.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
@@ -404,6 +407,20 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
             var page = await http.SendAsync(message);
             Assert.Equal(HttpStatusCode.BadRequest, page.StatusCode);
             Assert.Contains("<h1>Start the sign-in again</h1>", await page.Content.ReadAsStringAsync());
+            return;
+        }
+
+        if (request.StartsWith("POST /join"))
+        {
+            var code = request switch
+            {
+                "POST /join with an invite" => _invite,
+                "POST /join with a made-up invite" => new string('A', 26),
+                "POST /join with a made-up tagged invite" => new string('A', 42),
+                _ => "hello",
+            };
+            message.Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = code, ["provider"] = "github" });
+            Assert.Equal(code == _invite ? HttpStatusCode.Redirect : HttpStatusCode.BadRequest, (await http.SendAsync(message)).StatusCode);
             return;
         }
 

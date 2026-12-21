@@ -20,6 +20,9 @@ public static class JoinRefusals
     /// <summary>The item of a sign-in's properties that carries the invite's code. GitHub gets the properties sealed, in its <c>state</c>.</summary>
     public const string InviteItem = "invite";
 
+    /// <summary>The item that carries the request to go on with after the sign-in. The GitHub handler takes it out of the properties' own place for it before it signs in.</summary>
+    public const string ReturnUrlItem = "return_url";
+
     /// <summary>Shows the page. Goes before authentication, where the GitHub callback signs in.</summary>
     public static IApplicationBuilder UseJoinRefusals(this IApplicationBuilder app) => app.Use(async (context, next) =>
     {

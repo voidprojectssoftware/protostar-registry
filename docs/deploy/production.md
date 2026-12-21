@@ -153,19 +153,18 @@ pushed; a transcript chunk over 4,000,000 bytes compressed is refused until the 
 
 ### Sign-in
 
-GitHub is the only sign-in this release has, and any GitHub account that reaches the registry may join. A registry that
-sets only the two GitHub variables needs nothing else.
+GitHub is the only sign-in this release has. Unless you say otherwise, any GitHub account that reaches the registry may join. A
+registry that sets only the two GitHub variables needs nothing else. To choose who joins, see [Invites](#invites).
 
 | Variable | Required | Meaning | Example |
 |---|---|---|---|
 | `GitHub__ClientId` | yes | Client id of the GitHub OAuth app for this deployment. Without it the registry boots, but nobody can sign in, and a warning in its log says so. | `Ov23li...` |
 | `GitHub__ClientSecret` | yes | That app's client secret. | `...` |
 | `SignIn__Providers` | no, leave unset | The sign-in methods to offer, separated by commas, in the order the sign-in page shows them. Unset means `github`. `passkey` and `password` are planned (ADR 0017) and not available yet. | `github` |
-| `GitHub__Registration` | only when `SignIn__Providers` is set | Who may join with GitHub. `open`: any GitHub account. `invite` is planned and not available yet. | `open` |
+| `GitHub__Registration` | no | Who may join with GitHub. `open`: any GitHub account. `invite`: only someone with an [invite](#invites). Unset, it is `open` when `SignIn__Providers` is unset too, and `invite` otherwise. Someone who has an account signs in either way. | `invite` |
 
 A provider or registration this release does not have stops startup with a message naming the setting, so a registry is
-never open to more people than its settings say. So does listing `github` without its client id and secret. Setting
-`SignIn__Providers` without `GitHub__Registration` stops startup too, because it will mean `invite` once invites exist. One
+never open to more people than its settings say. So does listing `github` without its client id and secret. One
 line in the log at startup says what is offered and who may join.
 
 The GitHub OAuth app's **Authorization callback URL** is:
@@ -180,12 +179,53 @@ the full URL from the request's scheme and host, which are the public ones once 
 `PublicOrigin` when it is set.
 Use a separate OAuth app from the development one, whose callback is `https://localhost:7443/signin-github`.
 
+### Invites
+
+With `GitHub__Registration=invite`, a GitHub sign-in makes an account only with an invite. Without one the person sees a page that
+names their GitHub account and says that no account was made, and nothing about them is stored. **Accounts that exist keep working**, and
+never need an invite.
+
+An invite is a link, `https://<registry>/join#<code>`, that makes one account, once. Only its hash is stored. The code is
+after the `#`, which browsers do not send, so it is not in the proxy's access log. A person whose browser runs no JavaScript pastes the
+link on the page.
+
+**The first administrator.** Run this in the registry's container, with the registry's own settings, and open the link it prints:
+
+```bash
+docker exec protostar-registry dotnet Protostar.Registry.Api.dll create-invite --admin
+```
+
+If people already have accounts, make one of them an administrator instead, by GitHub name or account id:
+
+```bash
+docker exec protostar-registry dotnet Protostar.Registry.Api.dll make-admin octocat
+```
+
+Administrators then make, list and revoke invites at `https://<registry>/invites`. An administrator can do nothing else: not see other
+people's data, and not reset their sign-in. No account is an administrator until one of these two makes it one.
+
+| | Made at `/invites` | Made by `create-invite` |
+|---|---|---|
+| Who can | An administrator, signed in with a browser. No access token can. | Whoever can run a command on the server |
+| Good for | 7 days | 24 hours |
+| For an administrator | A checkbox | `--admin` |
+
+- **`create-invite [--admin] [--url https://registry.example.com]`** prints only the link to standard output, and everything else to
+  standard error, so `link=$(... create-invite)` works. It takes the registry's address from `--url`, else `PublicOrigin`, else
+  `OpenIddict__Issuer`. With none of them it prints the code alone, to paste at `/join`. The link is never logged or exported, but it is in whatever
+  keeps the command's output: run it from your own terminal, not in a CI job.
+- **With `SignIn__Key` set, the command needs the same key.** The registry refuses an invite made without it.
+- **`make-admin <account>`** changes nothing when two accounts have the name. It lists them, and takes the id of the right one.
+- Both prepare the schema as `Database__Migrate` says first, and exit with code 1 when they did nothing. They do not use the object store.
+- **Changing a running registry to `invite`:** an instance that still has the old setting goes on letting anyone join, so the
+  change is complete once every old instance has stopped.
+
 ### Sign-in key
 
 | Variable | Required | Meaning | Example |
 |---|---|---|---|
-| `SignIn__Key` | no; set it when the database sleeps while nobody uses it (AWS Lambda with Aurora) | 32 random bytes in base64. The registry then recognises its own cookies and access tokens without the database. | `openssl rand -base64 32` |
-| `SignIn__PreviousKey` | no, only after replacing the key | The key before it. Access tokens made with it still work; browser sign-ins do not. | the old value |
+| `SignIn__Key` | no; set it when the database sleeps while nobody uses it (AWS Lambda with Aurora) | 32 random bytes in base64. The registry then recognises its own cookies, access tokens and invites without the database. | `openssl rand -base64 32` |
+| `SignIn__PreviousKey` | no, only after replacing the key | The key before it. Access tokens and invites made with it still work; browser sign-ins do not. | the old value |
 
 Set but empty, not base64, not exactly 32 bytes, `PreviousKey` without `Key`, or the same key in both stops startup with a
 message naming the setting. Read [The sign-in key](#the-sign-in-key) before you set it on a registry that already has users.
@@ -349,6 +389,8 @@ With the key set:
   table is neither read nor written.
 - Every access token the registry makes ends in a tag made with it. The token is longer (89 characters, still
   `protostar_pat_` and letters and digits), and every CLI release that has access tokens accepts it. One without a valid tag is answered `401` without a lookup.
+- The code of every invite ends in such a tag too (42 characters instead of 26), and one without it is refused without a lookup. So
+  [`create-invite`](#invites) needs the key as well.
 - The key is never logged, traced or returned, and it is not kept in the database. **Back it up** with the token certificates.
 
 **Set it before the first account.** On a registry that already has users:
@@ -357,6 +399,7 @@ With the key set:
 |---|---|
 | Browser sign-ins | People sign in again, once |
 | CLI and MCP sign-ins made in a browser | Keep working |
+| Invites nobody has used yet | Refused. Make them again |
 | **Access tokens (`protostar_pat_...`), in containers, CI and configuration files** | **All refused with `401`, until each is made again** |
 
 An old token has no tag, so the registry cannot tell it from a made-up one without looking it up, and that lookup is what the key exists
@@ -428,8 +471,8 @@ as it is on a server. `Startup__Checks=first-use` (default `start`) makes it wai
 [deployment on AWS Lambda](./aws-lambda.md#startup-checks), where every cold start would otherwise wake a paused database; a
 refused registry then stays up and answers `503`.
 
-The operator commands `compact-sessions`, `reparse-sessions` and `adopt-object-store` do the same before anything
-else, and exit with code 1 where the registry would refuse to start. `sweep-orphan-blobs` never migrates: with `apply` it
+The operator commands `compact-sessions`, `reparse-sessions`, `adopt-object-store`, `create-invite` and `make-admin` do the same before
+anything else (the last two look only at the schema), and exit with code 1 where the registry would refuse to start. `sweep-orphan-blobs` never migrates: with `apply` it
 checks as `validate` does, and refuses a database that is empty, behind or newer with one `crit` line and exit code 1,
 having listed, deleted and changed nothing. With `off` no command looks at the schema, so `sweep-orphan-blobs` and
 `compact-sessions`, which delete blobs, must then come from the release the schema belongs to.

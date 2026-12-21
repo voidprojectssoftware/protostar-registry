@@ -106,6 +106,27 @@ may be for an administrator, who can invite others.
 
 Whoever reaches a new registry first sees the ordinary sign-in page and can do nothing with it.
 
+**Until there is a built-in provider** (registry#282), a registry with `GitHub__Registration=invite` prints no setup link. Its log
+names `create-invite --admin` at every start instead. Somebody chose that setting, so they have a shell and a GitHub app, and printing a
+link would write an invite to the database at each start and leave it in the container's log unasked. It would also need a look at the
+accounts, and `Startup__Checks=first-use` promises a start without a database connection, so the line is there whether or not
+accounts exist. The link in the log comes with the built-in sign-in, whose owner may have chosen nothing.
+
+Decided while building it (registry#282):
+
+- **The code** is 130 random bits in Crockford's base32, and with `SignIn__Key` an 80-bit tag. The page also takes the whole link.
+- **An invite is checked twice:** when it is given, so that a dead one is refused before GitHub, and in the save that makes the account. Its used
+  and revoked marks are concurrency tokens there, so the invite and the account need no lock.
+- **An invite that does not work makes no account,** also on a registry with open registration. Whoever brought it expected what it gives, which may be an
+  administrator's account.
+- **Someone who has an account and brings an invite** is signed in and does not use it up, nor become an administrator by it.
+- **"Try again" after a failed GitHub sign-in** keeps the invite, in a form. Not when the callback's address is opened by
+  another browser, or a second time: that address is in access logs, and its sealed state would otherwise be the invite for whoever reads them. The
+  page then asks for the invite again.
+- **Every administrator sees and can revoke every invite,** with who made it and who joined with it, for 30 days after it was made.
+- **`create-invite` without a configured address** (`--url`, `PublicOrigin` or `OpenIddict__Issuer`) prints the code alone.
+- **`make-admin` takes a name or an id,** and refuses a name two accounts have. There is no command to take it back yet.
+
 Only administrators invite. Accounts from before the upgrade are not administrators; `make-admin <account>` changes that.
 An administrator cannot read other people's data and cannot reset their sign-in.
 
@@ -186,7 +207,7 @@ hosted registry touches the database only for a request that carries something t
 
 - It replaces the Data Protection keys in Postgres, so cookies, GitHub state and passkey state open without a query. The
   experiment proved a fixed key ring from configuration works with the standard API.
-- Codes, access tokens and each passkey's user handle get a short tag made with it. A browser returns the user handle with
+- Codes, invites, access tokens and each passkey's user handle get a short tag made with it. A browser returns the user handle with
   every passkey sign-in, so a forged one is refused first. In the experiment a forged handle caused no read and a real one
   worked.
 - One guard refuses to open a database connection for a request without proof: a sealed cookie or state, a tagged code

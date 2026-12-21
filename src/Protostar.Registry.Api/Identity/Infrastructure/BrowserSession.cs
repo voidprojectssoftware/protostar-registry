@@ -36,6 +36,7 @@ public static class BrowserSession
         options.Events.OnSigningIn = async context =>
         {
             context.Properties.Items.Remove(JoinRefusals.InviteItem, out var invite);
+            context.Properties.Items.Remove(JoinRefusals.ReturnUrlItem, out var returnUrl);
             if (context.Principal?.Identity is ClaimsIdentity identity)
             {
                 foreach (var old in identity.FindAll(Claim).ToList())
@@ -49,7 +50,7 @@ public static class BrowserSession
                     var account = await context.HttpContext.RequestServices.GetRequiredService<AccountService>()
                         .SignInWithGitHubAsync(profile, invite, context.HttpContext.RequestAborted);
                     if (account.User is null)
-                        throw new JoinRefusedException(profile.Login, account.Refusal!.Value, context.Properties.RedirectUri);
+                        throw new JoinRefusedException(profile.Login, account.Refusal!.Value, returnUrl);
                     identity.AddClaim(new Claim(BrowserSignIn.AccountClaim, account.User.Id.ToString()));
                 }
             }

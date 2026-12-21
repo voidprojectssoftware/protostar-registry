@@ -31,6 +31,18 @@ public sealed class SignInSettingsTests
     }
 
     [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("", " ", false)]
+    [InlineData(null, "open", false)]
+    [InlineData(null, " Invite ", true)]
+    [InlineData("github", null, true)]
+    [InlineData("github", "", true)]
+    [InlineData("github", "invite", true)]
+    [InlineData("github", "open", false)]
+    public void Joining_needs_an_invite_when_asked_for_and_once_the_providers_are_listed(string? providers, string? registration, bool inviteOnly) =>
+        Assert.Equal(inviteOnly, Read(providers, registration).InviteOnly);
+
+    [Theory]
     [InlineData("github", "open")]
     [InlineData(" GitHub ", " Open ")]
     public void GitHub_can_be_listed_when_it_is_open(string providers, string registration) =>
@@ -42,9 +54,6 @@ public sealed class SignInSettingsTests
     [InlineData("gitlab", "open", "SignIn__Providers has 'gitlab'")]
     [InlineData("github,", "open", "SignIn__Providers has 'github,'")]
     [InlineData("github,github", "open", "more than once")]
-    [InlineData("github", null, "Set GitHub__Registration=open")]
-    [InlineData("github", "invite", "GitHub__Registration=invite is not available in this release")]
-    [InlineData(null, "invite", "GitHub__Registration=invite is not available in this release")]
     [InlineData(null, "closed", "GitHub__Registration has 'closed'")]
     public void What_cannot_be_honored_is_refused_by_name(string? providers, string? registration, string message) =>
         Assert.Contains(message, Assert.Throws<InvalidOperationException>(() => Read(providers, registration)).Message);

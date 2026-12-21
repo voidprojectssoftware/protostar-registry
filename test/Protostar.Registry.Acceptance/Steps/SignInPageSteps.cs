@@ -43,6 +43,9 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario) : IAsyncD
     public Task GivenARegistryWithAKey() =>
         StartAsync(new Dictionary<string, string> { ["SignIn:Key"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)) });
 
+    [Given("a registry that needs an invite, whose GitHub is served here")]
+    public Task GivenARegistryThatNeedsAnInvite() => StartAsync(new Dictionary<string, string> { ["GitHub:Registration"] = "invite" });
+
     [Given("a registry in Development, with its dev sign-in, whose GitHub is served here")]
     public Task GivenADevelopmentRegistry() => StartAsync(new Dictionary<string, string> { [HostDefaults.EnvironmentKey] = Environments.Development });
 
@@ -107,7 +110,7 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario) : IAsyncD
         {
             Assert.StartsWith("/", file);
             var answer = await Browser().GetAsync(file);
-            Assert.Equal((HttpStatusCode.OK, "text/css"), (answer.StatusCode, answer.Content.Headers.ContentType?.MediaType));
+            Assert.Equal((HttpStatusCode.OK, file.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript" : "text/css"), (answer.StatusCode, answer.Content.Headers.ContentType?.MediaType));
             Assert.Equal("nosniff", answer.Headers.GetValues("X-Content-Type-Options").Single());
         }
     }
@@ -120,6 +123,58 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario) : IAsyncD
         Assert.Equal("nosniff", _last.Headers.GetValues("X-Content-Type-Options").Single());
         Assert.Equal("DENY", _last.Headers.GetValues("X-Frame-Options").Single());
     }
+
+    // ── joining and inviting ──────────────────────────────────────────────────────
+
+    [When("someone called {string} on GitHub signs in without an invite")]
+    public async Task WhenSomeoneWithoutAnInvite(string login)
+    {
+        _gitHub.Set("mallory", 666, login, login);
+        _state = StateOf(await Browser().GetAsync(CliRequest()));
+        await ComeBackAsync(new() { ["code"] = "mallory" });
+        Assert.Contains(WebUtility.HtmlEncode(login), _page);
+    }
+
+    [When("a browser gives the join page {string} as an invite")]
+    public Task WhenGivesAnInvite(string code) => ShowAsync(GiveAsync(code));
+
+    [When("{string} joins with an administrator's invite")]
+    public Task WhenJoins(string person) => JoinAsync(person, administrator: true);
+
+    [When("she makes an invite")]
+    public async Task WhenSheMakesAnInvite()
+    {
+        await ShowAsync(Browser().GetAsync("/invites"));
+        await ShowAsync(Browser().PostAsync("/invites", new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = AnyToken() })));
+        Assert.Contains("https://localhost/join#", _page);
+    }
+
+    [When("she makes an invite with a form that is not from this sign-in")]
+    public Task WhenSheMakesAnInviteWithAnotherForm() => ShowAsync(Browser().PostAsync("/invites", new FormUrlEncodedContent([])));
+
+    [When("someone who joined with an invite opens the page of invites")]
+    public async Task WhenSomeoneElseOpensTheInvites()
+    {
+        _gitHub.Set("bob", 777, "bob", "Bob");
+        _cookies = new CookieContainer();
+        await JoinAsync("bob", administrator: false);
+        await ShowAsync(Browser().GetAsync("/invites"));
+    }
+
+    private async Task JoinAsync(string person, bool administrator)
+    {
+        await using var scope = scenario.Factory.Services.CreateAsyncScope();
+        var (_, code) = await scope.ServiceProvider.GetRequiredService<Api.Identity.InviteService>().MakeForOperatorAsync(administrator, CancellationToken.None);
+        _state = StateOf(await GiveAsync(code.Value));
+        await ComeBackAsync(new() { ["code"] = person });
+        await ShowAsync(Browser().GetAsync(_last!.Headers.Location));
+    }
+
+    private Task<HttpResponseMessage> GiveAsync(string code) =>
+        Browser().PostAsync("/join", new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = code, ["provider"] = "github" }));
+
+    // Every form of a page has the same token.
+    private string AnyToken() => HiddenInput().Matches(_page).Select(field => WebUtility.HtmlDecode(field.Groups[2].Value)).Distinct().Single();
 
     // ── an approval ───────────────────────────────────────────────────────────────
 

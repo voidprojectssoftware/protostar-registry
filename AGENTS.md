@@ -159,8 +159,8 @@ Skills/
   claim. `EndpointArchitectureTests` fails when an endpoint class calls a domain type's behavior, reaches
   `RegistryDbContext`, or reads claims itself.
 - **A page in the browser goes through `BrowserPage`.** It gives every page one frame, one Content-Security-Policy and one
-  style file (`Identity/Assets/pages.css`). The policy refuses anything inline, so a style goes in that file and a script is a
-  file beside it. Encode every value with `BrowserPage.H`, add the page to `SignInPages.feature`, and look at it in a browser
+  style file (`Identity/Assets/pages.css`). The policy refuses anything inline, so a style goes in that file and a script goes
+  in `pages.js` beside it. Encode every value with `BrowserPage.H`, add the page to `SignInPages.feature`, and look at it in a browser
   at phone width, in light and dark, and without JavaScript (ADR 0017 section 9).
 - **A read endpoint is marked.** An endpoint that changes nothing calls `.AllowReadOnlyTokens()`; one without the mark
   refuses read-only access tokens (ADR 0006). Decide by what it does, not by its HTTP method, and add it to the table

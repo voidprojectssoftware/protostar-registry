@@ -134,9 +134,16 @@ public sealed class RegistryScenario
     /// <returns>The exit code, and standard output and error together.</returns>
     public async Task<(int ExitCode, string Output)> RunCommandAsync(string command, IReadOnlyDictionary<string, string>? settings = null)
     {
+        var (exitCode, output, error) = await RunCommandLineAsync([command], settings);
+        return (exitCode, output + error);
+    }
+
+    /// <summary><see cref="RunCommandAsync"/> for a command with arguments, with standard output and standard error apart.</summary>
+    public async Task<(int ExitCode, string Output, string Error)> RunCommandLineAsync(string[] arguments, IReadOnlyDictionary<string, string>? settings = null)
+    {
         var start = new ProcessStartInfo("dotnet")
         {
-            ArgumentList = { typeof(Program).Assembly.Location, command },
+            ArgumentList = { typeof(Program).Assembly.Location },
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             Environment = { ["ASPNETCORE_ENVIRONMENT"] = "Production", ["DOTNET_ENVIRONMENT"] = "Production" },
@@ -144,6 +151,8 @@ public sealed class RegistryScenario
         foreach (var (key, value) in RegistryFactory.HostSettings(Database, _objectStore, _settings).Concat(settings ?? new Dictionary<string, string>()))
             start.Environment[key.Replace(":", "__")] = value;
 
+        foreach (var argument in arguments)
+            start.ArgumentList.Add(argument);
         using var process = Process.Start(start)!;
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         try
@@ -151,7 +160,7 @@ public sealed class RegistryScenario
             var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var error = process.StandardError.ReadToEndAsync(timeout.Token);
             await process.WaitForExitAsync(timeout.Token);
-            return (process.ExitCode, await output + await error);
+            return (process.ExitCode, await output, await error);
         }
         finally
         {

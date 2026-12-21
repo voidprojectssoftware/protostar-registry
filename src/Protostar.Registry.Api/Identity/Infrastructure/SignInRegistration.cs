@@ -58,6 +58,12 @@ public static class SignInRegistration
                 return Task.CompletedTask;
             };
 
+            options.Events.OnTicketReceived = context =>
+            {
+                context.Properties?.Items[JoinRefusals.ReturnUrlItem] = context.ReturnUri;
+                return Task.CompletedTask;
+            };
+
             GitHubCallback.AnswerFailuresWithPages(options);
         });
 

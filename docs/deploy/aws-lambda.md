@@ -37,6 +37,7 @@ OpenIddict__EncryptionCertificate__Password=...
 # GitHub sign-in
 GitHub__ClientId=...
 GitHub__ClientSecret=...
+GitHub__Registration=invite                           # a new account needs an invite
 
 # Sign-in key (from a secret store), before the first account
 SignIn__Key=...
@@ -135,13 +136,39 @@ nobody out.
 | `/login` with a made-up cookie | 3 | 0 |
 | `/login` with a real cookie | 2 | 0 |
 | An API call with a made-up access token | 2 | 0 |
+| `/join` given a made-up invite | 2 | 0 |
+| `/join` given a real invite | 3 | 2 |
 
-**What still wakes the database:** `/health`, `/connect/authorize` from a signed-out browser, and `/connect/token` with a made-up
-code or refresh token. The key does not cover those.
+**What still wakes the database:** `/health`, `/connect/authorize` from a signed-out browser, `/connect/token` with a made-up
+code or refresh token, and a completed GitHub sign-in, invited or not, because the account has to be looked up. The key does not cover those.
 
-The scheduled tasks do not need it: `migrate`, `compact-sessions`, `sweep-orphan-blobs` and `reparse-sessions` make and check no credentials. Given a
+The scheduled tasks do not need it: `migrate`, `compact-sessions`, `sweep-orphan-blobs` and `reparse-sessions` make and check no credentials. `create-invite` does need it ([below](#the-first-account-and-invites)). Given a
 malformed one, they stop like the function does. What else changes, and what to do if the key leaks, is in
 [The sign-in key](./production.md#the-sign-in-key). Set but empty refuses to start.
+
+## The first account and invites
+
+```bash
+GitHub__Registration=invite
+```
+
+A new account then needs an invite. A new registry has no accounts, so its first administrator's invite comes from the image's
+`create-invite` command, run once as a task, as `migrate` is:
+
+```
+create-invite --admin
+```
+
+- **It needs:** the database, the token certificates (which every command of a production registry loads), `PublicOrigin`, and **the
+  function's `SignIn__Key`**. An invite made without that key is refused by the function. With `Database__Migrate=validate` it refuses
+  a schema the deploy has not migrated yet. It does not use the bucket.
+- **It prints the link** on a line of its own to standard output. Everything else, log lines included, is on standard error; a task's log
+  group has both. The link works once and for 24 hours, so it is worthless in the log after that. Whoever can read the log can use it first: open it at once,
+  and run the task from an operator's terminal, not from a CI workflow, whose log more people can read.
+- The registry never prints such a link on its own. Its first log line says that joining needs an invite and names this command.
+- `make-admin <account>` runs the same way and makes someone who already has an account an administrator.
+
+From then on administrators invite people at `<PublicOrigin>/invites`. See [Invites](./production.md#invites).
 
 ## Object store
 

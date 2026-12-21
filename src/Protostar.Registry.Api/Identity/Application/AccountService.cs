@@ -163,8 +163,9 @@ public sealed class AccountService
             invite = await _db.Invites.SingleOrDefaultAsync(i => i.Hash == hash, cancellationToken);
             if (invite is null)
                 return Refused(JoinRefusal.InviteUnknown);
+            // It may have been used by this same person, in another browser, since the account was looked for.
             if (invite.RefusalAt(DateTimeOffset.UtcNow) is { } refusal)
-                return Refused(refusal);
+                return await FindAsync() is { } justMade ? (justMade, false) : Refused(refusal);
         }
         else if (_settings.InviteOnly)
         {
