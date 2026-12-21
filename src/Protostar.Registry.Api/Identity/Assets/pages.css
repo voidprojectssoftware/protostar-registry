@@ -138,7 +138,10 @@ textarea.codes {
   border-radius: .4rem;
   background: var(--control);
   color: var(--text);
-  font: 1.05rem/1.6 ui-monospace, monospace;
+  /* A code is 34 characters: on one line down to a 360-pixel phone, and scrolled sideways, not broken, below that. */
+  font: min(1.05rem, 3.9vw)/1.6 ui-monospace, monospace;
+  white-space: pre;
+  overflow-x: auto;
   resize: none;
 }
 .visually-hidden {

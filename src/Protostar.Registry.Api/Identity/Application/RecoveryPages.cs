@@ -71,7 +71,7 @@ public static class RecoveryPages
             passkeys, each of these {codes.Count} codes signs you in once, so you can make a new passkey.</p>
             <p class="warn">They are shown only now. Keep them somewhere other than this device: in a password manager, or on paper.</p>
             <label for="codes">Your recovery codes</label>
-            <textarea id="codes" class="codes" rows="{codes.Count}" cols="36" readonly spellcheck="false" autocomplete="off">{lines}</textarea>
+            <textarea id="codes" class="codes" rows="{codes.Count}" cols="36" wrap="off" readonly spellcheck="false" autocomplete="off">{lines}</textarea>
             <button type="button" data-copies="codes" hidden>Copy the codes</button>
             <span id="codes-copied" role="status"></span>
             <p><a class="provider" href="{H(continueTo)}">I have saved them. Continue</a></p>
