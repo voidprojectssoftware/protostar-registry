@@ -44,6 +44,7 @@ public sealed partial class UpgradingSignInSteps
     private JsonObject? _tokens;
     private string? _accountBefore;
     private HttpResponseMessage? _last;
+    private HttpStatusCode[]? _answers;
 
     public UpgradingSignInSteps(RegistryScenario scenario) => _scenario = scenario;
 
@@ -122,6 +123,13 @@ public sealed partial class UpgradingSignInSteps
         _gitHub.Set(login, login == "carol" ? long.Parse(CarolGitHubId) : 700002, login, login);
         _tokens = await SignInWithGitHubAsync(login);
     }
+
+    [When("someone new signs in with GitHub in {int} browsers at once")]
+    public async Task WhenSomeoneNewSignsInAtOnce(int browsers) => _answers = await Task.WhenAll(Enumerable.Range(0, browsers).Select(async _ =>
+        (await RegistryScenario.CreateBrowserOn(_scenario.Factory, new CookieContainer()).GetAsync($"{AcceptanceSignIn.Path}?login=bob")).StatusCode));
+
+    [Then("every one of those browsers is signed in")]
+    public void ThenEveryBrowserIsSignedIn() => Assert.All(_answers!, status => Assert.Equal(HttpStatusCode.OK, status));
 
     [When("she renames herself {string} on GitHub and signs in to the CLI in a new browser")]
     public async Task WhenSheRenamesHerself(string login)

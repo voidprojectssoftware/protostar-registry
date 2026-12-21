@@ -46,6 +46,11 @@ Feature: A registry that signs people in with GitHub is upgraded with no step
       Then claude.ai is sent a code for the same account
       And her browser's page of approved clients lists claude.ai
 
+    Scenario: Someone who joins in several browsers at the same moment gets one account
+      When someone new signs in with GitHub in 8 browsers at once
+      Then every one of those browsers is signed in
+      And the registry has 2 accounts
+
   Rule: the release before keeps working beside this one while a deploy replaces it
 
     Scenario: An account the release before makes after the migration is the same account here
