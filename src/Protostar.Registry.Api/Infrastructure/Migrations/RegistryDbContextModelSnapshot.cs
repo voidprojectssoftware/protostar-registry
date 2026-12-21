@@ -772,7 +772,9 @@ namespace Protostar.Registry.Api.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("GitHubId")
-                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("GitHubLogin")
                         .HasColumnType("text");
 
                     b.Property<string>("Login")

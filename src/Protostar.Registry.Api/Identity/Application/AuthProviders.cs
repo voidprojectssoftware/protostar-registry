@@ -10,21 +10,29 @@ public sealed record AuthProvider(string Scheme, string DisplayName, string Hint
 /// <remarks>
 /// To add a provider, register its authentication handler in <see cref="SignInRegistration"/> and add an
 /// entry here; the sign-in page and the provider-hint shortcut pick it up automatically. The list depends on
-/// the host environment only, and <see cref="SignInRegistration"/> registers the Development sign-in scheme
+/// <see cref="SignInSettings"/> and the host environment only, and <see cref="SignInRegistration"/> registers the Development sign-in scheme
 /// from <see cref="OffersDevelopmentSignIn"/>, so the page and the schemes cannot disagree.
 /// </remarks>
 public sealed class AuthProviders
 {
-    private static readonly AuthProvider GitHub = new(AuthEndpoints.GitHubScheme, "GitHub", "github");
+    private static readonly AuthProvider GitHub = new(AuthEndpoints.GitHubScheme, "GitHub", SignInSettings.GitHub);
 
     private static readonly AuthProvider DevelopmentLocal =
         new(DevelopmentSignInHandler.SchemeName, "Local dev user (Development only)", "dev");
 
+    // What SignIn__Providers can name.
+    private static readonly AuthProvider[] Configurable = [GitHub];
+
     private AuthProviders(IReadOnlyList<AuthProvider> all) => All = all;
 
-    /// <summary>The providers for <paramref name="environment"/>: GitHub everywhere, plus the dev sign-in in Development only.</summary>
-    public static AuthProviders For(IHostEnvironment environment) =>
-        new(environment.IsDevelopment() ? [GitHub, DevelopmentLocal] : [GitHub]);
+    /// <summary>The providers <paramref name="settings"/> lists, in that order, then the dev sign-in in Development only.</summary>
+    public static AuthProviders For(SignInSettings settings, IHostEnvironment environment)
+    {
+        var all = settings.Providers.Select(hint => Configurable.Single(p => p.Hint == hint)).ToList();
+        if (environment.IsDevelopment())
+            all.Add(DevelopmentLocal);
+        return new AuthProviders(all);
+    }
 
     /// <summary>The providers offered on the sign-in page, in display order.</summary>
     public IReadOnlyList<AuthProvider> All { get; }

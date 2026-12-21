@@ -93,7 +93,7 @@ public sealed record UserInfoResponse
     [JsonPropertyName("name")]
     public string? Name { get; init; }
 
-    /// <summary>The user's GitHub login. Same as <see cref="PreferredUsername"/>; kept for older clients.</summary>
+    /// <summary>The user's GitHub login, or <c>null</c> for an account without GitHub. Kept for older clients; read <see cref="PreferredUsername"/>.</summary>
     [JsonPropertyName("github_login")]
     public string? GitHubLogin { get; init; }
 

@@ -57,11 +57,25 @@ public sealed class SignInRegistrationTests
         Assert.Null(services.GetRequiredService<AuthProviders>().Sole);
     }
 
-    private static ServiceProvider Compose(string environmentName)
+    [Fact]
+    public void In_Development_the_dev_sign_in_comes_after_the_listed_providers()
+    {
+        using var services = Compose(Environments.Development, new()
+        {
+            ["SignIn:Providers"] = "github",
+            ["GitHub:Registration"] = "open",
+            ["GitHub:ClientId"] = "id",
+            ["GitHub:ClientSecret"] = "secret",
+        });
+
+        Assert.Equal(["github", "dev"], services.GetRequiredService<AuthProviders>().All.Select(p => p.Hint));
+    }
+
+    private static ServiceProvider Compose(string environmentName, Dictionary<string, string?>? settings = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddRegistrySignIn(new ConfigurationBuilder().Build(), new HostingEnvironment { EnvironmentName = environmentName });
+        services.AddRegistrySignIn(new ConfigurationBuilder().AddInMemoryCollection(settings ?? []).Build(), new HostingEnvironment { EnvironmentName = environmentName });
         return services.BuildServiceProvider();
     }
 }

@@ -1,24 +1,60 @@
 namespace Protostar.Registry.Api.Identity;
 
-/// <summary>
-/// A registry user, identified by their GitHub account. Synced skills are tagged to this
-/// identity and suggestions route back to it. The registry owns this record; GitHub is only
-/// the upstream login.
-/// </summary>
+/// <summary>A registry account. Everything a person keeps in the registry belongs to its <see cref="Id"/>, which never changes.</summary>
+/// <remarks>
+/// GitHub is one way into an account, not what it is (ADR 0017 section 5): an account may have no GitHub id at all. Today every
+/// account is made by its first GitHub sign-in (or the Development one, which stands in for it), so every one has one.
+/// </remarks>
 public sealed class User
 {
-    public Guid Id { get; set; }
+    private User()
+    {
+    }
 
-    /// <summary>The user's numeric GitHub id (stable across login renames).</summary>
-    public string GitHubId { get; set; } = default!;
+    /// <summary>The registry's own id for the account.</summary>
+    public Guid Id { get; private set; }
 
-    /// <summary>The user's GitHub login (handle). Refreshed on each sign-in.</summary>
-    public string Login { get; set; } = default!;
+    /// <summary>The numeric id of the GitHub account that signs in to this one (stable across login renames), or <c>null</c> when none does.</summary>
+    public string? GitHubId { get; private set; }
 
-    /// <summary>The user's display name from GitHub, if any.</summary>
-    public string? Name { get; set; }
+    /// <summary>The GitHub login as the last GitHub sign-in gave it, or <c>null</c>.</summary>
+    /// <remarks>
+    /// Also <c>null</c> on an account that has a <see cref="GitHubId"/>, when an instance of the release before this column made it
+    /// during a deploy. Read <see cref="GitHubName"/> instead, which covers that.
+    /// </remarks>
+    public string? GitHubLogin { get; private set; }
 
-    public string? AvatarUrl { get; set; }
+    /// <summary>The name the account is known by. For an account GitHub made, its GitHub login, refreshed on each sign-in.</summary>
+    public string Login { get; private set; } = default!;
 
-    public DateTimeOffset CreatedAt { get; set; }
+    /// <summary>The user's display name, if any.</summary>
+    public string? Name { get; private set; }
+
+    public string? AvatarUrl { get; private set; }
+
+    public DateTimeOffset CreatedAt { get; private set; }
+
+    /// <summary>The GitHub login to tell a client about, or <c>null</c> for an account without GitHub.</summary>
+    public string? GitHubName => GitHubId is null ? null : GitHubLogin ?? Login;
+
+    /// <summary>A new account for a GitHub account that has none.</summary>
+    public static User FromGitHub(GitHubProfile profile, DateTimeOffset now)
+    {
+        var user = new User { Id = Guid.NewGuid(), GitHubId = profile.Id, CreatedAt = now };
+        user.RefreshFromGitHub(profile);
+        return user;
+    }
+
+    /// <summary>Takes the names and avatar GitHub has now, on a sign-in with the account's own GitHub account.</summary>
+    /// <exception cref="InvalidOperationException"><paramref name="profile"/> is another GitHub account's.</exception>
+    public void RefreshFromGitHub(GitHubProfile profile)
+    {
+        if (profile.Id != GitHubId)
+            throw new InvalidOperationException("The GitHub profile belongs to another GitHub account.");
+
+        GitHubLogin = profile.Login;
+        Login = profile.Login;
+        Name = profile.Name;
+        AvatarUrl = profile.AvatarUrl;
+    }
 }
