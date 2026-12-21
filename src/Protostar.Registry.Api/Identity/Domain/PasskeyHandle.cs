@@ -30,8 +30,9 @@ public static class PasskeyHandle
     {
         if (handle is not { Length: > 0 and <= 64 })
             return null;
+        // A browser sends what the authenticator holds, which anyone can write: check it is base64url before decoding, which throws.
         Span<byte> bytes = stackalloc byte[48];
-        if (!Base64Url.TryDecodeFromChars(handle, bytes, out var length))
+        if (!Base64Url.IsValid(handle) || !Base64Url.TryDecodeFromChars(handle, bytes, out var length))
             return null;
 
         var id = bytes[..IdLength];
