@@ -466,7 +466,7 @@ public sealed partial class InviteSteps(RegistryScenario scenario) : IAsyncDispo
     public async Task WhenJoinsWithThatLink(string person)
     {
         KnowOnGitHub(person);
-        if (_command.Output is { Length: > 0 } printed)
+        if (_command?.Output is { Length: > 0 } printed)
             _code = printed.Trim().Split('#')[1];
         Assert.Equal(Done, (await JoinAsync(person, _code)).Location);
     }
