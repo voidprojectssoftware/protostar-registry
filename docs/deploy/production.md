@@ -571,7 +571,7 @@ With `OTEL_EXPORTER_OTLP_ENDPOINT` set, every operator command (`migrate`, `comp
   so one search finds the runs that failed or were refused. A command that crashes also logs `The <command> command failed.`
 - **The exit code is the command's own,** whatever the endpoint does.
 - **The time it can cost:** all three signals are flushed together, for at most `Telemetry__CommandFlushTimeout` (default
-  `00:00:03`) in all. An endpoint that answers costs about 0.15 seconds, one that refuses connections about as much, and one that
+  `00:00:03`) in all. An endpoint that answers costs about 0.15 seconds, one that refuses connections about 0.25, and one that
   never answers the whole 3 seconds. An export the endpoint does not take is dropped, not retried.
 - **SIGTERM** (`docker stop`, ECS stopping a task): what the command recorded so far is exported within the same limit, its
   root span with status Error and the description `SIGTERM`, and then the process ends as it would have, with 143. Spans still
