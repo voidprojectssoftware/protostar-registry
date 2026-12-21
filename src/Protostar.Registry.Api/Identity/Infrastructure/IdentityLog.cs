@@ -13,4 +13,12 @@ internal static partial class IdentityLog
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Nobody can sign in: GitHub is the only sign-in this registry offers, and it needs {Settings}.")]
     public static partial void NobodyCanSignIn(this ILogger logger, string settings);
+
+    /// <remarks>The error is one of GitHub's documented codes, never the callback's own text.</remarks>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "GitHub did not finish a sign-in. Its error code: {Error}.")]
+    public static partial void GitHubSignInFailed(this ILogger logger, Exception? exception, string error);
+
+    /// <remarks>Not a fault: the person cancelled, or the address was opened without a sign-in it belongs to.</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "A browser came back from GitHub without a sign-in to finish: {Reason}.")]
+    public static partial void GitHubSignInNotCompleted(this ILogger logger, string reason);
 }

@@ -1,0 +1,95 @@
+Feature: Every page of a sign-in is safe to show, and a sign-in that GitHub did not finish says what to do next
+  As someone signing in to a registry
+  I want its pages to hold nothing another site could use, and a page I can act on when something goes wrong
+  So that I can trust the pages, and a slip at GitHub does not make me start over
+
+  The pages share one Content-Security-Policy, which allows nothing inline, and one style file (ADR 0017 section 9,
+  registry#281). A callback from GitHub that fails gets a page. When the sign-in's sealed state opens, that page offers to try
+  again with the request that was waiting, so the CLI's sign-in goes on where it was. GitHub's own answers are served in place of
+  the internet; the state, the cookies, the callback and the pages are the real ones.
+
+  Rule: every page has the strict policy, holds nothing inline, is never cached or framed, and finds its style file
+
+    Scenario Outline: A page without a sign-in
+      Given a registry whose GitHub is served here
+      When a browser opens "<address>"
+      Then it is shown a page with the status <status> and the heading "<heading>"
+      And the page is as strict as every page of the registry
+
+      Examples:
+        | address                                             | status | heading                        |
+        | /login                                              | 200    | protostar                      |
+        | /login?returnUrl=%2F%22%3E%3Cscript%3Ealert(1)%3C/script%3E  | 200    | protostar                      |
+        | /login/challenge?provider=<script>alert(1)</script> | 400    | Choose another way to sign in  |
+        | /signin-github                                      | 400    | Start the sign-in again        |
+
+    Scenario: The pages of an approval
+      Given a registry whose GitHub is served here
+      And "alice" is signed in to the registry in her browser
+      When claude.ai asks her browser for a sign-in
+      Then it is shown a page with the status 200 and the heading "Allow claude.ai to use your registry?"
+      And the page is as strict as every page of the registry
+      When she answers with a form that is not from this sign-in
+      Then it is shown a page with the status 400 and the heading "Start again"
+      And the page is as strict as every page of the registry
+      When she approves claude.ai and opens her approved clients
+      Then it is shown a page with the status 200 and the heading "Approved clients"
+      And the page is as strict as every page of the registry
+
+    Scenario: A request that OpenIddict refuses is plain text under the same policy
+      Given a registry whose GitHub is served here
+      When a browser opens "/connect/authorize?client_id=<script>alert(1)</script>&response_type=code"
+      Then it is shown plain text with the status 400
+      And the answer has the headers of every page of the registry
+
+  Rule: a callback that fails shows a page, says nothing that was sent to it, and goes on with the waiting request if it can
+
+    Scenario Outline: The CLI's sign-in fails at GitHub, and trying again finishes it
+      Given a registry whose GitHub is served here
+      And the CLI's sign-in has sent a browser to GitHub
+      When <what happens>
+      Then it is shown a page with the status <status> and the heading "<heading>"
+      And the page is as strict as every page of the registry
+      And the page repeats nothing of the callback's address
+      When the browser tries again from that page and signs in at GitHub
+      Then the CLI is sent a code for the request it was waiting with, and exchanges it
+
+      Examples:
+        | what happens                                             | status | heading                             |
+        | the person presses Cancel at GitHub                      | 400    | Sign-in cancelled                   |
+        | another browser opens the callback                       | 400    | This sign-in cannot be finished     |
+        | GitHub answers the callback with an error                | 503    | GitHub did not finish the sign-in   |
+        | GitHub cannot be reached when the browser comes back     | 503    | GitHub did not finish the sign-in   |
+        | GitHub refuses the code                                  | 503    | GitHub did not finish the sign-in   |
+        | GitHub gives no profile                                  | 503    | GitHub did not finish the sign-in   |
+
+    Scenario Outline: A callback whose state is not the registry's has nothing to go on with
+      Given a registry whose GitHub is served here
+      When a browser opens "<address>"
+      Then it is shown a page with the status 400 and the heading "Start the sign-in again"
+      And the page repeats nothing of the callback's address
+      And the page links to nothing
+
+      Examples:
+        | address                                                             |
+        | /signin-github?code=REPEATED                                        |
+        | /signin-github?code=REPEATED&state=REPEATED                         |
+        | /signin-github?error=access_denied&error_description=REPEATED       |
+        | /signin-github?error=REPEATED&error_description=REPEATED&state=junk |
+
+    Scenario: The operator's log says why GitHub did not finish a sign-in, and never what a callback made up
+      Given a registry whose GitHub is served here
+      And the CLI's sign-in has sent a browser to GitHub
+      When GitHub refuses the code
+      Then the registry has warned about GitHub with the error code "incorrect_client_credentials"
+      Given the CLI's sign-in has sent a browser to GitHub
+      When GitHub answers the callback with an error
+      Then the registry has warned about GitHub with the error code "none that is known"
+
+    Scenario: A registry with another way to sign in offers it as well
+      Given a registry in Development, with its dev sign-in, whose GitHub is served here
+      And the CLI's sign-in has chosen GitHub
+      When the person presses Cancel at GitHub
+      Then it is shown a page with the status 400 and the heading "Sign-in cancelled"
+      When the browser chooses another way from that page, and takes the dev sign-in
+      Then the CLI is sent a code for the request it was waiting with, and exchanges it

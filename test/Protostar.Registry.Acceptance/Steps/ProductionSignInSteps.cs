@@ -91,11 +91,11 @@ public sealed class ProductionSignInSteps
     public Task WhenABrowserAsksToSignInAsDevUser(string provider, string user) =>
         BrowseAsync($"/login/challenge?provider={provider}&user={user}&returnUrl=/");
 
-    [Then("the registry answers 400 that it knows no identity provider {string}")]
-    public async Task ThenTheRegistryKnowsNoProvider(string provider)
+    [Then("the registry answers 400 that it does not offer that way to sign in")]
+    public async Task ThenTheRegistryDoesNotOfferIt()
     {
         Assert.Equal(HttpStatusCode.BadRequest, _response!.StatusCode);
-        Assert.Equal($"Unknown identity provider '{provider}'.", await _response.Content.ReadAsStringAsync());
+        Assert.Contains("This registry does not offer the way to sign in that this address asks for.", await _response.Content.ReadAsStringAsync());
     }
 
     [Then("the sign-in chooser offers no dev sign-in")]
