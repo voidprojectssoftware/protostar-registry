@@ -4,6 +4,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -24,10 +25,12 @@ public sealed partial class InviteSteps
 {
     private const string JoinCookie = "__Host-protostar.passkey-join";
     private const string SignInCookie = "__Host-protostar.passkey-sign-in";
+    private const string CodesHeading = "<h1>Save your recovery codes</h1>";
 
     private readonly ShiftedTime _time = new();
     private readonly Dictionary<string, SoftwareAuthenticator> _authenticators = [];
     private readonly List<string> _sentOptions = [];
+    private readonly Dictionary<string, List<string>> _recoveryCodes = [];
     private string _passkeyBefore = "";
     private string _login = "";
 
@@ -170,8 +173,8 @@ public sealed partial class InviteSteps
     [Then("one of them joins, and the others are told that it was already used")]
     public void ThenOneJoins()
     {
-        Assert.Single(_answers, answer => answer is { Status: HttpStatusCode.Redirect, Location: Done });
-        Assert.All(_answers.Where(answer => answer.Location is null), answer =>
+        Assert.Single(_answers, answer => answer.Status == HttpStatusCode.OK && answer.Page.Contains(CodesHeading, StringComparison.Ordinal));
+        Assert.All(_answers.Where(answer => !answer.Page.Contains(CodesHeading, StringComparison.Ordinal)), answer =>
         {
             Assert.Equal(HttpStatusCode.BadRequest, answer.Status);
             Assert.Contains("This invite was already used.", answer.Page);
@@ -520,6 +523,9 @@ public sealed partial class InviteSteps
         var credential = Authenticator(_login).Credentials[^1];
         var secrets = new List<string> { _code, _login, _login.ToLowerInvariant(), credential.IdText, Convert.ToBase64String(credential.Id), Convert.ToHexString(credential.Id) };
         secrets.AddRange(_sentOptions.Select(options => JsonNode.Parse(options)!["challenge"]!.GetValue<string>()));
+        // The account's recovery codes, as shown and as typed.
+        secrets.AddRange(_recoveryCodes[_login]);
+        secrets.AddRange(_recoveryCodes[_login].Select(code => code.Replace("-", "")));
         var publicKey = credential.Key.ExportParameters(false).Q.X!;
         secrets.Add(Base64Url.EncodeToString(publicKey));
         secrets.Add(Convert.ToBase64String(publicKey));
@@ -564,8 +570,22 @@ public sealed partial class InviteSteps
         between?.Invoke();
         form[PasskeyPages.CredentialField] = Authenticator(person).Create(options.Page, _reuse);
         answered?.Invoke(new Dictionary<string, string>(form));
-        return await PostAsync(browser, PasskeyEndpoints.JoinPath, form, finish);
+        return PastTheCodes(person, await PostAsync(browser, PasskeyEndpoints.JoinPath, form, finish));
     }
+
+    // The page with the account's recovery codes, as a person who saves them sees it: the codes are kept, and its Continue link is where the
+    // browser goes next, as a redirect would have sent it. Any other answer is as it was.
+    private Answer PastTheCodes(string person, Answer answer)
+    {
+        if (answer.Status != HttpStatusCode.OK || !answer.Page.Contains(CodesHeading, StringComparison.Ordinal))
+            return answer;
+        _recoveryCodes[person] = CodesOn(answer.Page);
+        Assert.Equal(8, _recoveryCodes[person].Count);
+        return answer with { Status = HttpStatusCode.Redirect, Location = WebUtility.HtmlDecode(ContinueLink().Match(answer.Page).Groups[1].Value) };
+    }
+
+    private static List<string> CodesOn(string page) =>
+        [.. WebUtility.HtmlDecode(CodesArea().Match(page).Groups[1].Value).Split('\n', StringSplitOptions.RemoveEmptyEntries)];
 
     private async Task OpenSignInPageAsync(string browser) => _last = await GetAsync(browser, "/login");
 
@@ -629,4 +649,10 @@ public sealed partial class InviteSteps
 
         public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Shift;
     }
+
+    [GeneratedRegex("""<textarea id="codes"[^>]*>([^<]*)</textarea>""")]
+    private static partial Regex CodesArea();
+
+    [GeneratedRegex("""<a class="provider" href="([^"]*)">I have saved them""")]
+    private static partial Regex ContinueLink();
 }

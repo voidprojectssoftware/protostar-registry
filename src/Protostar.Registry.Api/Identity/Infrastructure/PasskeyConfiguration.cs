@@ -15,6 +15,7 @@ public sealed class PasskeyConfiguration : IEntityTypeConfiguration<Passkey>
         builder.HasIndex(p => p.CredentialId).IsUnique();
         builder.Property(p => p.PublicKey).IsRequired();
         builder.Property(p => p.Transports).IsRequired();
+        builder.Property(p => p.Name).HasMaxLength(PasskeyName.MaxLength);
 
         // Of two sign-ins with one passkey at the same moment, or one sign-in replayed, only one is saved (Passkey.Use).
         builder.Property(p => p.LastUsedAt).IsConcurrencyToken();

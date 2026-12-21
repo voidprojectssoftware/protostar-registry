@@ -421,7 +421,8 @@ if (args is ["compact-sessions", ..])
 
 // Operator entry point: `create-invite [--admin] [--url ORIGIN]` prints an invite's link, which is how a registry that needs invites gets its
 // first administrator, and `make-admin ACCOUNT` makes someone who has an account one (AccountCommands, ADR 0017 section 3).
-if (args is [AccountCommands.CreateInvite or AccountCommands.MakeAdmin, ..])
+// `create-recovery-link ACCOUNT [--sign-out-everywhere]` prints a link that signs in to the account once, for someone who lost every way in (section 4).
+if (args is [AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink, ..])
     return await OperatorCommand.RunAsync(
         app.Services, args[0], () => AccountCommands.RunAsync(app.Services, migrationMode, args, Console.Out, Console.Error));
 
@@ -504,6 +505,8 @@ app.MapAuthEndpoints();
 app.MapLoginEndpoints();
 app.MapJoinPageEndpoints();
 app.MapPasskeyEndpoints();
+app.MapRecoveryEndpoints();
+app.MapAccountPageEndpoints();
 app.MapInvitePageEndpoints();
 app.MapBrowserPageAssets();
 app.MapAccessTokenEndpoints();

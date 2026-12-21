@@ -83,6 +83,10 @@ const said = {
     NotAllowedError: "You were not signed in: the passkey prompt was closed or timed out, or this device has no passkey for this registry. Press the button to try again, or sign in another way.",
     InvalidStateError: "This device has no passkey for this registry. Try another device, or sign in another way.",
   },
+  // Adding one more to the account page: the browser refuses a device that holds one of the account's passkeys already.
+  add: {
+    InvalidStateError: "This device already holds one of your passkeys. Choose another device or password manager when your browser asks.",
+  },
   create: {
     NotAllowedError: "No passkey was made: the prompt was closed or timed out. Press the button to try again.",
     InvalidStateError: "This device already has a passkey for this registry. Sign in with it, or choose another device or password manager when your browser asks.",
@@ -132,7 +136,7 @@ for (const form of document.querySelectorAll("form[data-passkey]")) {
     } catch (error) {
       // A fetch that could not reach the registry is a TypeError; anything else the browser says is about the prompt.
       const name = error?.name;
-      say(said[kind][name] ?? (name === "SecurityError" ? said.SecurityError : name === "TypeError" ? said.unreachable : said[kind].NotAllowedError));
+      say(("adding" in form.dataset ? said.add[name] : undefined) ?? said[kind][name] ?? (name === "SecurityError" ? said.SecurityError : name === "TypeError" ? said.unreachable : said[kind].NotAllowedError));
       button.disabled = false;
     }
   });

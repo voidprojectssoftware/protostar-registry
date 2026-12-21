@@ -37,7 +37,8 @@ Feature: A registry that checks on first use opens no database connection until 
         | POST /join with an invite                         | 7        | 3         |
 
     # With SignIn__Key (registry#283) a cookie is opened, and a made-up credential refused, without the database. This registry offers
-    # passkeys too (registry#284): a ceremony starts, and an answer that names no account the key made is refused, without it.
+    # passkeys too (registry#284): a ceremony starts, and an answer that names no account the key made is refused, without it. So is a
+    # recovery code the key did not tag, and every change on the account page from a browser that is not signed in (registry#285).
     Scenario: What it opens when the registry has a sign-in key
       Given a database and object store the registry has used with a sign-in key, and alice's token and browser
       Then the first request to a new instance opens this many database connections, checking at start and on first use
@@ -62,6 +63,17 @@ Feature: A registry that checks on first use opens no database connection until 
         | POST /login/passkey with a made-up tagged answer         | 5        | 0         |
         | POST /join/passkey/options                               | 5        | 0         |
         | POST /join/passkey with a made-up answer                 | 5        | 0         |
+        | GET /recover                                             | 5        | 0         |
+        | POST /recover with text that is no code                  | 5        | 0         |
+        | POST /recover with a made-up code                        | 5        | 0         |
+        | POST /recover with a made-up tagged code                 | 5        | 0         |
+        | POST /recover without the form's cookie                  | 5        | 0         |
+        | GET /account signed out                                  | 5        | 0         |
+        | GET /account with a made-up cookie                       | 5        | 0         |
+        | POST /account/passkeys/options signed out                | 5        | 0         |
+        | POST /account/passkeys signed out                        | 5        | 0         |
+        | POST /account/passkeys/remove-others signed out          | 5        | 0         |
+        | POST /account/recovery-codes signed out                  | 5        | 0         |
 
     # Listing projects opens 3 connections of its own.
     Scenario: Requests that arrive together share one run of the checks

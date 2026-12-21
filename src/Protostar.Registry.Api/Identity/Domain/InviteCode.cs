@@ -17,7 +17,6 @@ namespace Protostar.Registry.Api.Identity;
 /// </remarks>
 public sealed class InviteCode
 {
-    private const string Alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     private const int RandomLength = 26;
 
     // Five bits a character: 16 characters for ProofKind.Invite's 10 bytes.
@@ -38,8 +37,8 @@ public sealed class InviteCode
     /// <summary>Makes a new code from the system's random number generator, tagged when <paramref name="tags"/> are required.</summary>
     public static InviteCode Generate(ProofTags tags)
     {
-        var random = RandomNumberGenerator.GetString(Alphabet, RandomLength);
-        return new(tags.Required ? random + Encode(tags.Make(ProofKind.Invite, Encoding.ASCII.GetBytes(random))) : random);
+        var random = RandomNumberGenerator.GetString(Crockford.Alphabet, RandomLength);
+        return new(tags.Required ? random + Crockford.Encode(tags.Make(ProofKind.Invite, Encoding.ASCII.GetBytes(random))) : random);
     }
 
     /// <summary>The code in what a person typed or pasted, or <c>null</c> when it cannot be one this registry made, and so is not worth looking up.</summary>
@@ -47,60 +46,16 @@ public sealed class InviteCode
     /// <param name="tags">What a code has to be tagged with. Without tags every text of a code's form is taken.</param>
     public static InviteCode? Read(string? typed, ProofTags tags)
     {
-        if (typed is null || typed.Length > LongestTyped)
+        if (Crockford.Normalize(typed, LongestTyped) is not { } code)
             return null;
 
-        var value = new StringBuilder();
-        foreach (var typedCharacter in typed.AsSpan(typed.LastIndexOf('#') + 1))
-        {
-            if (typedCharacter == '-' || char.IsWhiteSpace(typedCharacter))
-                continue;
-            var character = char.ToUpperInvariant(typedCharacter) switch { 'O' => '0', 'I' or 'L' => '1', var other => other };
-            if (!Alphabet.Contains(character))
-                return null;
-            value.Append(character);
-        }
-
         // Without a key a tag is only more of the code, so a code made while there was one still works.
-        var code = value.ToString();
         var tagged = code.Length == RandomLength + TagLength;
         if (!tagged && (tags.Required || code.Length != RandomLength))
             return null;
-        return !tagged || tags.Proves(ProofKind.Invite, Encoding.ASCII.GetBytes(code[..RandomLength]), Decode(code[RandomLength..])) ? new(code) : null;
+        return !tagged || tags.Proves(ProofKind.Invite, Encoding.ASCII.GetBytes(code[..RandomLength]), Crockford.Decode(code[RandomLength..])) ? new(code) : null;
     }
 
     /// <inheritdoc />
     public override string ToString() => "an invite code";
-
-    private static string Encode(ReadOnlySpan<byte> bytes)
-    {
-        var text = new StringBuilder();
-        var (pending, bits) = (0, 0);
-        foreach (var value in bytes)
-        {
-            (pending, bits) = ((pending << 8) | value, bits + 8);
-            for (; bits >= 5; bits -= 5)
-                text.Append(Alphabet[(pending >> (bits - 5)) & 31]);
-            pending &= (1 << bits) - 1;
-        }
-
-        return text.ToString();
-    }
-
-    private static byte[] Decode(string text)
-    {
-        var bytes = new List<byte>();
-        var (pending, bits) = (0, 0);
-        foreach (var character in text)
-        {
-            (pending, bits) = ((pending << 5) | Alphabet.IndexOf(character), bits + 5);
-            if (bits < 8)
-                continue;
-            bits -= 8;
-            bytes.Add((byte)(pending >> bits));
-            pending &= (1 << bits) - 1;
-        }
-
-        return [.. bytes];
-    }
 }

@@ -41,14 +41,20 @@ public sealed class Passkey
     /// <summary>Whether the authenticator said, last time, that it is copied.</summary>
     public bool IsBackedUp { get; private set; }
 
+    /// <summary>What its owner called it, or <c>null</c> for one not named, which the account page calls by the day it was made.</summary>
+    /// <remarks>An instance of the release before this column makes passkeys without one.</remarks>
+    public string? Name { get; private set; }
+
     public DateTimeOffset CreatedAt { get; private set; }
 
     /// <summary>When the last ceremony that used it began, the one that made it included. Whole milliseconds, as the sealed state keeps it.</summary>
     public DateTimeOffset LastUsedAt { get; private set; }
 
-    /// <summary>The first passkey of <paramref name="account"/>, made in a ceremony that began at <paramref name="begunAt"/>.</summary>
-    public static Passkey Of(User account, VerifiedPasskey made, DateTimeOffset begunAt, DateTimeOffset now) => new()
+    /// <summary>A passkey of <paramref name="account"/>, made in a ceremony that began at <paramref name="begunAt"/>.</summary>
+    /// <remarks>Adding one to an account that has others goes through <see cref="AccountWaysIn.Add"/>, which keeps to the most an account may have.</remarks>
+    public static Passkey Of(User account, VerifiedPasskey made, DateTimeOffset begunAt, DateTimeOffset now, PasskeyName? name = null) => new()
     {
+        Name = name?.Value,
         Id = Guid.NewGuid(),
         UserId = account.Id,
         CredentialId = made.CredentialId,
@@ -60,6 +66,9 @@ public sealed class Passkey
         CreatedAt = now,
         LastUsedAt = begunAt,
     };
+
+    /// <summary>Gives it the name its owner chose.</summary>
+    public void Rename(PasskeyName name) => Name = name.Value;
 
     /// <summary>Records a sign-in whose answer verified, in a ceremony that began at <paramref name="begunAt"/>.</summary>
     /// <param name="signCount">The counter the authenticator signed. Already checked against <see cref="SignCount"/> by the verification.</param>

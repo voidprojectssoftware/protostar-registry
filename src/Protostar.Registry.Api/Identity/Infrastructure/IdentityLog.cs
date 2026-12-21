@@ -57,4 +57,16 @@ internal static partial class IdentityLog
     /// <remarks>Without the name or the invite: nothing is kept about someone who was given no account.</remarks>
     [LoggerMessage(Level = LogLevel.Information, Message = "Joining with a passkey made no account: {Refusal}.")]
     public static partial void PasskeyJoinRefused(this ILogger logger, string refusal);
+
+    /// <remarks>Not a fault: a code mistyped, made up, used already, replaced, or a link too old. Never the code.</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "A recovery code signed nobody in: {Refusal}.")]
+    public static partial void RecoverySignInRefused(this ILogger logger, RecoveryRefusal refusal);
+
+    /// <remarks>A warning, because it is how someone who stole a person's codes would get in, and the person may want to know.</remarks>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The account {AccountId} was signed in to with a recovery {Kind}, which is now used up.")]
+    public static partial void SignedInWithRecovery(this ILogger logger, Guid accountId, RecoveryKind kind);
+
+    /// <remarks>The id only: never the link, nor the name the operator typed.</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "A recovery link was made for the account {AccountId}. Signed out everywhere: {SignedOutEverywhere}.")]
+    public static partial void RecoveryLinkMade(this ILogger logger, Guid accountId, bool signedOutEverywhere);
 }

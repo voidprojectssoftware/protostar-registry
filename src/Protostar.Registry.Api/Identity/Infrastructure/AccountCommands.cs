@@ -2,11 +2,11 @@ using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Identity;
 
-/// <summary>The operator's commands for accounts: <c>create-invite</c> and <c>make-admin</c> (ADR 0017 section 3).</summary>
+/// <summary>The operator's commands for accounts: <c>create-invite</c>, <c>make-admin</c> and <c>create-recovery-link</c> (ADR 0017 sections 3 and 4).</summary>
 /// <remarks>
-/// <c>create-invite</c> writes the invite's link, a secret, to standard output and nothing else there, so a script can take it. Everything else
-/// goes to standard error, log lines included. It never goes through the logger, whose lines are exported with the telemetry.
-/// Neither uses the object store, so neither checks whose it is.
+/// <c>create-invite</c> and <c>create-recovery-link</c> write their link, a secret, to standard output and nothing else there, so a script can take
+/// it. Everything else goes to standard error, log lines included. A link never goes through the logger, whose lines are exported with the
+/// telemetry. None of them uses the object store, so none checks whose it is.
 /// </remarks>
 public static class AccountCommands
 {
@@ -16,7 +16,10 @@ public static class AccountCommands
     /// <summary>Makes an account an administrator's: <c>make-admin ACCOUNT</c>.</summary>
     public const string MakeAdmin = "make-admin";
 
-    /// <summary>Runs one of the two after preparing the schema as <paramref name="mode"/> says, and returns the exit code.</summary>
+    /// <summary>Makes a link that signs in to an account once: <c>create-recovery-link ACCOUNT [--sign-out-everywhere] [--url https://registry.example.com]</c>.</summary>
+    public const string CreateRecoveryLink = "create-recovery-link";
+
+    /// <summary>Runs one of them after preparing the schema as <paramref name="mode"/> says, and returns the exit code.</summary>
     /// <param name="services">The host's services.</param>
     /// <param name="mode">What to do about the schema first, as for serving.</param>
     /// <param name="args">The command and its arguments. One it does not know stops it before it changes anything.</param>
@@ -28,9 +31,74 @@ public static class AccountCommands
         {
             [CreateInvite, .. var options] => await CreateInviteAsync(services, mode, options, output, messages),
             [MakeAdmin, var account] when !account.StartsWith('-') && account.Trim().Length > 0 => await MakeAdminAsync(services, mode, account.Trim(), messages),
+            [MakeAdmin, ..] => Usage(messages, $"{MakeAdmin} ACCOUNT, where ACCOUNT is the name the account is known by or its id"),
+            [CreateRecoveryLink, .. var options] => await CreateRecoveryLinkAsync(services, mode, options, output, messages),
             _ => Usage(messages, $"{MakeAdmin} ACCOUNT, where ACCOUNT is the name the account is known by or its id"),
         };
     }
+
+    private static async Task<int> CreateRecoveryLinkAsync(IServiceProvider services, MigrationMode mode, string[] options, TextWriter output, TextWriter messages)
+    {
+        const string usage = $"{CreateRecoveryLink} ACCOUNT [--sign-out-everywhere] [--url https://registry.example.com], where ACCOUNT is the name the account is known by or its id";
+        string? account = null;
+        var signOutEverywhere = false;
+        Uri? origin = null;
+        for (var i = 0; i < options.Length; i++)
+        {
+            if (options[i] == "--sign-out-everywhere")
+                signOutEverywhere = true;
+            else if (options[i] == "--url" && i + 1 < options.Length && PublicOrigin.TryParse(options[++i], out origin))
+                continue;
+            else if (account is null && !options[i].StartsWith('-') && options[i].Trim().Length > 0)
+                account = options[i].Trim();
+            else
+                return Usage(messages, usage);
+        }
+
+        if (account is null)
+            return Usage(messages, usage);
+        if (!services.GetRequiredService<AuthProviders>().OffersRecovery)
+        {
+            await messages.WriteLineAsync("Nothing was changed. This registry does not offer passkeys (SignIn__Providers), so a recovery link would sign in to " +
+                "nothing that lasts. An account that signs in with GitHub gets back in with GitHub's own account recovery.");
+            return 1;
+        }
+
+        origin ??= OriginOf(services.GetRequiredService<IConfiguration>());
+        if (!await SchemaMigration.PrepareForStartAsync(services, mode))
+            return 1;
+        await using var scope = services.CreateAsyncScope();
+        var made = await scope.ServiceProvider.GetRequiredService<RecoveryService>().MakeLinkForOperatorAsync(account, signOutEverywhere, CancellationToken.None);
+        if (made.Secret is not { } secret)
+        {
+            await messages.WriteLineAsync(made.Named.Count == 0
+                ? "Nothing was changed. No account is known by that name or id."
+                : $"Nothing was changed. More than one account is known by that name. Run {CreateRecoveryLink} again with the id of the right one:");
+            foreach (var user in made.Named)
+                await messages.WriteLineAsync($"  {Describe(user)}");
+            return 1;
+        }
+
+        await output.WriteLineAsync(origin is null ? secret.Grouped : $"{origin.GetLeftPart(UriPartial.Authority)}{RecoveryEndpoints.Path}#{secret.Value}");
+        await output.FlushAsync();
+        await messages.WriteLineAsync(
+            $"This link signs in to {Describe(made.Named[0])} once, until {made.ExpiresAt!.Value.UtcDateTime:yyyy-MM-dd HH:mm} UTC. Whoever has it can use it, " +
+            "so give it to the person only. Any recovery link made for the account before stopped working. " +
+            (origin is null
+                ? $"The registry's address is not configured ({PublicOrigin.Key}), so this is only the code: open {RecoveryEndpoints.Path} on the registry and paste it, or give the address with --url."
+                : "Open the link in a browser: it asks for a new passkey."));
+        if (made.SignedOut is { } ended)
+            await messages.WriteLineAsync(
+                $"Signed out everywhere: every browser of the account signs in again, and {ended.AccessTokens} access token(s), {ended.ClientSignIns} client sign-in(s) " +
+                $"and {ended.ClientTokens} client token(s) were revoked. If a deploy is in progress, an instance of the earlier release that is still serving " +
+                "does not check this: run the command again once the deploy has finished, and give out the newest link.");
+        return 0;
+    }
+
+    private static Uri? OriginOf(IConfiguration configuration) =>
+        PublicOrigin.From(configuration) ?? (Uri.TryCreate(configuration["OpenIddict:Issuer"], UriKind.Absolute, out var issuer)
+            ? new Uri(issuer.GetLeftPart(UriPartial.Authority))
+            : null);
 
     private static async Task<int> CreateInviteAsync(IServiceProvider services, MigrationMode mode, string[] options, TextWriter output, TextWriter messages)
     {

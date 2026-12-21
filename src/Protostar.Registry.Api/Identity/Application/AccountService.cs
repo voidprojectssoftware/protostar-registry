@@ -49,6 +49,7 @@ public sealed class AccountService
     /// <param name="passkey">The passkey the browser made, verified.</param>
     /// <param name="begunAt">When the ceremony that made it began.</param>
     /// <param name="cancellationToken">Cancels the queries.</param>
+    /// <returns>The account with its <see cref="RecoveryCode.SetSize"/> recovery codes, saved with it, to show once; or why none was made.</returns>
     public async Task<AccountResult> JoinWithPasskeyAsync(
         Guid accountId, AccountName name, string inviteCode, VerifiedPasskey passkey, DateTimeOffset begunAt, CancellationToken cancellationToken)
     {
@@ -76,15 +77,18 @@ public sealed class AccountService
             if (await IsTakenAsync(name, cancellationToken))
                 return Refused(JoinRefusal.NameTaken);
 
-            // One save, so one transaction: the account, its passkey and the invite's used mark are all stored or none is.
+            // One save, so one transaction: the account, its passkey, its recovery codes and the invite's used mark are all stored or none is.
             var user = User.Named(accountId, name, now);
             _db.Users.Add(user);
-            _db.Passkeys.Add(Passkey.Of(user, passkey, begunAt, now));
+            var first = Passkey.Of(user, passkey, begunAt, now);
+            _db.Passkeys.Add(first);
+            var codes = RecoveryCode.NewSet(user, now, _tags);
+            _db.RecoveryCodes.AddRange(codes.Select(c => c.Code));
             invite.Use(user, now);
             try
             {
                 await _db.SaveChangesRacingAsync(cancellationToken);
-                return (new AccountResult(user, null), true);
+                return (new AccountResult(user, null, [.. codes.Select(c => c.Secret)], first.Id), true);
             }
             catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException || ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
@@ -126,6 +130,7 @@ public sealed class AccountService
 
     /// <summary>The account a signed-in browser acts as, or neither an account nor a refusal when its cookie names none, so the browser has to sign in.</summary>
     /// <remarks>
+    /// A cookie from before the account's sessions were ended (<see cref="User.SessionsEndedAt"/>) names no account.
     /// A cookie from before cookies named the account is handled as every cookie was then: the account is found by the GitHub id,
     /// takes the cookie's names, and is made when that sign-in never got as far as making it. Unless joining needs an invite: such a
     /// cookie carries none.
@@ -142,6 +147,9 @@ public sealed class AccountService
                 { GitHub: { } profile } => (await FindOrCreateAsync(profile, null, cancellationToken)).Result,
                 _ => new AccountResult(null, null),
             };
+            // A cookie from before the operator ended the account's sessions is a browser that has to sign in again.
+            if (result.User is { } user && !user.CountsSignInAt(browser.SignedInAt))
+                result = new AccountResult(null, null);
             Record(activity, result, created: false);
             return result;
         }
@@ -203,10 +211,7 @@ public sealed class AccountService
         activity.Resource(ProtostarAttributes.ResourceKinds.Account);
         try
         {
-            var name = account.ToLowerInvariant();
-            var named = Guid.TryParse(account, out var id)
-                ? await _db.Users.Where(u => u.Id == id).ToListAsync(cancellationToken)
-                : await _db.Users.Where(u => u.Login.ToLower() == name).OrderBy(u => u.CreatedAt).ToListAsync(cancellationToken);
+            var named = await NamedAsync(account, cancellationToken);
             if (named is not [var user])
             {
                 activity.Refused(named.Count == 0 ? "not-found" : "ambiguous");
@@ -225,6 +230,15 @@ public sealed class AccountService
         }
     }
 
+    /// <summary>The accounts an operator's command names: by id, or by the name they are known by in any case, oldest first.</summary>
+    internal async Task<List<User>> NamedAsync(string account, CancellationToken cancellationToken)
+    {
+        var name = account.ToLowerInvariant();
+        return Guid.TryParse(account, out var id)
+            ? await _db.Users.Where(u => u.Id == id).ToListAsync(cancellationToken)
+            : await _db.Users.Where(u => u.Login.ToLower() == name).OrderBy(u => u.CreatedAt).ToListAsync(cancellationToken);
+    }
+
     // A GitHub login that is the same is taken too, so make-admin can tell the two apart; only a chosen name is unique in the database.
     private Task<bool> IsTakenAsync(AccountName name, CancellationToken cancellationToken)
     {
@@ -232,12 +246,18 @@ public sealed class AccountService
         return _db.Users.AnyAsync(u => u.ChosenName == key || u.Login.ToLower() == key, cancellationToken);
     }
 
-    private IQueryable<User>? Of(BrowserSignIn browser) => browser switch
+    // The account a cookie names, unless the operator ended its sessions after the cookie's sign-in (User.CountsSignInAt, in SQL).
+    private IQueryable<User>? Of(BrowserSignIn browser)
     {
-        { AccountId: { } id } => _db.Users.Where(u => u.Id == id),
-        { GitHub: { Id: var gitHubId } } => _db.Users.Where(u => u.GitHubId == gitHubId),
-        _ => null,
-    };
+        var accounts = browser switch
+        {
+            { AccountId: { } id } => _db.Users.Where(u => u.Id == id),
+            { GitHub: { Id: var gitHubId } } => _db.Users.Where(u => u.GitHubId == gitHubId),
+            _ => null,
+        };
+        var signedInAt = browser.SignedInAt;
+        return accounts?.Where(u => u.SessionsEndedAt == null || (signedInAt != null && u.SessionsEndedAt < signedInAt));
+    }
 
     private async Task<(AccountResult Result, bool Created)> FindOrCreateAsync(GitHubProfile profile, string? inviteCode, CancellationToken cancellationToken)
     {
@@ -312,7 +332,9 @@ public sealed class AccountService
 /// <summary>The account a sign-in is for, or why it was given none.</summary>
 /// <param name="User">The account, or <c>null</c>.</param>
 /// <param name="Refusal">Why no account was made for them, or <c>null</c>.</param>
-public sealed record AccountResult(User? User, JoinRefusal? Refusal);
+/// <param name="RecoveryCodes">The recovery codes of an account made just now with a passkey, to show once; otherwise <c>null</c>.</param>
+/// <param name="PasskeyId">The passkey an account was made with just now, or <c>null</c>.</param>
+public sealed record AccountResult(User? User, JoinRefusal? Refusal, IReadOnlyList<RecoverySecret>? RecoveryCodes = null, Guid? PasskeyId = null);
 
 /// <summary>The account a browser is signed in to.</summary>
 /// <param name="Id">The account.</param>

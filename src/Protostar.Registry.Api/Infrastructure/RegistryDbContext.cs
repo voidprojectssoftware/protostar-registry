@@ -40,6 +40,8 @@ public sealed class RegistryDbContext(DbContextOptions<RegistryDbContext> option
 
     public DbSet<Passkey> Passkeys => Set<Passkey>();
 
+    public DbSet<RecoveryCode> RecoveryCodes => Set<RecoveryCode>();
+
     public DbSet<Skill> Skills => Set<Skill>();
 
     public DbSet<SkillVersion> SkillVersions => Set<SkillVersion>();

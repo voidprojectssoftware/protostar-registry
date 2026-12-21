@@ -18,6 +18,13 @@ public sealed class ProofKind
     /// <remarks>Nobody types it, and it fits WebAuthn's 64 bytes with room to spare.</remarks>
     public static readonly ProofKind PasskeyHandle = new("passkey-handle", tagLength: 16);
 
+    /// <summary>A recovery code, or the code of an operator's recovery link (<see cref="RecoverySecret"/>).</summary>
+    /// <remarks>
+    /// Shorter again, because people copy these from paper. A tag only saves a lookup, and making the registry do one by guessing 40 bits
+    /// takes about 2^39 requests: years of them at any rate a front door lets through.
+    /// </remarks>
+    public static readonly ProofKind Recovery = new("recovery", tagLength: 5);
+
     private ProofKind(string purpose, int tagLength) => (Purpose, TagLength) = (purpose, tagLength);
 
     /// <summary>The name the kind's key is derived with.</summary>
