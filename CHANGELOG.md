@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.20.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.19.0...v0.20.0) (2026-12-21)
+
+
+### Features
+
+* **api:** a cold start opens no database connection until a request needs one ([#287](https://github.com/voidprojectssoftware/protostar-registry/issues/287)) ([#290](https://github.com/voidprojectssoftware/protostar-registry/issues/290)) ([c647468](https://github.com/voidprojectssoftware/protostar-registry/commit/c647468f8db0123008dede41318536fcbe572c31))
+* **api:** operator commands export their telemetry before they end ([#288](https://github.com/voidprojectssoftware/protostar-registry/issues/288)) ([#295](https://github.com/voidprojectssoftware/protostar-registry/issues/295)) ([8b07006](https://github.com/voidprojectssoftware/protostar-registry/commit/8b07006601dc645e8d38d0ae306b0d9fd8917f86))
+* **auth:** a sign-in key lets the registry refuse made-up cookies and tokens without its database ([#283](https://github.com/voidprojectssoftware/protostar-registry/issues/283)) ([#293](https://github.com/voidprojectssoftware/protostar-registry/issues/293)) ([a1d2f32](https://github.com/voidprojectssoftware/protostar-registry/commit/a1d2f32eaee26ed71a5e659b18d441e5a8696c66))
+* **auth:** invites, the first account, and the commands create-invite and make-admin ([#282](https://github.com/voidprojectssoftware/protostar-registry/issues/282)) ([#296](https://github.com/voidprojectssoftware/protostar-registry/issues/296)) ([e88b8ab](https://github.com/voidprojectssoftware/protostar-registry/commit/e88b8abf5fd340ad1afec29833cccfa73ecb789f))
+* **auth:** shared sign-in pages with a strict policy, and a page when a GitHub callback fails ([#281](https://github.com/voidprojectssoftware/protostar-registry/issues/281)) ([#292](https://github.com/voidprojectssoftware/protostar-registry/issues/292)) ([2a09bc1](https://github.com/voidprojectssoftware/protostar-registry/commit/2a09bc19d45b4a5df696d7189b79f28b7ecfcedd))
+* **auth:** the registry's sign-in providers are a setting, and an account needs no GitHub id ([#280](https://github.com/voidprojectssoftware/protostar-registry/issues/280)) ([#289](https://github.com/voidprojectssoftware/protostar-registry/issues/289)) ([b6dd105](https://github.com/voidprojectssoftware/protostar-registry/commit/b6dd105c53ff6c95515f5a57205e172799509742))
+
+
+### Bug Fixes
+
+* **api:** a telemetry flush does nothing once its host has stopped ([#294](https://github.com/voidprojectssoftware/protostar-registry/issues/294)) ([#297](https://github.com/voidprojectssoftware/protostar-registry/issues/297)) ([773d531](https://github.com/voidprojectssoftware/protostar-registry/commit/773d5317344979646ae7b304467e2694db80b252))
+
 ## [0.19.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.18.0...v0.19.0) (2026-12-20)
 
 
