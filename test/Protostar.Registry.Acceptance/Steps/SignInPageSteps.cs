@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Buffers.Text;
 using System.Net;
 using System.Security.Cryptography;
@@ -45,6 +46,13 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario) : IAsyncD
 
     [Given("a registry that needs an invite, whose GitHub is served here")]
     public Task GivenARegistryThatNeedsAnInvite() => StartAsync(new Dictionary<string, string> { ["GitHub:Registration"] = "invite" });
+
+    [Given("a registry that offers passkeys and needs an invite, whose GitHub is served here")]
+    public Task GivenARegistryWithPasskeys() => StartAsync(new Dictionary<string, string>
+    {
+        ["SignIn:Providers"] = "passkey,github",
+        ["PublicOrigin"] = "https://localhost",
+    });
 
     [Given("a registry in Development, with its dev sign-in, whose GitHub is served here")]
     public Task GivenADevelopmentRegistry() => StartAsync(new Dictionary<string, string> { [HostDefaults.EnvironmentKey] = Environments.Development });
@@ -172,6 +180,63 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario) : IAsyncD
 
     private Task<HttpResponseMessage> GiveAsync(string code) =>
         Browser().PostAsync("/join", new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = code, ["provider"] = "github" }));
+
+    // ── passkeys ──────────────────────────────────────────────────────────────────
+
+    [When("a browser chooses to join with a passkey and an invite")]
+    public async Task WhenChoosesPasskey()
+    {
+        await using var scope = scenario.Factory.Services.CreateAsyncScope();
+        var (_, code) = await scope.ServiceProvider.GetRequiredService<Api.Identity.InviteService>().MakeForOperatorAsync(false, CancellationToken.None);
+        await ShowAsync(Browser().PostAsync("/join", new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = code.Value, ["provider"] = "passkey" })));
+    }
+
+    [When("it calls itself {string}")]
+    public Task WhenItCallsItself(string name)
+    {
+        var form = Fields();
+        form["name"] = name;
+        return ShowAsync(Browser().PostAsync("/join/name", new FormUrlEncodedContent(form)));
+    }
+
+    [When("its device answers with something that is not a passkey")]
+    public async Task WhenItAnswersWithJunk()
+    {
+        var form = Fields();
+        (await Browser().PostAsync("/join/passkey/options", new FormUrlEncodedContent(form))).EnsureSuccessStatusCode();
+        form["credential"] = "{\"id\":\"AAAA\",\"type\":\"public-key\"}";
+        _form = form;
+        await ShowAsync(Browser().PostAsync("/join/passkey", new FormUrlEncodedContent(form)));
+    }
+
+    [When("it answers again without asking for the options")]
+    public Task WhenItAnswersAgain() => ShowAsync(Browser().PostAsync("/join/passkey", new FormUrlEncodedContent(_form)));
+
+    [When("a browser signs in with a passkey this registry does not know")]
+    public async Task WhenSignsInWithUnknown()
+    {
+        _cookies = new CookieContainer();
+        (await Browser().PostAsync("/login/passkey/options", new FormUrlEncodedContent([]))).EnsureSuccessStatusCode();
+        _form = new Dictionary<string, string>
+        {
+            ["credential"] = new JsonObject
+            {
+                ["id"] = "AAAA",
+                ["type"] = "public-key",
+                ["response"] = new JsonObject { ["userHandle"] = Base64Url.EncodeToString(Guid.NewGuid().ToByteArray(bigEndian: true)) },
+            }.ToJsonString(),
+            ["returnUrl"] = "/\"><script>alert(1)</script>",
+        };
+        await ShowAsync(Browser().PostAsync("/login/passkey", new FormUrlEncodedContent(_form)));
+    }
+
+    [When("it signs in again without asking for the options")]
+    public Task WhenSignsInAgain() => ShowAsync(Browser().PostAsync("/login/passkey", new FormUrlEncodedContent(_form)));
+
+    private Dictionary<string, string> _form = [];
+
+    private Dictionary<string, string> Fields() => HiddenInput().Matches(_page).DistinctBy(field => field.Groups[1].Value)
+        .ToDictionary(field => WebUtility.HtmlDecode(field.Groups[1].Value), field => WebUtility.HtmlDecode(field.Groups[2].Value));
 
     // Every form of a page has the same token.
     private string AnyToken() => HiddenInput().Matches(_page).Select(field => WebUtility.HtmlDecode(field.Groups[2].Value)).Distinct().Single();

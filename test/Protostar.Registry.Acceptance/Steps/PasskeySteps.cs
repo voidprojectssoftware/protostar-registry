@@ -176,6 +176,7 @@ public sealed partial class InviteSteps
             Assert.Equal(HttpStatusCode.BadRequest, answer.Status);
             Assert.Contains("This invite was already used.", answer.Page);
         });
+        Assert.DoesNotContain(scenario.SecondFactory.Logs.Entries, entry => entry.Level >= Microsoft.Extensions.Logging.LogLevel.Error);
     }
 
     [Then("the registry has 1 account and 1 passkey, and the invite says that account used it")]

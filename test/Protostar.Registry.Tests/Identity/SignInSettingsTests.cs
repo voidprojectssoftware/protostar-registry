@@ -49,14 +49,44 @@ public sealed class SignInSettingsTests
         Assert.Equal(["github"], Read(providers, registration).Providers);
 
     [Theory]
-    [InlineData("passkey", "open", "SignIn__Providers lists passkey, which is not available in this release")]
+    [InlineData("passkey", "open", "SignIn__Providers lists passkey, which needs the registry's fixed address: set PublicOrigin")]
     [InlineData("github,Password", "open", "SignIn__Providers lists password, which is not available in this release")]
     [InlineData("gitlab", "open", "SignIn__Providers has 'gitlab'")]
     [InlineData("github,", "open", "SignIn__Providers has 'github,'")]
     [InlineData("github,github", "open", "more than once")]
+    [InlineData("passkey,Passkey", "open", "lists passkey more than once")]
     [InlineData(null, "closed", "GitHub__Registration has 'closed'")]
     public void What_cannot_be_honored_is_refused_by_name(string? providers, string? registration, string message) =>
         Assert.Contains(message, Assert.Throws<InvalidOperationException>(() => Read(providers, registration)).Message);
+
+    [Theory]
+    [InlineData("passkey", null, new[] { "passkey" })]
+    [InlineData("passkey,github", "open", new[] { "passkey", "github" })]
+    [InlineData(" GitHub , PASSKEY ", "invite", new[] { "github", "passkey" })]
+    public void Passkeys_are_offered_at_the_fixed_host_name(string providers, string? registration, string[] offered)
+    {
+        var settings = Read(providers, registration, publicOrigin: "https://registry.example.com");
+
+        Assert.Equal(offered, settings.Providers);
+        Assert.Equal(new PasskeySite("registry.example.com", "https://registry.example.com"), settings.Passkeys);
+    }
+
+    [Theory]
+    [InlineData("passkey", "open", true)]
+    [InlineData("passkey,github", "open", false)]
+    [InlineData("passkey,github", "invite", true)]
+    [InlineData("passkey,github", null, true)]
+    public void A_passkey_account_always_needs_an_invite_and_a_GitHub_one_when_asked(string providers, string? registration, bool inviteOnly) =>
+        Assert.Equal(inviteOnly, Read(providers, registration, publicOrigin: "https://registry.example.com").InviteOnly);
+
+    [Fact]
+    public void Passkeys_alone_need_no_GitHub_app()
+    {
+        var settings = Read("passkey", id: null, secret: null, publicOrigin: "https://registry.example.com");
+
+        Assert.Empty(settings.MissingGitHubSettings);
+        Assert.Null(Read("github", "open").Passkeys);
+    }
 
     [Fact]
     public void Listed_GitHub_needs_its_app() =>
@@ -70,12 +100,14 @@ public sealed class SignInSettingsTests
         Assert.Contains("SignIn__Providers", Assert.Throws<InvalidOperationException>(() => SignInSettings.From(configuration)).Message);
     }
 
-    private static SignInSettings Read(string? providers, string? registration = null, string? id = "id", string? secret = "secret") =>
+    private static SignInSettings Read(
+        string? providers, string? registration = null, string? id = "id", string? secret = "secret", string? publicOrigin = null) =>
         SignInSettings.From(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["SignIn:Providers"] = providers,
             ["GitHub:Registration"] = registration,
             ["GitHub:ClientId"] = id,
             ["GitHub:ClientSecret"] = secret,
+            ["PublicOrigin"] = publicOrigin,
         }).Build());
 }

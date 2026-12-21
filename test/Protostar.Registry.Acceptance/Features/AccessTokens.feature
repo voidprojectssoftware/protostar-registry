@@ -146,11 +146,16 @@ Feature: A container signs in with an access token
       | POST   | /connect/userinfo                            | public    |
       | GET    | /login                                       | public    |
       | GET    | /login/challenge                             | public    |
+      | POST   | /login/passkey/options                       | public    |
+      | POST   | /login/passkey                               | public    |
       | GET    | /assets/pages.css                            | public    |
       | GET    | /assets/pages.js                             | public    |
       | GET    | /join                                        | public    |
       | POST   | /join                                        | public    |
       | GET    | /join/done                                   | public    |
+      | POST   | /join/name                                   | public    |
+      | POST   | /join/passkey/options                        | public    |
+      | POST   | /join/passkey                                | public    |
       | GET    | /invites                                     | public    |
       | POST   | /invites                                     | public    |
       | POST   | /invites/{id:guid}/revoke                    | public    |
