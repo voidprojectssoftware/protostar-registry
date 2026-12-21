@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Globalization;
 using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -9,6 +10,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using Protostar.Registry.Acceptance.Support;
 using Protostar.Registry.Api.Identity;
 using Reqnroll;
@@ -303,7 +305,7 @@ public sealed partial class InviteSteps(RegistryScenario scenario) : IAsyncDispo
     {
         var people = Enumerable.Range(0, count).Select(i => $"person-{i}").ToList();
         people.ForEach(KnowOnGitHub);
-        await AtOnceAsync(people.Select(person => (person, person)), browser => GiveAsync(browser, [], _code, InstanceOf(browser)));
+        await AtOnceAsync(people.Select(person => (person, person)), browser => GiveAsync(browser, [], _code, InstanceOf(browser)), holdTheInviteFor: count);
     }
 
     [When("{string} signs in with it in {int} browsers at once")]
@@ -663,14 +665,34 @@ public sealed partial class InviteSteps(RegistryScenario scenario) : IAsyncDispo
 
     private static string HashOf(string code) => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(code)));
 
-    // Everyone goes to GitHub first, then all of them come back at the same moment.
-    private async Task AtOnceAsync(IEnumerable<(string Browser, string Person)> people, Func<string, Task<Answer>> begin)
+    // Everyone goes to GitHub first, then all of them come back at the same moment. Holding the invite's row until that many wait to write it
+    // makes sure that each has read it as not used.
+    private async Task AtOnceAsync(IEnumerable<(string Browser, string Person)> people, Func<string, Task<Answer>> begin, int holdTheInviteFor = 0)
     {
         var atGitHub = new List<(string Browser, string Person, string State)>();
         foreach (var (browser, person) in people)
             atGitHub.Add((browser, person, StateOf(await begin(browser))));
-        _answers = [.. await Task.WhenAll(atGitHub.Select(one => Task.Run(() => GetAsync(one.Browser,
-            QueryHelpers.AddQueryString("/signin-github", new Dictionary<string, string?> { ["code"] = one.Person, ["state"] = one.State }), InstanceOf(one.Browser)))))];
+
+        await using var connection = new NpgsqlConnection(RegistryInfrastructure.ConnectionString(scenario.Database));
+        await connection.OpenAsync();
+        await using var holding = await connection.BeginTransactionAsync();
+        if (holdTheInviteFor > 0)
+            await new NpgsqlCommand("""SELECT 1 FROM "Invites" FOR UPDATE""", connection, holding).ExecuteNonQueryAsync();
+
+        var answers = Task.WhenAll(atGitHub.Select(one => Task.Run(() => GetAsync(one.Browser,
+            QueryHelpers.AddQueryString("/signin-github", new Dictionary<string, string?> { ["code"] = one.Person, ["state"] = one.State }), InstanceOf(one.Browser)))));
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (await WaitingAsync() < holdTheInviteFor)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Not everyone came to write the invite.");
+            await Task.Delay(50);
+        }
+
+        await holding.CommitAsync();
+        _answers = [.. await answers];
+
+        async Task<int> WaitingAsync() => int.Parse((await scenario.QueryAsync(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"))[0][0]!, CultureInfo.InvariantCulture);
     }
 
     private async Task<Answer> SignInFromAsync(string person, string address)
