@@ -87,7 +87,7 @@ Feature: Every page of a sign-in is safe to show, and a sign-in that GitHub did 
       And the page is as strict as every page of the registry
 
     Scenario: The pages of getting back in
-      Given a registry that offers passkeys and needs an invite, whose GitHub is served here
+      Given a registry that offers passkeys and lets anyone join with GitHub, whose GitHub is served here
       And "alice" is signed in to the registry in her browser
       When a browser opens "/account"
       Then it is shown a page with the status 200 and the heading "Your account"

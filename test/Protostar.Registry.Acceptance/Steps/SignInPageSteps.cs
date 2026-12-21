@@ -54,6 +54,14 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario) : IAsyncD
         ["PublicOrigin"] = "https://localhost",
     });
 
+    [Given("a registry that offers passkeys and lets anyone join with GitHub, whose GitHub is served here")]
+    public Task GivenARegistryWithPasskeysOpenToGitHub() => StartAsync(new Dictionary<string, string>
+    {
+        ["SignIn:Providers"] = "passkey,github",
+        ["GitHub:Registration"] = "open",
+        ["PublicOrigin"] = "https://localhost",
+    });
+
     [Given("a registry in Development, with its dev sign-in, whose GitHub is served here")]
     public Task GivenADevelopmentRegistry() => StartAsync(new Dictionary<string, string> { [HostDefaults.EnvironmentKey] = Environments.Development });
 
