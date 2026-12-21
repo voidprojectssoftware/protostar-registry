@@ -14,5 +14,8 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(u => u.Login).IsRequired();
         // A default in the database too: an instance of the release before inserts accounts without this column during a deploy.
         builder.Property(u => u.IsAdministrator).HasDefaultValue(false);
+        // Unique among the accounts that have one, as GitHubId is. The release before does not know the column and leaves it null.
+        builder.Property(u => u.ChosenName).HasMaxLength(AccountName.MaxLength);
+        builder.HasIndex(u => u.ChosenName).IsUnique();
     }
 }

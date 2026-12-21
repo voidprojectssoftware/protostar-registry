@@ -503,6 +503,7 @@ if (app.Environment.IsDevelopment())
 app.MapAuthEndpoints();
 app.MapLoginEndpoints();
 app.MapJoinPageEndpoints();
+app.MapPasskeyEndpoints();
 app.MapInvitePageEndpoints();
 app.MapBrowserPageAssets();
 app.MapAccessTokenEndpoints();

@@ -33,6 +33,8 @@ public static class SignInRegistration
         services.AddSingleton(providers);
         services.AddScoped<AccountService>();
         services.AddScoped<InviteService>();
+        services.AddSingleton<PasskeyCeremonies>();
+        services.AddScoped<PasskeyService>();
         services.AddHostedService<SignInStartupLog>();
 
         var authentication = services.AddAuthentication(options =>
@@ -70,6 +72,9 @@ public static class SignInRegistration
         // At Information the GitHub handler logs a failed callback's message, which is made of text anyone can put in its address.
         // GitHubCallback logs what an operator needs of it.
         services.AddLogging(logging => logging.AddFilter(typeof(GitHubAuthenticationHandler).FullName, LogLevel.Warning));
+
+        if (providers.OffersPasskeys)
+            authentication.AddScheme<AuthenticationSchemeOptions, PasskeySignInHandler>(PasskeySignInHandler.SchemeName, null);
 
         if (providers.OffersDevelopmentSignIn)
             authentication.AddScheme<AuthenticationSchemeOptions, DevelopmentSignInHandler>(DevelopmentSignInHandler.SchemeName, null);

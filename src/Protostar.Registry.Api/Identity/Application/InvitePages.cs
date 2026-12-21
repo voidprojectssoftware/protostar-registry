@@ -16,12 +16,12 @@ public static class InvitePages
     /// <param name="context">The request.</param>
     /// <param name="antiforgery">Makes the forms' token.</param>
     /// <param name="account">The administrator.</param>
-    /// <param name="inviteOnly">Whether joining this registry needs an invite.</param>
+    /// <param name="settings">Who may join without an invite.</param>
     /// <param name="invites">What <see cref="InviteService.ListAsync"/> gave them.</param>
     /// <param name="made">An invite made just now, with its link, which is shown this once; <c>null</c> for none.</param>
     /// <param name="notice">What just happened, or <c>null</c>.</param>
     public static IResult List(
-        HttpContext context, IAntiforgery antiforgery, BrowserAccount account, bool inviteOnly, IReadOnlyList<InviteView> invites,
+        HttpContext context, IAntiforgery antiforgery, BrowserAccount account, SignInSettings settings, IReadOnlyList<InviteView> invites,
         (string Link, DateTimeOffset ExpiresAt, bool ForAdministrator)? made = null, string? notice = null)
     {
         var tokens = antiforgery.GetAndStoreTokens(context);
@@ -69,9 +69,11 @@ public static class InvitePages
 
         return Render(context, "Invites", $"""
             <h1>Invites</h1>
-            <p>You are signed in as <strong>{H(account.Login)}</strong>, an administrator. {(inviteOnly
+            <p>You are signed in as <strong>{H(account.Login)}</strong>, an administrator. {(settings.InviteOnly
                 ? "A new person needs an invite to join this registry."
-                : "Anyone with a GitHub account can join this registry, so only a new administrator needs an invite.")}</p>
+                : settings.Passkeys is not null
+                    ? "Anyone with a GitHub account can join this registry. Joining with a passkey, or as an administrator, needs an invite."
+                    : "Anyone with a GitHub account can join this registry, so only a new administrator needs an invite.")}</p>
             {(notice is null ? "" : $"<p class=\"notice\" role=\"status\">{H(notice)}</p>")}
             {link}
             <h2>Invite someone</h2>

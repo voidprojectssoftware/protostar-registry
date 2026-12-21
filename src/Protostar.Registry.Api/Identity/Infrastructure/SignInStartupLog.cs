@@ -21,6 +21,8 @@ internal sealed class SignInStartupLog : IHostedService
         var offered = string.Join(", ", _providers.All.Select(p => p.Hint));
         if (_settings.InviteOnly)
             _logger.SignInOfferedByInvite(offered, AccountCommands.CreateInvite);
+        else if (_settings.Passkeys is not null)
+            _logger.SignInOfferedOpenToGitHub(offered, AccountCommands.CreateInvite);
         else
             _logger.SignInOffered(offered);
         // Development signs in without GitHub, so there it is a normal way to run.

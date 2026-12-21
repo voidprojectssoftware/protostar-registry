@@ -16,6 +16,10 @@ internal static partial class IdentityLog
         "Administrators make them at /invites. The command `{Command} --admin` makes one for the first administrator.")]
     public static partial void SignInOfferedByInvite(this ILogger logger, string providers, string command);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Sign-in offers {Providers}. Registration is open to GitHub: any GitHub account may join. " +
+        "Joining with a passkey needs an invite, which administrators make at /invites. The command `{Command} --admin` makes one for the first administrator.")]
+    public static partial void SignInOfferedOpenToGitHub(this ILogger logger, string providers, string command);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Nobody can sign in: GitHub is the only sign-in this registry offers, and it needs {Settings}.")]
     public static partial void NobodyCanSignIn(this ILogger logger, string settings);
 
@@ -38,4 +42,19 @@ internal static partial class IdentityLog
     [LoggerMessage(Level = LogLevel.Warning, Message = "Access tokens made without {Settings} are refused, because a sign-in key is set. " +
         "Whoever has one from before then makes a new one. Browsers signed in before then sign in again.")]
     public static partial void SignInKeySet(this ILogger logger, string settings);
+
+    /// <remarks>Not a fault: an answer from another registry or site, a ceremony that took too long or was used, or a passkey this registry does not know.</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "A passkey sign-in signed nobody in: {Refusal}.")]
+    public static partial void PasskeySignInRefused(this ILogger logger, PasskeyRefusal refusal);
+
+    /// <remarks>
+    /// The answer named a passkey this registry has, for that account, and did not verify: an answer made for another address or ceremony, a
+    /// signature that does not match, or a signature counter that did not go up, which can mean the passkey was copied. Ids only.
+    /// </remarks>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A sign-in with the passkey {PasskeyId} of the account {AccountId} did not verify, so nobody was signed in.")]
+    public static partial void PasskeyAnswerNotVerified(this ILogger logger, Guid accountId, Guid passkeyId);
+
+    /// <remarks>Without the name or the invite: nothing is kept about someone who was given no account.</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Joining with a passkey made no account: {Refusal}.")]
+    public static partial void PasskeyJoinRefused(this ILogger logger, string refusal);
 }

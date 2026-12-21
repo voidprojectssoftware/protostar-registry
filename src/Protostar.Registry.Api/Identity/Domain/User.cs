@@ -2,8 +2,9 @@ namespace Protostar.Registry.Api.Identity;
 
 /// <summary>A registry account. Everything a person keeps in the registry belongs to its <see cref="Id"/>, which never changes.</summary>
 /// <remarks>
-/// GitHub is one way into an account, not what it is (ADR 0017 section 5): an account may have no GitHub id at all. Today every
-/// account is made by its first GitHub sign-in (or the Development one, which stands in for it), so every one has one.
+/// GitHub is one way into an account, not what it is (ADR 0017 section 5): an account may have no GitHub id at all. An account is made
+/// by its first GitHub sign-in (or the Development one, which stands in for it), or by joining with a passkey, which gives it a name its owner
+/// chose (<see cref="ChosenName"/>) and no GitHub id.
 /// </remarks>
 public sealed class User
 {
@@ -27,6 +28,10 @@ public sealed class User
     /// <summary>The name the account is known by. For an account GitHub made, its GitHub login, refreshed on each sign-in.</summary>
     public string Login { get; private set; } = default!;
 
+    /// <summary>The name its owner chose, in small letters (<see cref="AccountName.Key"/>), or <c>null</c> for an account GitHub named.</summary>
+    /// <remarks>No two accounts have the same one. A GitHub login is not checked against it: GitHub decides those, and they change.</remarks>
+    public string? ChosenName { get; private set; }
+
     /// <summary>The user's display name, if any.</summary>
     public string? Name { get; private set; }
 
@@ -48,6 +53,12 @@ public sealed class User
         user.RefreshFromGitHub(profile);
         return user;
     }
+
+    /// <summary>A new account without GitHub, named <paramref name="name"/> by its owner.</summary>
+    /// <param name="id">Its id, chosen as its first passkey's ceremony began, because the passkey holds it (<see cref="PasskeyHandle"/>).</param>
+    /// <param name="name">The name its owner chose.</param>
+    /// <param name="now">When it was made.</param>
+    public static User Named(Guid id, AccountName name, DateTimeOffset now) => new() { Id = id, Login = name.Value, ChosenName = name.Key, CreatedAt = now };
 
     /// <summary>Lets the person invite others.</summary>
     public void MakeAdministrator() => IsAdministrator = true;

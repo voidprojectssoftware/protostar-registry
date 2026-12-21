@@ -64,8 +64,8 @@ public static class JoinPages
             : "";
         return Render(context, "You have an account", $"""
             <h1>You have an account</h1>
-            <p>You are signed in to this registry as <strong>{H(account.Login)}</strong>. If you had an account before, your invite was not
-            used, and someone else can still join with it.</p>
+            <p>You are signed in to this registry as <strong>{H(account.Login)}</strong>. If you came with an invite and signed in with a GitHub
+            account that was here before, your invite was not used, and someone else can still join with it.</p>
             <h2>Connect the protostar CLI</h2>
             <p>On a computer with the CLI, run:</p>
             <p><code>protostar auth login --registry {H(origin)}</code></p>

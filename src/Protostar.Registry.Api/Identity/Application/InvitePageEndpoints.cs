@@ -60,7 +60,7 @@ public static class InvitePageEndpoints
         }
 
         return await invites.ListAsync(CallerOf(account), cancellationToken) is { } list
-            ? InvitePages.List(context, antiforgery, account, settings.InviteOnly, list, notice: revoked switch
+            ? InvitePages.List(context, antiforgery, account, settings, list, notice: revoked switch
             {
                 true => "Revoked. Nobody can join with that invite.",
                 false => "That invite could not be revoked: it had already been used or revoked.",
@@ -81,7 +81,7 @@ public static class InvitePageEndpoints
             return InvitePages.NotAnAdministrator(context);
 
         var link = InviteLink.Of(new Uri($"{context.Request.Scheme}://{context.Request.Host}"), made.Code);
-        return InvitePages.List(context, antiforgery, account, settings.InviteOnly, list, (link, made.Invite.ExpiresAt, made.Invite.ForAdministrator));
+        return InvitePages.List(context, antiforgery, account, settings, list, (link, made.Invite.ExpiresAt, made.Invite.ForAdministrator));
     }
 
     private static async Task<IResult> RevokeAsync(

@@ -17,11 +17,13 @@ public sealed class AuthProviders
 {
     private static readonly AuthProvider GitHub = new(AuthEndpoints.GitHubScheme, "GitHub", SignInSettings.GitHub);
 
+    private static readonly AuthProvider Passkey = new(PasskeySignInHandler.SchemeName, "a passkey", SignInSettings.Passkey);
+
     private static readonly AuthProvider DevelopmentLocal =
         new(DevelopmentSignInHandler.SchemeName, "Local dev user (Development only)", "dev");
 
     // What SignIn__Providers can name.
-    private static readonly AuthProvider[] Configurable = [GitHub];
+    private static readonly AuthProvider[] Configurable = [GitHub, Passkey];
 
     private AuthProviders(IReadOnlyList<AuthProvider> all) => All = all;
 
@@ -39,6 +41,9 @@ public sealed class AuthProviders
 
     /// <summary>Whether the <see cref="DevelopmentSignInHandler"/> provider (hint <c>dev</c>) is offered.</summary>
     public bool OffersDevelopmentSignIn => All.Contains(DevelopmentLocal);
+
+    /// <summary>Whether passkeys are offered.</summary>
+    public bool OffersPasskeys => All.Contains(Passkey);
 
     /// <summary>The provider to send a browser to without showing the chooser: the only one offered, or <see langword="null"/> when there is a choice.</summary>
     public AuthProvider? Sole => All.Count == 1 ? All[0] : null;

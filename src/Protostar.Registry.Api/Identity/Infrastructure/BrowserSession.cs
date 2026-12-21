@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 
 namespace Protostar.Registry.Api.Identity;
@@ -56,6 +57,18 @@ public static class BrowserSession
             }
         };
     }
+
+    /// <summary>Signs the browser in to <paramref name="account"/>, after a way in that names the account itself: a passkey.</summary>
+    /// <remarks>
+    /// The cookie names the account and its name, and has no <see cref="ClaimTypes.NameIdentifier"/>, which the release before reads as a
+    /// GitHub id (<see cref="BrowserSignIn"/>): an instance of that release, still serving during a deploy, fails that request and makes no
+    /// account from it.
+    /// <see cref="Configure"/> adds the session id.
+    /// </remarks>
+    public static Task SignInAsync(HttpContext context, User account) => context.SignInAsync(
+        CookieAuthenticationDefaults.AuthenticationScheme,
+        new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(BrowserSignIn.AccountClaim, account.Id.ToString()), new Claim(ClaimTypes.Name, account.Login)], PasskeySignInHandler.SchemeName)));
 
     /// <summary>The session id of the browser's sign-in, or <c>null</c> when it is not signed in or signed in before session ids.</summary>
     public static string? Of(ClaimsPrincipal user) =>
