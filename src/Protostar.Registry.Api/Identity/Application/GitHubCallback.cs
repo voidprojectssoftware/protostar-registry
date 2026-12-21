@@ -44,6 +44,10 @@ public static class GitHubCallback
 
         options.Events.OnRemoteFailure = context =>
         {
+            // The registry could not read its keys, so nothing is known about this sign-in. The handler throws and StartupGate answers.
+            if (context.HttpContext.Features.Get<StartupRefusal>() is not null)
+                return Task.CompletedTask;
+
             // The handler leaves the state out when what failed was its call to GitHub.
             var state = context.Properties ?? options.StateDataFormat.Unprotect(context.Request.Query["state"]);
             if (state is null)

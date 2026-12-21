@@ -173,6 +173,8 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
         await SendAsync("GET", "/login", cookie: _cookie);
         await SendAsync("GET", CliSignIn);
         await SendAsync("GET", CliSignIn, cookie: _cookie);
+        // A callback whose sealed state names a key: it cannot be opened without reading the keys, as a cookie cannot.
+        await SendAsync("GET", "/signin-github?code=none&state=" + ForgedCookie().Split('=', 2)[1]);
         await SendAsync("POST", "/connect/token", body: new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["grant_type"] = "authorization_code", ["client_id"] = "protostar-cli", ["code"] = "none", ["redirect_uri"] = "http://127.0.0.1/callback", ["code_verifier"] = new string('a', 43),
