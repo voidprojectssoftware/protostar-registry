@@ -165,7 +165,7 @@ public static class Extensions
     /// <remarks>
     /// After <see cref="AddOpenTelemetryExporters{TBuilder}"/>, so the flushing processor comes after the exporters' and a request's
     /// server span is in the batch before it is flushed. Refused at startup when <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> is not on
-    /// loopback: a flush per request is for a collector next to the process (the Lambda extension), never one across the internet.
+    /// loopback: a flush per request is for a collector next to the process (such as a forwarder in the Lambda image), never one across the internet.
     /// </remarks>
     private static TBuilder AddRequestTelemetryFlush<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {
@@ -175,7 +175,7 @@ public static class Extensions
         if (!string.IsNullOrWhiteSpace(endpoint) && !RequestTelemetryFlush.IsLoopback(endpoint))
             throw new InvalidOperationException(
                 $"{RequestTelemetryFlush.Setting} flushes at the end of every request, so it needs a collector on loopback " +
-                "(such as the Lambda extension); OTEL_EXPORTER_OTLP_ENDPOINT is not on this machine.");
+                "(such as a forwarder in the same Lambda image); OTEL_EXPORTER_OTLP_ENDPOINT is not on this machine.");
 
         builder.Services.AddSingleton<RequestTelemetryFlush>();
         builder.Services.ConfigureOpenTelemetryTracerProvider((services, tracing) =>

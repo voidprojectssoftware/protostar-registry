@@ -61,10 +61,11 @@ Compaction__Enabled=false
 Reprocessing__Enabled=false
 ObjectStore__OrphanSweepEnabled=false
 
-# Telemetry, to a collector in the same image
+# Telemetry, to a forwarder in the same image
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 Telemetry__FlushEachRequest=true
+Telemetry__FlushTimeout=00:00:00.2
 TelemetryRelay__Mode=inline
 ```
 
@@ -276,19 +277,32 @@ references no session content but the bucket holds some ([why](./production.md#o
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 Telemetry__FlushEachRequest=true
+Telemetry__FlushTimeout=00:00:00.2
 TelemetryRelay__Mode=inline
 ```
 
 - **`Telemetry__FlushEachRequest=true`** flushes the registry's spans, logs and metrics once each response has
-  completed, instead of in batches every few seconds that a frozen instance never sends. It needs a collector on
-  loopback, such as the OpenTelemetry Lambda extension in the same image: the registry refuses to start with it on and
-  an `OTEL_EXPORTER_OTLP_ENDPOINT` that is not `localhost`, `127.0.0.0/8` or `::1`. Each provider's flush waits at
-  most `Telemetry__FlushTimeout` (default `00:00:05`). Off everywhere else.
+  completed, instead of in batches every few seconds that a frozen instance never sends. It needs an OTLP endpoint on
+  loopback, such as a small forwarder in the same image: the registry refuses to start with it on and
+  an `OTEL_EXPORTER_OTLP_ENDPOINT` that is not `localhost`, `127.0.0.0/8` or `::1`. Off everywhere else.
+- **`Telemetry__FlushTimeout=00:00:00.2`** is how long the flush after a request waits for the traces and for the logs. The
+  default is 5 seconds, which is too long here: OpenTelemetry's .NET library sometimes misses that a flush has finished and
+  waits a second before it looks again, and Lambda bills that second. Reaching the timeout does not cancel an export
+  that is under way. It does not bound the metrics: a forwarder that accepts and never answers holds them for
+  `OTEL_EXPORTER_OTLP_TIMEOUT`, 10 seconds by default.
 - **`TelemetryRelay__Mode=inline`** forwards a CLI's relayed telemetry within its request (at most
   `TelemetryRelay__ForwardTimeout` later) instead of queuing it for a background forwarder that a frozen instance never
   runs.
 - **`OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`** (or `http/json`): the relay is only offered over HTTP, and the .NET
   default is `grpc`.
+
+**The scheduled tasks export too.** `migrate`, `compact-sessions`, `sweep-orphan-blobs`, `reparse-sessions` and
+`adopt-object-store` each send one trace, their log lines and metrics before they exit, whether they succeeded or not, when
+`OTEL_EXPORTER_OTLP_ENDPOINT` is set. The endpoint must be one the task can reach: with the function's `localhost:4318`, the
+forwarder has to run in the task as well. With `Telemetry__FlushEachRequest=true` a task refuses an endpoint that is not on
+loopback, as the function does, so leave that setting out of a task that sends elsewhere. A command's flush has its own limit,
+`Telemetry__CommandFlushTimeout`, and ignores `Telemetry__FlushTimeout`. See
+[Operator commands](./production.md#operator-commands).
 
 The relay's per-caller rate limit (`TelemetryRelay__RequestsPerMinute`) is counted per instance, and Lambda runs one
 request per instance, so it no longer bounds a caller; the function's reserved concurrency does. See

@@ -183,7 +183,8 @@ Every action is one trace, from the CLI through the registry (ADR 0011, epic pro
   with `using var activity = ProtostarTelemetry.StartService<TheService>();`, which names the span
   `{Service}.{Method}` without `Async`. It sets `protostar.resource.kind` and the ids and names it has, and
   `protostar.outcome` before it returns. Domain event handlers (`{Handler}.Handle`) and background passes
-  (`{Service}.Pass`) start their own. Never put a name, id or path in a span name; those are attributes.
+  (`{Service}.Pass`) start their own. An operator command runs through `OperatorCommand.RunAsync` in `Program.cs`, which
+  starts its root span and exports before the process ends. Never put a name, id or path in a span name; those are attributes.
 - **Attributes come from `ProtostarAttributes` or a semantic convention.** Names, ids, versions, counts, sizes,
   durations and outcomes only. Never file contents, transcript, memory or search text, skill or agent bodies,
   configuration values, tokens, secrets, authorization headers, git remote URLs (record `protostar.remote.host`), or
