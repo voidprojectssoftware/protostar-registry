@@ -127,8 +127,8 @@ Feature: Someone with an invite joins with a passkey, and only that passkey sign
       Examples:
         | name       | says                                         |
         | cAROL      | Another account here has that name           |
-        | carol-     | Use 1 to 39 letters A to Z and digits       |
-        | Ϲarol      | Use 1 to 39 letters A to Z and digits       |
+        | carol-     | That name cannot be used here               |
+        | Ϲarol      | That name cannot be used here               |
 
   Rule: a registry that does not offer passkeys is as it was
 

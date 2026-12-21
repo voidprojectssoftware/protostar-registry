@@ -103,7 +103,8 @@ public static class PasskeyEndpoints
             ({ } code, { } ok, null) => PasskeyPages.Create(context, providers, settings.Passkeys!, code.Value, ok.Value, returnUrl),
             ({ } code, _, JoinRefusal.NameTaken) => PasskeyPages.ChooseName(context, code.Value, returnUrl, name,
                 "Another account here has that name. Choose another."),
-            ({ } code, _, _) => PasskeyPages.ChooseName(context, code.Value, returnUrl, name, AccountName.Rules),
+            ({ } code, _, _) => PasskeyPages.ChooseName(context, code.Value, returnUrl, name,
+                "That name cannot be used here. Check it against the rule under it."),
             _ => JoinPages.Join(context, providers, returnUrl, typed, refusal),
         };
     }
