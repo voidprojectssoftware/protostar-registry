@@ -107,6 +107,9 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
             ["OpenIddict:SigningCertificate:Password"] = certificates.Password,
             ["OpenIddict:EncryptionCertificate:Path"] = certificates.EncryptionPath,
             ["OpenIddict:EncryptionCertificate:Password"] = certificates.Password,
+            // A GitHub app, as every deployment has. Its secret is never sent anywhere: GitHub's side is replaced in this suite.
+            ["GitHub:ClientId"] = "acceptance-client",
+            ["GitHub:ClientSecret"] = "acceptance-secret",
             ["Logging:LogLevel:Default"] = "Warning",
             // TestServer has no request body size feature, so every upload would warn that its limit was not applied.
             ["Logging:LogLevel:Microsoft.AspNetCore.Routing.EndpointRoutingMiddleware"] = "Error",

@@ -38,7 +38,7 @@ public static class ConsentPageEndpoints
     }
 
     private static async Task<IResult> ShowAsync(
-        HttpContext context, AuthProviders providers, ClientConsentService service, IAntiforgery antiforgery, bool? revoked, CancellationToken cancellationToken)
+        HttpContext context, AuthProviders providers, AccountService accounts, ClientConsentService service, IAntiforgery antiforgery, bool? revoked, CancellationToken cancellationToken)
     {
         var browser = await context.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         if (!browser.Succeeded || BrowserSession.Of(browser.Principal) is null)
@@ -49,7 +49,7 @@ public static class ConsentPageEndpoints
         }
 
         var login = browser.Principal.FindFirstValue(ClaimTypes.Name) ?? "";
-        var consents = await CallerOf(browser.Principal, service, cancellationToken) is { } caller
+        var consents = await CallerOf(browser.Principal, accounts, cancellationToken) is { } caller
             ? await service.ListAsync(caller, cancellationToken)
             : [];
         return ConsentPages.List(context, antiforgery, login, consents, revoked == true ? "Revoked. That client is signed out." : null);
@@ -57,20 +57,20 @@ public static class ConsentPageEndpoints
 
     private static async Task<IResult> RevokeAsync(
         [Description("The client's id, as the page shows it.")] string id,
-        HttpContext context, ClientConsentService service, IAntiforgery antiforgery, CancellationToken cancellationToken)
+        HttpContext context, AccountService accounts, ClientConsentService service, IAntiforgery antiforgery, CancellationToken cancellationToken)
     {
         var browser = await context.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         if (!browser.Succeeded || BrowserSession.Of(browser.Principal) is null || !await antiforgery.IsRequestValidAsync(context) ||
-            await CallerOf(browser.Principal, service, cancellationToken) is not { } caller)
+            await CallerOf(browser.Principal, accounts, cancellationToken) is not { } caller)
             return ConsentPages.Expired(context);
 
         await service.RevokeAsync(caller, id, cancellationToken);
         return Results.Redirect($"{Path}?revoked=true");
     }
 
-    // The browser's sign-in carries the GitHub identity, not the registry user; the user is the one that identity signed in as.
-    private static async Task<RegistryCaller?> CallerOf(ClaimsPrincipal browser, ClientConsentService service, CancellationToken cancellationToken) =>
-        browser.FindFirstValue(ClaimTypes.NameIdentifier) is { } gitHubId && await service.UserForBrowserAsync(gitHubId, cancellationToken) is { } userId
+    // Null when the browser signed in on an earlier release and then never got as far as having an account made.
+    private static async Task<RegistryCaller?> CallerOf(ClaimsPrincipal browser, AccountService accounts, CancellationToken cancellationToken) =>
+        await accounts.FindIdAsync(BrowserSignIn.From(browser), cancellationToken) is { } userId
             ? new RegistryCaller(userId, null, ReadOnly: false, AccessTokenId: null)
             : null;
 }

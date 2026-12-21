@@ -19,15 +19,13 @@ public sealed class ClientConsentService
     private readonly IOpenIddictApplicationManager _applications;
     private readonly IOpenIddictAuthorizationManager _authorizations;
     private readonly IOpenIddictTokenManager _tokens;
-    private readonly RegistryDbContext _db;
 
     public ClientConsentService(
-        IOpenIddictApplicationManager applications, IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, RegistryDbContext db)
+        IOpenIddictApplicationManager applications, IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens)
     {
         _applications = applications;
         _authorizations = authorizations;
         _tokens = tokens;
-        _db = db;
     }
 
     /// <summary>The client a sign-in names, as the consent page shows it; <c>null</c> for a seeded client, which needs no consent.</summary>
@@ -203,27 +201,6 @@ public sealed class ClientConsentService
         }
 
         return revoked;
-    }
-
-    /// <summary>The registry user a browser signed in as, by the GitHub id its sign-in carries; <c>null</c> before their first sign-in to a client.</summary>
-    public async Task<Guid?> UserForBrowserAsync(string gitHubId, CancellationToken cancellationToken)
-    {
-        using var activity = ProtostarTelemetry.StartService<ClientConsentService>();
-        activity.Resource(ProtostarAttributes.ResourceKinds.ClientConsent);
-        try
-        {
-            var userId = await _db.Users.Where(u => u.GitHubId == gitHubId).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(cancellationToken);
-            if (userId is { } known)
-                activity.Owner(known).Outcome(ProtostarOutcome.Ok);
-            else
-                activity.Outcome(ProtostarOutcome.Skipped);
-            return userId;
-        }
-        catch (Exception exception)
-        {
-            ProtostarTelemetry.RecordFailure(activity, exception);
-            throw;
-        }
     }
 
     private async Task<List<(string Id, IReadOnlyCollection<string> Scopes)>> ApprovedAsync(

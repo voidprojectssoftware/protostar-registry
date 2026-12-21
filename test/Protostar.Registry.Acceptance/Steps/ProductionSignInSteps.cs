@@ -3,6 +3,7 @@ using AspNet.Security.OAuth.GitHub;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Protostar.Registry.Acceptance.Support;
 using Protostar.Registry.Api.Identity;
@@ -19,8 +20,24 @@ public sealed class ProductionSignInSteps
 
     private readonly RegistryScenario _scenario;
     private HttpResponseMessage? _response;
+    private Exception? _startFailure;
 
     public ProductionSignInSteps(RegistryScenario scenario) => _scenario = scenario;
+
+    [Given("a registry started with the settings")]
+    public Task GivenARegistryWithSettings(DataTable settings) =>
+        _scenario.StartAsync(settings: settings.Rows.ToDictionary(row => row["setting"], row => row["value"]));
+
+    [When("a registry is started with {string} set to {string}")]
+    public async Task WhenARegistryIsStartedWith(string setting, string value) =>
+        _startFailure = await Record.ExceptionAsync(() => _scenario.StartAsync(settings: new Dictionary<string, string> { [setting] = value }));
+
+    [Then("it does not start, and says {string}")]
+    public void ThenItDoesNotStart(string message) => Assert.Contains(message, Assert.IsType<InvalidOperationException>(_startFailure).Message);
+
+    [Then("the registry has warned that nobody can sign in, naming {string}")]
+    public void ThenItHasWarned(string settings) => Assert.Contains(
+        _scenario.Factory.Logs.Entries, entry => entry.Level == LogLevel.Warning && entry.Message.Contains("Nobody can sign in") && entry.Message.Contains(settings));
 
     [When("a browser with no session starts the CLI's sign-in at the authorize endpoint")]
     public async Task WhenABrowserWithNoSessionStartsSignIn()
