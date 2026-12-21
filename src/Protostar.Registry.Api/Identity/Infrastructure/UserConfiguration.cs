@@ -12,5 +12,7 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
         // Unique among the accounts that have one: Postgres does not count two nulls as equal.
         builder.HasIndex(u => u.GitHubId).IsUnique();
         builder.Property(u => u.Login).IsRequired();
+        // A default in the database too: an instance of the release before inserts accounts without this column during a deploy.
+        builder.Property(u => u.IsAdministrator).HasDefaultValue(false);
     }
 }

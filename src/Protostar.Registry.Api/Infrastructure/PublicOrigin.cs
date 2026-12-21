@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Protostar.Registry.Api.Infrastructure;
 
 /// <summary>The one origin (<c>scheme://host[:port]</c>) the registry names itself by, when the <c>PublicOrigin</c> setting gives it.</summary>
@@ -28,6 +30,16 @@ public static class PublicOrigin
         if (string.IsNullOrEmpty(text))
             return null;
 
+        return TryParse(text, out var origin)
+            ? origin
+            : throw new InvalidOperationException(
+                $"{Key} has '{text}', which is not an origin. Give the scheme, host and optional port only, such as https://registry.example.com.");
+    }
+
+    /// <summary>Reads a bare <c>http</c> or <c>https</c> origin: a scheme, a host and an optional port.</summary>
+    public static bool TryParse(string text, [NotNullWhen(true)] out Uri? origin)
+    {
+        origin = null;
         if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) ||
             uri.Scheme is not ("https" or "http") ||
             uri.UserInfo.Length > 0 ||
@@ -36,11 +48,11 @@ public static class PublicOrigin
             uri.Fragment.Length > 0 ||
             text.EndsWith('?') || text.EndsWith('#'))
         {
-            throw new InvalidOperationException(
-                $"{Key} has '{text}', which is not an origin. Give the scheme, host and optional port only, such as https://registry.example.com.");
+            return false;
         }
 
-        return new Uri(uri.GetLeftPart(UriPartial.Authority), UriKind.Absolute);
+        origin = new Uri(uri.GetLeftPart(UriPartial.Authority), UriKind.Absolute);
+        return true;
     }
 
     /// <summary>The host the origin's requests carry: the host, and the port only when it is not the scheme's default.</summary>

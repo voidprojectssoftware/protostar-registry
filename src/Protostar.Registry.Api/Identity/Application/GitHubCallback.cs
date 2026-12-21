@@ -17,6 +17,11 @@ namespace Protostar.Registry.Api.Identity;
 /// does so for a sign-in this browser did not begin too: the link does nothing that opening the authorize request itself would not.
 /// </para>
 /// <para>
+/// A sign-in that carries an invite (<see cref="JoinRefusals.InviteItem"/>) goes on with it, in a form, so that its code is in no address. Not
+/// when this browser did not begin the sign-in or has finished it: a callback's address is in access logs, and whoever reads one there must not
+/// get the invite out of it.
+/// </para>
+/// <para>
 /// Nothing from the callback's query string and no exception message is on the page. The log gets GitHub's error code only when it is
 /// one GitHub documents, and the exception only when it is not made of the query string, which can hold anything.
 /// </para>
@@ -58,7 +63,8 @@ public static class GitHubCallback
             if (context.Failure?.Message == NotThisBrowsers)
                 return AnswerAsync(context, "not-this-browsers", StatusCodes.Status400BadRequest, state,
                     "This sign-in cannot be finished",
-                    "It took too long, was already used, or was started in another browser.");
+                    "It took too long, was already used, or was started in another browser.",
+                    joinAgain: state.Items.Remove(JoinRefusals.InviteItem));
 
             // With an error in the address, the exception's message is that error, its description and its address: text anyone who
             // starts a sign-in can write. Without one, the exception is about the registry's own call to GitHub, and says what went wrong.
@@ -73,7 +79,8 @@ public static class GitHubCallback
     }
 
     private static async Task AnswerAsync(
-        HandleRequestContext<RemoteAuthenticationOptions> context, string reason, int status, AuthenticationProperties? state, string title, string explanation)
+        HandleRequestContext<RemoteAuthenticationOptions> context, string reason, int status, AuthenticationProperties? state, string title, string explanation,
+        bool joinAgain = false)
     {
         Activity.Current?.Refused($"github-callback-{reason}");
         if (status < StatusCodes.Status500InternalServerError)
@@ -86,13 +93,19 @@ public static class GitHubCallback
         }
         else
         {
-            var returnUrl = Uri.EscapeDataString(LoginPageEndpoints.LocalReturnUrl(state.RedirectUri));
-            var otherWays = context.HttpContext.RequestServices.GetRequiredService<AuthProviders>().Sole is null
+            var providers = context.HttpContext.RequestServices.GetRequiredService<AuthProviders>();
+            var goOn = LoginPageEndpoints.LocalReturnUrl(state.RedirectUri);
+            var returnUrl = Uri.EscapeDataString(goOn);
+            var otherWays = providers.Sole is null
                 ? $"<a class=\"provider\" href=\"{H($"/login?returnUrl={returnUrl}")}\">Choose another way to sign in</a>"
                 : "";
+            var again = joinAgain
+                ? $"<a class=\"provider\" href=\"{H($"{JoinPageEndpoints.Path}?returnUrl={returnUrl}")}\">Use your invite again</a>"
+                : state.Items.TryGetValue(JoinRefusals.InviteItem, out var invite) && invite is not null
+                    ? JoinPages.TryAgainForm(providers, invite, goOn)
+                    : $"<a class=\"provider\" href=\"{H($"/login/challenge?provider={SignInSettings.GitHub}&returnUrl={returnUrl}")}\">Try again with GitHub</a>{otherWays}";
             next = $"""
-                <a class="provider" href="{H($"/login/challenge?provider={SignInSettings.GitHub}&returnUrl={returnUrl}")}">Try again with GitHub</a>
-                {otherWays}
+                {again}
                 <p class="note">Trying again goes on with what you were signing in to. If an app or a terminal has stopped waiting, start again there.</p>
                 """;
         }

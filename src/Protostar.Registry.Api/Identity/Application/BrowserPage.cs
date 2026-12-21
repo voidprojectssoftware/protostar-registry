@@ -13,7 +13,8 @@ namespace Protostar.Registry.Api.Identity;
 /// A page gives <see cref="Render"/> a title and a body. <see cref="Policy"/> refuses anything inline, so a body has no
 /// <c>style</c> attribute, no <c>style</c> or <c>script</c> element with content, and no event handler attribute. Styles go in
 /// <c>Identity/Assets/pages.css</c>. A page that needs a script gets it as a file: put it in <c>Identity/Assets</c>, name it in
-/// <see cref="Assets"/>, and have the body load it with <c>&lt;script src="/assets/NAME" defer&gt;&lt;/script&gt;</c>.
+/// <see cref="Assets"/>, and have the body load it with <c>&lt;script src="/assets/NAME" defer&gt;&lt;/script&gt;</c>. Every page works
+/// without its script, or says what does.
 /// </para>
 /// <para>
 /// The policy deliberately has no <c>form-action</c>: approving a client, and later a sign-in that ends in a form, redirects to
@@ -27,10 +28,11 @@ public static class BrowserPage
         "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
     // The files the pages load, embedded from Identity/Assets, with their media types.
-    private static readonly (string Name, string MediaType)[] Assets = [("pages.css", MediaTypeNames.Text.Css)];
+    private static readonly (string Name, string MediaType)[] Assets = [("pages.css", MediaTypeNames.Text.Css), ("pages.js", MediaTypeNames.Text.JavaScript)];
 
     // Where a browser can be shown something that Render did not make: OpenIddict's plain-text refusals, and empty answers.
-    private static readonly PathString[] Paths = ["/connect/authorize", "/connect/logout", "/login", ConsentPageEndpoints.Path, GitHubCallback.Path];
+    private static readonly PathString[] Paths =
+        ["/connect/authorize", "/connect/logout", "/login", ConsentPageEndpoints.Path, GitHubCallback.Path, JoinPageEndpoints.Path, InvitePageEndpoints.Path];
 
     /// <summary>Puts the pages' headers on everything the sign-in addresses answer, whoever answers it.</summary>
     /// <remarks>Goes before authentication, which answers OpenIddict's refusals and the GitHub callback itself.</remarks>
@@ -82,6 +84,9 @@ public static class BrowserPage
             </html>
             """, "text/html; charset=utf-8", statusCode: status);
     }
+
+    /// <summary>The element that loads the pages' script, <c>Identity/Assets/pages.js</c>, for the end of a body that needs it.</summary>
+    public const string Script = "<script src=\"/assets/pages.js\" defer></script>";
 
     /// <summary>Encodes <paramref name="text"/> for an element's content or a quoted attribute.</summary>
     public static string H(string? text) => HtmlEncoder.Default.Encode(text ?? "");

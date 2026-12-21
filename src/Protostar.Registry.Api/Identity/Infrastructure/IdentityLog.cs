@@ -8,8 +8,13 @@ internal static partial class IdentityLog
     [LoggerMessage(Level = LogLevel.Information, Message = "Fetching the client metadata document {ClientId} failed.")]
     public static partial void ClientMetadataDocumentNotFetched(this ILogger logger, Exception exception, Uri clientId);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Sign-in offers {Providers}. Registration is {Registration}: any account these providers sign in may join.")]
-    public static partial void SignInOffered(this ILogger logger, string providers, string registration);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Sign-in offers {Providers}. Registration is open: any account these providers sign in may join.")]
+    public static partial void SignInOffered(this ILogger logger, string providers);
+
+    /// <remarks>Said at every start, and not only while there is no account, because looking would open a database connection.</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Sign-in offers {Providers}. Registration is invite: a new account needs an invite. " +
+        "Administrators make them at /invites. The command `{Command} --admin` makes one for the first administrator.")]
+    public static partial void SignInOfferedByInvite(this ILogger logger, string providers, string command);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Nobody can sign in: GitHub is the only sign-in this registry offers, and it needs {Settings}.")]
     public static partial void NobodyCanSignIn(this ILogger logger, string settings);
@@ -21,6 +26,10 @@ internal static partial class IdentityLog
     /// <remarks>Not a fault: the person cancelled, or the address was opened without a sign-in it belongs to.</remarks>
     [LoggerMessage(Level = LogLevel.Information, Message = "A browser came back from GitHub without a sign-in to finish: {Reason}.")]
     public static partial void GitHubSignInNotCompleted(this ILogger logger, string reason);
+
+    /// <remarks>Without the GitHub account's name: nothing is stored about someone who was given no account.</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Someone signed in who has no account and was given none: {Refusal}.")]
+    public static partial void SignInGivenNoAccount(this ILogger logger, JoinRefusal refusal);
 
     /// <remarks>
     /// A warning because it is the only notice an operator gets who turned the key on for a registry with users: which tokens have no

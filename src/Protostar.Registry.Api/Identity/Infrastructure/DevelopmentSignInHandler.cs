@@ -85,7 +85,11 @@ public sealed partial class DevelopmentSignInHandler : AuthenticationHandler<Aut
         }
 
         var identity = new ClaimsIdentity(ClaimsFor(user), SchemeName);
-        await Context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+        // As GitHub's state does, so joining with an invite works, and is refused, the same way.
+        var signIn = new AuthenticationProperties { RedirectUri = properties.RedirectUri };
+        if (properties.Items.TryGetValue(JoinRefusals.InviteItem, out var invite))
+            signIn.Items[JoinRefusals.InviteItem] = invite;
+        await Context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity), signIn);
         Context.Response.Redirect(LoginPageEndpoints.LocalReturnUrl(properties.RedirectUri));
     }
 

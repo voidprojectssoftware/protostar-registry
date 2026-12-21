@@ -37,10 +37,11 @@ var migrationModeRead = SchemaMigration.TryReadMode(builder.Configuration, out v
 // always checks for itself. A command missing from this list would be gated too, never unchecked.
 var checksOnFirstUse = StartupGate.ChecksOnFirstUse(builder.Configuration) && args is not
     ["migrate" or "sweep-orphan-blobs" or "reparse-sessions" or "reindex-search" or "compact-sessions"
-        or ObjectStoreOwnership.AdoptCommand or ObjectStoreOwnership.AdoptFolderCommand, ..];
+        or ObjectStoreOwnership.AdoptCommand or ObjectStoreOwnership.AdoptFolderCommand
+        or AccountCommands.CreateInvite or AccountCommands.MakeAdmin, ..];
 
-// `migrate --script` writes SQL to stdout, so the migrate commands keep every log line on stderr.
-if (args is ["migrate", ..])
+// `migrate --script` writes SQL to stdout and `create-invite` a link, so these commands keep every log line on stderr.
+if (args is ["migrate" or AccountCommands.CreateInvite or AccountCommands.MakeAdmin, ..])
     builder.Services.Configure<ConsoleLoggerOptions>(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 
 // Postgres + EF Core. Aspire injects the "registrydb" connection string. UseOpenIddict() adds
@@ -399,6 +400,11 @@ if (args is ["compact-sessions", ..])
     return result is { Failed: 0, Stopped: false } ? 0 : 1;
 }
 
+// Operator entry point: `create-invite [--admin] [--url ORIGIN]` prints an invite's link, which is how a registry that needs invites gets its
+// first administrator, and `make-admin ACCOUNT` makes someone who has an account one (AccountCommands, ADR 0017 section 3).
+if (args is [AccountCommands.CreateInvite or AccountCommands.MakeAdmin, ..])
+    return await AccountCommands.RunAsync(app.Services, migrationMode, args, Console.Out, Console.Error);
+
 // Before anything else, so a request that did not come through the front door costs nothing: no sign-in, no rate limit, no
 // body, no database connection (registry#268). Adds nothing unless OriginSecret is set.
 app.UseOriginSecret(originSecret);
@@ -417,6 +423,9 @@ app.UseMcpOriginCheck();
 
 // The browser pages' headers, also on what authentication answers itself: OpenIddict's refusals and the GitHub callback.
 app.UseBrowserPageHeaders();
+
+// Around authentication, where the GitHub callback signs in: someone without an account and an invite gets a page, not an account.
+app.UseJoinRefusals();
 
 app.UseAuthentication();
 app.UseStartupGateAfterAuthentication();
@@ -473,6 +482,8 @@ if (app.Environment.IsDevelopment())
 
 app.MapAuthEndpoints();
 app.MapLoginEndpoints();
+app.MapJoinPageEndpoints();
+app.MapInvitePageEndpoints();
 app.MapBrowserPageAssets();
 app.MapAccessTokenEndpoints();
 app.MapClientConsentEndpoints();

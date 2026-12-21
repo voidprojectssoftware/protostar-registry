@@ -32,6 +32,7 @@ public static class SignInRegistration
         services.AddSingleton(SignInKey.From(configuration)?.Tags ?? ProofTags.None);
         services.AddSingleton(providers);
         services.AddScoped<AccountService>();
+        services.AddScoped<InviteService>();
         services.AddHostedService<SignInStartupLog>();
 
         var authentication = services.AddAuthentication(options =>

@@ -20,7 +20,7 @@ public static class LoginPageEndpoints
 
         login.MapGet("", (
             [Description("Where to continue after sign-in. Must be a path on this registry; anything else falls back to `/`.")] string? returnUrl,
-            HttpContext context, AuthProviders providers) => Chooser(context, providers, LocalReturnUrl(returnUrl)))
+            HttpContext context, AuthProviders providers, SignInSettings settings) => Chooser(context, providers, settings, LocalReturnUrl(returnUrl)))
             .WithName("ShowSignInChooser")
             .WithSummary("Show the sign-in chooser")
             .WithDescription("An HTML page with one button per identity provider. The authorize endpoint sends a browser " +
@@ -76,7 +76,7 @@ public static class LoginPageEndpoints
             ? returnUrl
             : "/";
 
-    private static IResult Chooser(HttpContext context, AuthProviders providers, string returnUrl)
+    private static IResult Chooser(HttpContext context, AuthProviders providers, SignInSettings settings, string returnUrl)
     {
         var buttons = new StringBuilder();
         foreach (var provider in providers.All)
@@ -90,7 +90,11 @@ public static class LoginPageEndpoints
             ? "<p class=\"note\">Development: add <code>&amp;user=NAME</code> to the dev link to sign in as another dev user.</p>"
             : "";
 
-        return Render(context, "Sign in to protostar", $"<h1>protostar</h1><p>Choose how to sign in.</p>{buttons}{devNote}", centered: true);
+        var invite = settings.InviteOnly
+            ? $"<p class=\"note\">New here? <a href=\"{H($"{JoinPageEndpoints.Path}?returnUrl={Uri.EscapeDataString(returnUrl)}")}\">Join with an invite</a>.</p>"
+            : "";
+
+        return Render(context, "Sign in to protostar", $"<h1>protostar</h1><p>Choose how to sign in.</p>{buttons}{invite}{devNote}", centered: true);
     }
 
     // The answer to an address that names a way to sign in the registry does not have. Never what it named.

@@ -8,20 +8,20 @@ namespace Protostar.Registry.Api.Identity;
 /// that nobody can sign in, and works once the app is set.
 /// </para>
 /// <para>
-/// A value this release cannot honor stops startup rather than being ignored. An operator who lists <c>passkey</c>, or who lists
-/// <c>github</c> and expects ADR 0017's default of <c>invite</c>, would otherwise run a registry that anyone can join.
+/// Once <c>SignIn__Providers</c> is set, joining needs an invite unless <c>GitHub__Registration</c> says <c>open</c>. A value this release
+/// cannot honor, such as <c>passkey</c>, stops startup rather than being ignored.
 /// </para>
 /// </remarks>
 /// <param name="Providers">The hints of the providers to offer (<see cref="AuthProvider.Hint"/>), in the order the sign-in page shows them.</param>
 /// <param name="MissingGitHubSettings">The GitHub settings that are not set, without which a GitHub sign-in cannot succeed; empty when none is.</param>
-public sealed record SignInSettings(IReadOnlyList<string> Providers, IReadOnlyList<string> MissingGitHubSettings)
+/// <param name="InviteOnly">Whether a GitHub account that has no account here needs an <see cref="Invite"/> to get one. An account that exists never does.</param>
+public sealed record SignInSettings(IReadOnlyList<string> Providers, IReadOnlyList<string> MissingGitHubSettings, bool InviteOnly)
 {
     /// <summary>The hint of the GitHub provider.</summary>
     public const string GitHub = "github";
 
-    /// <summary>The value of <c>GitHub__Registration</c> that lets any GitHub account join, and the only one this release has.</summary>
-    public const string OpenRegistration = "open";
-
+    // The values of GitHub__Registration: any GitHub account may join, or only one with an invite.
+    private const string OpenRegistration = "open";
     private const string InviteRegistration = "invite";
 
     // Named by ADR 0017 and built by the stories after this one.
@@ -44,12 +44,9 @@ public sealed record SignInSettings(IReadOnlyList<string> Providers, IReadOnlyLi
         var registration = configuration["GitHub:Registration"]?.Trim().ToLowerInvariant();
         if (registration is not (null or "" or OpenRegistration or InviteRegistration))
             throw new InvalidOperationException($"GitHub__Registration has '{registration}'. It takes open or invite.");
-        if (registration == InviteRegistration)
-            throw new InvalidOperationException(
-                "GitHub__Registration=invite is not available in this release: it has no invites yet, so nobody could join. Set it to open, or wait for the release that adds them.");
 
         if (string.IsNullOrWhiteSpace(section.Value))
-            return new SignInSettings([GitHub], missing);
+            return new SignInSettings([GitHub], missing, InviteOnly: registration == InviteRegistration);
 
         var listed = section.Value.Split(',', StringSplitOptions.TrimEntries).Select(name => name.ToLowerInvariant()).ToList();
         foreach (var name in listed)
@@ -65,11 +62,7 @@ public sealed record SignInSettings(IReadOnlyList<string> Providers, IReadOnlyLi
             throw new InvalidOperationException("SignIn__Providers lists github more than once.");
         if (missing.Length > 0)
             throw new InvalidOperationException($"SignIn__Providers lists github, which needs {string.Join(" and ", missing)}.");
-        if (registration != OpenRegistration)
-            throw new InvalidOperationException(
-                "SignIn__Providers is set and GitHub__Registration is not, which means that joining needs an invite, and this release has no invites yet. " +
-                "Set GitHub__Registration=open to let any GitHub account join, or leave SignIn__Providers unset.");
 
-        return new SignInSettings(listed, missing);
+        return new SignInSettings(listed, missing, InviteOnly: registration != OpenRegistration);
     }
 }

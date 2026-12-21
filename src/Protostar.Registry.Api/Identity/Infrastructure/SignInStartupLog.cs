@@ -18,7 +18,11 @@ internal sealed class SignInStartupLog : IHostedService
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        _logger.SignInOffered(string.Join(", ", _providers.All.Select(p => p.Hint)), SignInSettings.OpenRegistration);
+        var offered = string.Join(", ", _providers.All.Select(p => p.Hint));
+        if (_settings.InviteOnly)
+            _logger.SignInOfferedByInvite(offered, AccountCommands.CreateInvite);
+        else
+            _logger.SignInOffered(offered);
         // Development signs in without GitHub, so there it is a normal way to run.
         if (_settings.MissingGitHubSettings.Count > 0 && !_providers.OffersDevelopmentSignIn)
             _logger.NobodyCanSignIn(string.Join(" and ", _settings.MissingGitHubSettings));

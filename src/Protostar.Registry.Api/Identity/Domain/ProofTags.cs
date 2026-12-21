@@ -10,6 +10,10 @@ public sealed class ProofKind
     /// <summary>The value of an <see cref="AccessToken"/>.</summary>
     public static readonly ProofKind AccessToken = new("access-token", tagLength: 16);
 
+    /// <summary>The code of an <see cref="Identity.Invite"/>.</summary>
+    /// <remarks>Shorter than an access token's: it has to be read and pasted by people, and 80 bits cannot be tried out either.</remarks>
+    public static readonly ProofKind Invite = new("invite", tagLength: 10);
+
     private ProofKind(string purpose, int tagLength) => (Purpose, TagLength) = (purpose, tagLength);
 
     /// <summary>The name the kind's key is derived with.</summary>
