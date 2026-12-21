@@ -49,12 +49,12 @@ Feature: A production registry signs in over HTTPS and goes straight to GitHub
       Then it is redirected to GitHub's authorize page, not the registry's chooser
       And the registry has warned that nobody can sign in, naming "GitHub__ClientId and GitHub__ClientSecret"
 
-    Scenario Outline: A setting this release cannot honor stops the registry
+    Scenario Outline: A setting this release cannot honor, or passkeys without a fixed address, stops the registry
       When a registry is started with "<setting>" set to "<value>"
       Then it does not start, and says "<message>"
 
       Examples:
         | setting             | value          | message                                                                |
-        | SignIn:Providers    | passkey,github | SignIn__Providers lists passkey, which is not available in this release |
+        | SignIn:Providers    | passkey,github | SignIn__Providers lists passkey, which needs the registry's fixed address: set PublicOrigin |
         | SignIn:Providers    | password       | SignIn__Providers lists password, which is not available in this release |
         | GitHub:Registration | closed         | GitHub__Registration has 'closed'. It takes open or invite             |
