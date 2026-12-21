@@ -67,7 +67,10 @@ public sealed class ProofTags
         Tag(_key ?? throw new InvalidOperationException("This registry has no key to make tags with."), kind, value);
 
     /// <summary>Whether <paramref name="tag"/> shows that this registry made <paramref name="value"/>; always, when tags are not <see cref="Required"/>.</summary>
-    /// <remarks>Constant time in what is accepted. Both keys are tried whether or not the first matched.</remarks>
+    /// <remarks>
+    /// Constant time in what is accepted. Both keys are tried whether or not the first matched. A tag that proves is also what lets the request
+    /// it came with open a database connection (<see cref="Infrastructure.RequestProof"/>), so every kind is checked here and nowhere else.
+    /// </remarks>
     public bool Proves(ProofKind kind, ReadOnlySpan<byte> value, ReadOnlySpan<byte> tag)
     {
         if (_key is null)
@@ -75,6 +78,8 @@ public sealed class ProofTags
         var proven = CryptographicOperations.FixedTimeEquals(Tag(_key, kind, value), tag);
         if (_previousKey is not null)
             proven |= CryptographicOperations.FixedTimeEquals(Tag(_previousKey, kind, value), tag);
+        if (proven)
+            Infrastructure.RequestProof.Establish();
         return proven;
     }
 

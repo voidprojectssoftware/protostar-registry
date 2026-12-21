@@ -58,6 +58,11 @@ public static class RegistryAuthorization
     public static RouteHandlerBuilder AllowReadOnlyTokens(this RouteHandlerBuilder endpoint) =>
         endpoint.WithMetadata(new ReadOnlyTokensAllowed());
 
+    /// <summary>Lets only a caller with a token, read-only or not, ask <c>/health</c>, whose checks open a database connection.</summary>
+    /// <remarks>For a registry with <c>SignIn__Key</c>, where a request without proof opens none (ADR 0017 section 8). <c>/alive</c> stays open.</remarks>
+    public static void RequireTokenForHealth(IEndpointConventionBuilder health) =>
+        health.RequireAuthorization(SkillEndpoints.Policy).WithMetadata(new ReadOnlyTokensAllowed());
+
     /// <summary>Whether <paramref name="endpoint"/> opted in with <see cref="AllowReadOnlyTokens"/>.</summary>
     public static bool AllowsReadOnlyTokens(Endpoint? endpoint) => endpoint?.Metadata.GetMetadata<ReadOnlyTokensAllowed>() is not null;
 

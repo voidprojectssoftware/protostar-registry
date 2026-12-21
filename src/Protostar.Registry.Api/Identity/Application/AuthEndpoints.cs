@@ -134,6 +134,16 @@ public static class AuthEndpoints
             .ProducesRedirect("As for `GET /connect/logout`.");
     }
 
+    /// <summary>Where an authorize request goes when its browser is not signed in: to the provider it named or the only one offered, else the sign-in page.</summary>
+    /// <remarks>The sign-in comes back to the same request, so its PKCE challenge and state survive. Needs nothing from the database.</remarks>
+    internal static IResult SignInFirst(HttpContext context, AuthProviders providers)
+    {
+        var returnUrl = context.Request.PathBase + context.Request.Path + context.Request.QueryString;
+        if ((providers.ByHint(context.Request.Query["identity_provider"].ToString()) ?? providers.Sole) is { } provider)
+            return Results.Challenge(new AuthenticationProperties { RedirectUri = returnUrl }, [provider.Scheme]);
+        return Results.Redirect($"/login?returnUrl={Uri.EscapeDataString(returnUrl)}");
+    }
+
     private static OpenIddictRequest GetServerRequest(HttpContext context) =>
         context.Features.Get<OpenIddictServerAspNetCoreFeature>()?.Transaction?.Request
             ?? throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
@@ -161,16 +171,7 @@ public static class AuthEndpoints
             return JoinPages.Refused(context, BrowserSignIn.From(login.Principal!).GitHub!.Login, refusal, returnUrl);
 
         if (account.User is not { } user)
-        {
-            if ((providers.ByHint(context.Request.Query["identity_provider"].ToString()) ?? providers.Sole) is { } provider)
-            {
-                return Results.Challenge(
-                    new AuthenticationProperties { RedirectUri = returnUrl },
-                    [provider.Scheme]);
-            }
-
-            return Results.Redirect($"/login?returnUrl={Uri.EscapeDataString(returnUrl)}");
-        }
+            return SignInFirst(context, providers);
 
         var identity = new ClaimsIdentity(
             authenticationType: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme,

@@ -45,6 +45,13 @@ public static class BrowserSession
     /// </remarks>
     public static void Configure(CookieAuthenticationOptions options)
     {
+        // The cookie opened, so the registry sealed it: the request may look up the account it names (ADR 0017 section 8).
+        options.Events.OnValidatePrincipal = context =>
+        {
+            Infrastructure.RequestProof.Establish(context.HttpContext);
+            return Task.CompletedTask;
+        };
+
         options.Events.OnSigningIn = async context =>
         {
             context.Properties.Items.Remove(JoinRefusals.InviteItem, out var invite);

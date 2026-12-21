@@ -145,7 +145,17 @@ builder.Services.AddRegistrySignIn(builder.Configuration, builder.Environment);
 // Data Protection keys (the cookies and antiforgery tokens above) live in the database, encrypted with the token
 // encryption certificate, so every instance and every restart shares them (ADR 0015). With SignIn:Key they are made from
 // that instead, and no cookie, real or made up, makes the registry read them (ADR 0017 section 8).
-builder.Services.AddRegistryDataProtection(tokenCertificates, SignInKey.From(builder.Configuration));
+var signInKey = SignInKey.From(builder.Configuration);
+builder.Services.AddRegistryDataProtection(tokenCertificates, signInKey);
+
+// With SignIn:Key, a request opens a database connection only once something it carries proves the registry made it: a cookie, a
+// tagged code or token, a signed token, or a code or refresh token that decrypts (ADR 0017 section 8). Before the startup gate, so a
+// request without proof does not start the checks either.
+if (signInKey is not null)
+{
+    builder.Services.AddProofGuard();
+    builder.Services.AddOpenIddict().AddTokenProof();
+}
 
 // Behind a TLS-terminating proxy, believe X-Forwarded-* from the configured proxies only, so the issuer,
 // discovery document and redirects carry the public https origin.
@@ -430,6 +440,9 @@ if (args is [AccountCommands.CreateInvite or AccountCommands.MakeAdmin or Accoun
 // body, no database connection (registry#268). Adds nothing unless OriginSecret is set.
 app.UseOriginSecret(originSecret);
 
+// Then, with SignIn:Key, a request that would open a database connection without proof is answered 401 (ProofGuardRegistration).
+app.UseProofGuard();
+
 // Around everything that may need the database: a request the startup checks refused is answered 503 (Startup:Checks=first-use only).
 app.UseStartupGate();
 
@@ -437,7 +450,8 @@ app.UseStartupGate();
 // PublicOrigin when it is set, otherwise what a known proxy forwarded.
 app.UseRegistryForwardedHeaders(app.Configuration);
 
-app.MapDefaultEndpoints();
+// With SignIn:Key, /health runs its checks, which open a connection, only for a caller with a token; /alive stays open.
+app.MapDefaultEndpoints(signInKey is null ? null : RegistryAuthorization.RequireTokenForHealth);
 
 // Before authentication, so a request from a foreign origin is refused whatever it carries.
 app.UseMcpOriginCheck();
@@ -448,8 +462,12 @@ app.UseBrowserPageHeaders();
 // Around authentication, where the GitHub callback signs in: someone without an account and an invite gets a page, not an account.
 app.UseJoinRefusals();
 
+// With SignIn:Key, a browser that is not signed in goes from /connect/authorize to sign in before OpenIddict looks up the client.
+app.UseSignInBeforeClientLookup();
+
 app.UseAuthentication();
 app.UseStartupGateAfterAuthentication();
+app.UseProofGuardAfterAuthentication();
 app.UseAuthorization();
 
 // After authorization, so it knows the caller: a read-only browser sign-in calling a write tool is asked to step up.

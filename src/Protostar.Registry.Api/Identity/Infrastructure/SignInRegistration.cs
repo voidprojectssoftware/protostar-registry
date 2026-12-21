@@ -57,6 +57,8 @@ public static class SignInRegistration
             // GitHub's default claim mapping covers id + login; capture display name and avatar too.
             options.Events.OnCreatingTicket = context =>
             {
+                // GitHub took the code its sealed state came back with: the request is someone GitHub knows, and may look them up (ADR 0017 section 8).
+                Infrastructure.RequestProof.Establish(context.HttpContext);
                 AddJsonClaim(context, "urn:github:name", "name");
                 AddJsonClaim(context, "urn:github:avatar", "avatar_url");
                 return Task.CompletedTask;
