@@ -89,6 +89,9 @@ public static class ProtostarAttributes
     /// <remarks>The filesystem counterpart of <see cref="AwsS3Key"/>, with the same reason to be safe: keys are made of ids. Never the file's path.</remarks>
     public const string BlobKey = "protostar.blob.key";
 
+    /// <summary>Semantic convention <c>process.exit.code</c>: the code an operator command ended with.</summary>
+    public const string ProcessExitCode = "process.exit.code";
+
     /// <summary>Which OTLP signal the telemetry relay carried: <c>traces</c> or <c>logs</c>.</summary>
     /// <remarks>A fixed vocabulary of words this code writes. The relay records sizes and counts beside it, never the payload.</remarks>
     public const string TelemetrySignal = "protostar.telemetry.signal";

@@ -134,12 +134,16 @@ public sealed class RegistryScenario
     /// <returns>The exit code, and standard output and error together.</returns>
     public async Task<(int ExitCode, string Output)> RunCommandAsync(string command, IReadOnlyDictionary<string, string>? settings = null)
     {
-        var (exitCode, output, error) = await RunCommandLineAsync([command], settings);
-        return (exitCode, output + error);
+        var ended = await RunCommandLineAsync([command], settings);
+        return (ended.ExitCode, ended.Output + ended.Error);
     }
 
-    /// <summary><see cref="RunCommandAsync"/> for a command with arguments, with standard output and standard error apart.</summary>
-    public async Task<(int ExitCode, string Output, string Error)> RunCommandLineAsync(string[] arguments, IReadOnlyDictionary<string, string>? settings = null)
+    /// <summary><see cref="RunCommandAsync"/> with arguments, standard output and error apart, and something to do while the command runs.</summary>
+    /// <param name="arguments">The command and its arguments, such as <c>migrate --script</c>.</param>
+    /// <param name="settings">Settings to add or override for this command only; <c>null</c> for none.</param>
+    /// <param name="whileRunning">Called with the process id once the process has started; <c>null</c> to only wait.</param>
+    public async Task<CommandRun> RunCommandLineAsync(
+        IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? settings = null, Func<int, Task>? whileRunning = null)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -148,19 +152,22 @@ public sealed class RegistryScenario
             RedirectStandardError = true,
             Environment = { ["ASPNETCORE_ENVIRONMENT"] = "Production", ["DOTNET_ENVIRONMENT"] = "Production" },
         };
+        foreach (var argument in arguments)
+            start.ArgumentList.Add(argument);
         foreach (var (key, value) in RegistryFactory.HostSettings(Database, _objectStore, _settings).Concat(settings ?? new Dictionary<string, string>()))
             start.Environment[key.Replace(":", "__")] = value;
 
-        foreach (var argument in arguments)
-            start.ArgumentList.Add(argument);
+        var running = Stopwatch.StartNew();
         using var process = Process.Start(start)!;
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         try
         {
             var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var error = process.StandardError.ReadToEndAsync(timeout.Token);
+            if (whileRunning is not null)
+                await whileRunning(process.Id);
             await process.WaitForExitAsync(timeout.Token);
-            return (process.ExitCode, await output, await error);
+            return new CommandRun(process.ExitCode, await output, await error, running.Elapsed);
         }
         finally
         {
@@ -412,3 +419,10 @@ public sealed class RegistryScenario
         await command.ExecuteNonQueryAsync();
     }
 }
+
+/// <summary>How an operator command that ran as a process of its own ended.</summary>
+/// <param name="ExitCode">The exit code; 128 and the signal's number when a signal ended it.</param>
+/// <param name="Output">Standard output.</param>
+/// <param name="Error">Standard error.</param>
+/// <param name="Elapsed">From starting the process to its end.</param>
+public sealed record CommandRun(int ExitCode, string Output, string Error, TimeSpan Elapsed);

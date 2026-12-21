@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -18,7 +19,7 @@ namespace Protostar.Registry.Acceptance.Support;
 /// </remarks>
 public sealed class RecordingOtlpEndpoint : IAsyncDisposable
 {
-    private readonly ConcurrentQueue<byte[]> _received = new();
+    private readonly ConcurrentQueue<(string Signal, byte[] Body)> _received = new();
     private WebApplication? _app;
 
     /// <summary>The endpoint's base URL, to set as <c>OTEL_EXPORTER_OTLP_ENDPOINT</c>.</summary>
@@ -32,11 +33,11 @@ public sealed class RecordingOtlpEndpoint : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         var app = builder.Build();
-        app.MapPost("/v1/{signal}", async (HttpContext context) =>
+        app.MapPost("/v1/{signal}", async (string signal, HttpContext context) =>
         {
             using var buffer = new MemoryStream();
             await context.Request.Body.CopyToAsync(buffer, context.RequestAborted);
-            _received.Enqueue(buffer.ToArray());
+            _received.Enqueue((signal, buffer.ToArray()));
             if (!answers)
                 await Task.Delay(Timeout.Infinite, context.RequestAborted);
             return Results.Ok();
@@ -46,16 +47,22 @@ public sealed class RecordingOtlpEndpoint : IAsyncDisposable
         Url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     }
 
+    /// <summary>The signal of each export received so far, <c>traces</c>, <c>logs</c> or <c>metrics</c>, in alphabetical order.</summary>
+    public IReadOnlyList<string> Signals => _received.Select(export => export.Signal).Order(StringComparer.Ordinal).ToList();
+
     /// <summary>How many received bodies hold <paramref name="bytes"/>, such as a span's raw trace id.</summary>
     /// <remarks>The registry's own exports arrive here too, so a scenario counts what holds its own ids rather than all it received.</remarks>
     public int CountHolding(ReadOnlySpan<byte> bytes)
     {
         var count = 0;
-        foreach (var body in _received)
+        foreach (var (_, body) in _received)
             if (body.AsSpan().IndexOf(bytes) >= 0)
                 count++;
         return count;
     }
+
+    /// <summary>Everything received as text: OTLP's strings are readable in it, whatever is around them.</summary>
+    public string ReceivedText => string.Join('\n', _received.Select(export => Encoding.UTF8.GetString(export.Body)));
 
     public async ValueTask DisposeAsync()
     {

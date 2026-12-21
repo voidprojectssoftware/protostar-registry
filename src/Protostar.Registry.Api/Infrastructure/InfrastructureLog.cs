@@ -33,6 +33,10 @@ internal static partial class InfrastructureLog
         "Stop this instance once the newer release serves.")]
     public static partial void StoppedByNewerSchema(this ILogger logger, string work, string version, int count, string migrations);
 
+    /// <remarks>Only for a command that exports its telemetry: the runtime writes the exception to stderr either way.</remarks>
+    [LoggerMessage(Level = LogLevel.Error, Message = "The {Command} command failed.")]
+    public static partial void CommandFailed(this ILogger logger, Exception exception, string command);
+
     /// <remarks>The error is the registry's own sentence naming the setting and the values it takes.</remarks>
     [LoggerMessage(Level = LogLevel.Critical, Message = "{Error}")]
     public static partial void InvalidMigrationMode(this ILogger logger, string error);

@@ -180,9 +180,10 @@ ECS Fargate tasks from the same image: `compact-sessions` hourly, `sweep-orphan-
 after each deploy. The deploy runs `migrate` the same way before it moves the function. The telemetry relay forwards
 inline.
 
-**Telemetry:** the registry flushes its exporters at the end of each request to an OpenTelemetry Collector running as a
-Lambda extension in the same image (loopback, so the flush is cheap); the collector sends on. Logs also go to
-CloudWatch from stdout.
+**Telemetry:** the registry flushes its exporters at the end of each request to a small forwarder in protostar-infra's
+image (loopback, so the flush is cheap), which sends on. Logs also go to CloudWatch from stdout. The operator commands
+export before they exit (registry#288). *Corrected 2026-12-21: this record first said an OpenTelemetry Collector running as a
+Lambda extension.*
 
 **Deploy: protostar-infra** (Terraform, plan on PR, apply on merge, GitHub OIDC to an AWS role; no stored AWS keys).
 A release is: copy the pinned image to ECR, run `migrate`, publish a new function version and move the `live` alias,

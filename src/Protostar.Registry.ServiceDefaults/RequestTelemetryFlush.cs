@@ -18,7 +18,7 @@ namespace Protostar.Registry.ServiceDefaults;
 /// <para>
 /// For a host that freezes between requests (AWS Lambda, ADR 0015): the batch exporters send every 5 seconds and the metric
 /// reader every 60, so without a flush what a request recorded waits for the next thaw and is lost when the instance is
-/// recycled. The flush goes to an OpenTelemetry Collector on loopback (the Lambda extension), which sends on, so it costs a
+/// recycled. The flush goes to an OTLP endpoint on loopback (a forwarder in the Lambda image), which sends on, so it costs a
 /// local round trip; a non-loopback <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> with the setting on stops the host at startup.
 /// </para>
 /// <para>
@@ -57,6 +57,7 @@ public sealed class RequestTelemetryFlush
          (IPAddress.TryParse(uri.Host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address)));
 
     /// <summary>Makes each provider export what it holds now, each bounded by <c>Telemetry:FlushTimeout</c>.</summary>
+    /// <remarks>The library does not hold a metric export to the timeout: one that is not answered takes <c>OTEL_EXPORTER_OTLP_TIMEOUT</c>.</remarks>
     public void Flush()
     {
         // Resolved here, not in the constructor: the tracer provider holds the processor that holds this.

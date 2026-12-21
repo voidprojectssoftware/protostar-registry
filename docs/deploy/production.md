@@ -596,12 +596,32 @@ batches every few seconds; a batch the collector does not take is dropped.
 
 **A host that freezes between requests** (AWS Lambda, ADR 0015) never gets to send those batches: what a request
 recorded waits for the next thaw and is lost when the instance is recycled. There, set
-`Telemetry__FlushEachRequest=true` and run a collector next to the registry (the OpenTelemetry Lambda extension) at a
+`Telemetry__FlushEachRequest=true` and run a collector or a small forwarder next to the registry, at a
 loopback `OTEL_EXPORTER_OTLP_ENDPOINT`. Each request's spans, log records and metrics are then flushed to it once
-the response has completed, so a streamed response is never held back; each provider's flush waits at most
-`Telemetry__FlushTimeout` (default `00:00:05`). The registry refuses to start with the setting on and an endpoint
+the response has completed, so a streamed response is never held back. The flush waits at most `Telemetry__FlushTimeout`
+(default `00:00:05`) for the traces and again for the logs; the metrics take up to `OTEL_EXPORTER_OTLP_TIMEOUT` (10 seconds)
+when the endpoint accepts and does not answer. The registry refuses to start with the setting on and an endpoint
 that is not on loopback: a flush per request is a local round trip, never one across the internet. Leave it off
 everywhere else.
+
+### Operator commands
+
+With `OTEL_EXPORTER_OTLP_ENDPOINT` set, every operator command (`migrate`, `compact-sessions`, `sweep-orphan-blobs`,
+`reparse-sessions`, `adopt-object-store`, `create-invite`, `make-admin`) exports before its process ends. Without it, nothing is different.
+
+- **What arrives:** one trace, whose root span is `Command.<command>` with `process.exit.code` and `protostar.outcome`; the
+  command's log lines, in that trace; and one set of metrics. The root span's status is Error when the exit code is not 0,
+  so one search finds the runs that failed or were refused. A command that crashes also logs `The <command> command failed.`
+- **The exit code is the command's own,** whatever the endpoint does.
+- **The time it can cost:** all three signals are flushed together, for at most `Telemetry__CommandFlushTimeout` (default
+  `00:00:03`) in all. An endpoint that answers costs about 0.15 seconds, one that refuses connections about 0.25, and one that
+  never answers the whole 3 seconds. An export the endpoint does not take is dropped, not retried.
+- **SIGTERM** (`docker stop`, ECS stopping a task): what the command recorded so far is exported within the same limit, its
+  root span with status Error and the description `SIGTERM`, and then the process ends as it would have, with 143. Spans still
+  open at that moment are not exported. SIGKILL exports nothing.
+- **Never exported:** the invite `create-invite` makes, its link, and the account given to `make-admin`.
+- **Not exported:** a setting that stops the registry before it is built, such as a missing token certificate. Only the
+  console has it.
 
 ### Logs: pick one path
 

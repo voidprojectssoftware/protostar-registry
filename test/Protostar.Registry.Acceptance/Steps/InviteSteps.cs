@@ -40,7 +40,7 @@ public sealed partial class InviteSteps(RegistryScenario scenario) : IAsyncDispo
     private string _state = "";
     private Answer _last = null!;
     private List<Answer> _answers = [];
-    private (int ExitCode, string Output, string Error) _command;
+    private CommandRun _command = null!;
 
     /// <summary>What a browser was answered, with the page's text.</summary>
     private sealed record Answer(HttpStatusCode Status, string? Location, string Page);
@@ -532,6 +532,52 @@ public sealed partial class InviteSteps(RegistryScenario scenario) : IAsyncDispo
     [When("the operator runs {string} with {string} set to {string}")]
     public async Task WhenTheOperatorRunsWith(string command, string setting, string value) =>
         _command = await scenario.RunCommandLineAsync([command], new Dictionary<string, string> { [setting] = value });
+
+    [When("the operator runs {string} with a collector")]
+    public Task WhenTheOperatorRunsWithACollector(string command) => RunWithACollectorAsync(command, []);
+
+    // The write itself fails, so the command crashes with whatever the database's exception says about it.
+    [When("the operator runs {string} with a collector and the table {string} missing")]
+    public async Task WhenTheTableIsMissing(string command, string table)
+    {
+        await scenario.QueryAsync($"""ALTER TABLE "{table}" RENAME TO "Gone" """);
+        await RunWithACollectorAsync(command, new() { ["Database:Migrate"] = "off" });
+    }
+
+    private async Task RunWithACollectorAsync(string command, Dictionary<string, string> settings)
+    {
+        _telemetry = new RecordingOtlpEndpoint();
+        await _telemetry.StartAsync(answers: true);
+        settings["Logging:LogLevel:Default"] = "Trace";
+        settings["OTEL_EXPORTER_OTLP_ENDPOINT"] = _telemetry.Url;
+        settings["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf";
+        _command = await scenario.RunCommandLineAsync(command.Split(' '), settings);
+    }
+
+    [Then("the collector has the command's trace {string} and its span {string}, and nowhere {string} or an invite's code")]
+    public void ThenTheCollectorHas(string root, string span, string canary)
+    {
+        Assert.Equal(["logs", "metrics", "traces"], _telemetry!.Signals.Distinct());
+        var received = _telemetry.ReceivedText;
+        Assert.Contains(root, received);
+        Assert.Contains(span, received);
+        // The database's own spans and log lines are there, with the statement and without its values.
+        Assert.Contains("db.query.text", received);
+        Assert.DoesNotContain(canary, received, StringComparison.OrdinalIgnoreCase);
+        // Any run of the code's alphabet as long as a code, so that this holds when the command printed none. A hash would match as well.
+        Assert.Empty(Regex.Matches(received, "[0-9A-HJKMNP-TV-Z]{26,}").Select(match => match.Value));
+        if (_command.Output is { Length: > 0 } printed)
+            Assert.DoesNotContain(printed.Trim().Split('#')[^1], received);
+    }
+
+    [Then("the command crashed, which the collector has as {string}")]
+    public void ThenItCrashed(string message)
+    {
+        Assert.True(_command.ExitCode is not (0 or 1), $"It exited {_command.ExitCode}: {_command.Error}");
+        Assert.Empty(_command.Output);
+        Assert.Contains(message, _telemetry!.ReceivedText);
+        Assert.Contains("Npgsql.PostgresException", _telemetry.ReceivedText);
+    }
 
     [When("the operator runs make-admin with the id of the second")]
     public async Task WhenTheOperatorNamesTheId() =>

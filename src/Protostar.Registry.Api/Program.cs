@@ -35,10 +35,13 @@ var migrationModeRead = SchemaMigration.TryReadMode(builder.Configuration, out v
 // Startup:Checks: whether the checks before serving (the schema, the object store's owner) run now, the default, or wait for the first use
 // of what they protect, so that a cold start on AWS Lambda opens no database connection (StartupGate). Only for serving: an operator command
 // always checks for itself. A command missing from this list would be gated too, never unchecked.
-var checksOnFirstUse = StartupGate.ChecksOnFirstUse(builder.Configuration) && args is not
+var command = args is
     ["migrate" or "sweep-orphan-blobs" or "reparse-sessions" or "reindex-search" or "compact-sessions"
         or ObjectStoreOwnership.AdoptCommand or ObjectStoreOwnership.AdoptFolderCommand
-        or AccountCommands.CreateInvite or AccountCommands.MakeAdmin, ..];
+        or AccountCommands.CreateInvite or AccountCommands.MakeAdmin, ..] ? args[0] : null;
+var checksOnFirstUse = StartupGate.ChecksOnFirstUse(builder.Configuration) && command is null;
+if (command is not null)
+    OperatorCommand.ExportWithoutRetries(builder.Services);
 
 // `migrate --script` writes SQL to stdout and `create-invite` a link, so these commands keep every log line on stderr.
 if (args is ["migrate" or AccountCommands.CreateInvite or AccountCommands.MakeAdmin, ..])
@@ -323,20 +326,24 @@ if (builder.Environment.IsDevelopment())
 
 var app = builder.Build();
 
-if (!migrationModeRead)
+int RefuseMigrationMode()
 {
     app.Logger.InvalidMigrationMode(migrationModeError!);
     return 1;
 }
+
+// OperatorCommand.RunAsync, here and around each command below, exports the command's telemetry before the process ends.
+if (!migrationModeRead)
+    return command is null ? RefuseMigrationMode() : await OperatorCommand.RunAsync(app.Services, command, () => Task.FromResult(RefuseMigrationMode()));
 
 // Operator entry point for a deployment that migrates as its own step (a Helm pre-upgrade Job, `docker run --rm`):
 // `migrate` applies pending migrations and exits; `migrate --script` prints the idempotent SQL that would, and changes
 // nothing. Both refuse a database a newer build migrated. They run whatever Database:Migrate says.
 if (args is ["migrate", ..])
 {
-    return args.Contains("--script")
-        ? await SchemaMigration.ScriptCommandAsync(app.Services, Console.Out)
-        : await SchemaMigration.MigrateCommandAsync(app.Services);
+    return await OperatorCommand.RunAsync(app.Services, args[0], () => args.Contains("--script")
+        ? SchemaMigration.ScriptCommandAsync(app.Services, Console.Out)
+        : SchemaMigration.MigrateCommandAsync(app.Services));
 }
 
 // Operator and test entry point: `dotnet Protostar.Registry.Api.dll sweep-orphan-blobs` runs one sweep pass
@@ -351,12 +358,15 @@ if (args is ["migrate", ..])
 // while the pass ran (OrphanChunkBlobSweep).
 if (args is ["sweep-orphan-blobs", ..])
 {
-    if (!await SchemaMigration.CheckForSweepAsync(app.Services, migrationMode) || !await ObjectStoreOwnership.CheckAsync(app.Services, mayTake: false))
-        return 1;
-    await using var scope = app.Services.CreateAsyncScope();
-    var result = await scope.ServiceProvider.GetRequiredService<OrphanChunkBlobSweep>().RunAsync(CancellationToken.None);
-    Console.WriteLine($"Listed {result.Listed} chunk blobs, deleted {result.Deleted} orphans.");
-    return result.Stopped ? 1 : 0;
+    return await OperatorCommand.RunAsync(app.Services, args[0], async () =>
+    {
+        if (!await SchemaMigration.CheckForSweepAsync(app.Services, migrationMode) || !await ObjectStoreOwnership.CheckAsync(app.Services, mayTake: false))
+            return 1;
+        await using var scope = app.Services.CreateAsyncScope();
+        var result = await scope.ServiceProvider.GetRequiredService<OrphanChunkBlobSweep>().RunAsync(CancellationToken.None);
+        Console.WriteLine($"Listed {result.Listed} chunk blobs, deleted {result.Deleted} orphans.");
+        return result.Stopped ? 1 : 0;
+    });
 }
 
 // Operator entry point, like sweep-orphan-blobs: `dotnet Protostar.Registry.Api.dll reparse-sessions` runs one
@@ -364,13 +374,16 @@ if (args is ["sweep-orphan-blobs", ..])
 // this is for doing it on demand. `reindex-search` (registry#67) is the same pass under its earlier name.
 if (args is ["reparse-sessions" or "reindex-search", ..])
 {
-    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode) || !await ObjectStoreOwnership.CheckAsync(app.Services))
-        return 1;
-    var (transcripts, search) = await ReprocessingService.RunPassAsync(app.Services, CancellationToken.None);
-    Console.WriteLine(
-        $"Rebuilt {transcripts.Summaries} transcript summaries and indexed {transcripts.Chunks} transcript chunks ({transcripts.Failed} transcripts failed); " +
-        $"indexed {search.MemoryFiles} memory files and {search.Agents} agents; removed {search.Superseded} entries of earlier revisions.");
-    return 0;
+    return await OperatorCommand.RunAsync(app.Services, args[0], async () =>
+    {
+        if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode) || !await ObjectStoreOwnership.CheckAsync(app.Services))
+            return 1;
+        var (transcripts, search) = await ReprocessingService.RunPassAsync(app.Services, CancellationToken.None);
+        Console.WriteLine(
+            $"Rebuilt {transcripts.Summaries} transcript summaries and indexed {transcripts.Chunks} transcript chunks ({transcripts.Failed} transcripts failed); " +
+            $"indexed {search.MemoryFiles} memory files and {search.Agents} agents; removed {search.Superseded} entries of earlier revisions.");
+        return 0;
+    });
 }
 
 // Operator entry point: `dotnet Protostar.Registry.Api.dll adopt-object-store` takes the configured folder or bucket as this
@@ -379,9 +392,12 @@ if (args is ["reparse-sessions" or "reindex-search", ..])
 // `adopt-object-store-folder` is its earlier name, for folders only.
 if (args is [ObjectStoreOwnership.AdoptCommand or ObjectStoreOwnership.AdoptFolderCommand, ..])
 {
-    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
-        return 1;
-    return await ObjectStoreOwnership.AdoptAsync(app.Services, args[0], Console.Out);
+    return await OperatorCommand.RunAsync(app.Services, args[0], async () =>
+    {
+        if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
+            return 1;
+        return await ObjectStoreOwnership.AdoptAsync(app.Services, args[0], Console.Out);
+    });
 }
 
 // Operator entry point, like reparse-sessions: `dotnet Protostar.Registry.Api.dll compact-sessions` compacts every
@@ -389,21 +405,25 @@ if (args is [ObjectStoreOwnership.AdoptCommand or ObjectStoreOwnership.AdoptFold
 // registry never does on its own (ADR 0014). It deletes each blob it replaced as it goes.
 if (args is ["compact-sessions", ..])
 {
-    if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode) || !await ObjectStoreOwnership.CheckAsync(app.Services))
-        return 1;
-    await using var scope = app.Services.CreateAsyncScope();
-    var result = await scope.ServiceProvider.GetRequiredService<TranscriptCompactor>()
-        .RunAsync(recompressGzip: true, CancellationToken.None);
-    Console.WriteLine(
-        $"Compacted {result.Chunks} chunks of {result.Transcripts} transcripts from {result.StoredBefore} to {result.StoredAfter} stored bytes " +
-        $"({result.Failed} transcripts failed).");
-    return result is { Failed: 0, Stopped: false } ? 0 : 1;
+    return await OperatorCommand.RunAsync(app.Services, args[0], async () =>
+    {
+        if (!await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode) || !await ObjectStoreOwnership.CheckAsync(app.Services))
+            return 1;
+        await using var scope = app.Services.CreateAsyncScope();
+        var result = await scope.ServiceProvider.GetRequiredService<TranscriptCompactor>()
+            .RunAsync(recompressGzip: true, CancellationToken.None);
+        Console.WriteLine(
+            $"Compacted {result.Chunks} chunks of {result.Transcripts} transcripts from {result.StoredBefore} to {result.StoredAfter} stored bytes " +
+            $"({result.Failed} transcripts failed).");
+        return result is { Failed: 0, Stopped: false } ? 0 : 1;
+    });
 }
 
 // Operator entry point: `create-invite [--admin] [--url ORIGIN]` prints an invite's link, which is how a registry that needs invites gets its
 // first administrator, and `make-admin ACCOUNT` makes someone who has an account one (AccountCommands, ADR 0017 section 3).
 if (args is [AccountCommands.CreateInvite or AccountCommands.MakeAdmin, ..])
-    return await AccountCommands.RunAsync(app.Services, migrationMode, args, Console.Out, Console.Error);
+    return await OperatorCommand.RunAsync(
+        app.Services, args[0], () => AccountCommands.RunAsync(app.Services, migrationMode, args, Console.Out, Console.Error));
 
 // Before anything else, so a request that did not come through the front door costs nothing: no sign-in, no rate limit, no
 // body, no database connection (registry#268). Adds nothing unless OriginSecret is set.

@@ -200,6 +200,30 @@ Feature: A registry that needs an invite makes an account only for someone who h
       When the operator runs make-admin with the id of the second
       Then only the second is an administrator
 
+    Scenario: What create-invite exports has neither the code nor the link
+      Given a registry that needs an invite
+      When the operator runs "create-invite --admin --url https://canary.example.com" with a collector
+      Then the command prints a link at "https://canary.example.com/join#" to standard output, and nothing else there
+      And the collector has the command's trace "Command.create-invite" and its span "InviteService.MakeForOperator", and nowhere "canary" or an invite's code
+
+    Scenario: What make-admin exports does not have the account it was given
+      Given a registry that anyone can join
+      And "canary" has joined it
+      When the operator runs "make-admin canary" with a collector
+      Then the command exits 0, saying "canary"
+      And the collector has the command's trace "Command.make-admin" and its span "AccountService.MakeAdministrator", and nowhere "canary" or an invite's code
+
+    Scenario Outline: Nor when the command crashes on the database
+      Given a registry that needs an invite
+      When the operator runs "<command>" with a collector and the table "<table>" missing
+      Then the command crashed, which the collector has as "The <name> command failed."
+      And the collector has the command's trace "Command.<name>" and its span "<span>", and nowhere "canary" or an invite's code
+
+      Examples:
+        | command                                        | table   | name          | span                             |
+        | create-invite --url https://canary.example.com | Invites | create-invite | InviteService.MakeForOperator    |
+        | make-admin canary                              | Users   | make-admin    | AccountService.MakeAdministrator |
+
   Rule: with a sign-in key, a code is made with it
 
     Scenario: An invite made on one instance works on another, and one made without the key does not
