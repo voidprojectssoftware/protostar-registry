@@ -217,6 +217,8 @@ smoke-test `/v1/meta` through the public URL, run `reparse-sessions`.
   callback URLs from the configured public origin; shared Data Protection keys (correlation cookies and antiforgery,
   as above); a first-start setup code and brute-force counters stored in Postgres, not in memory or a single container
   log; and enough function memory for password hashing to be quick.
+  *Update (registry#92):* ADR 0017 settles this. It needs no counters and no password hashing, and moves the hosted
+  registry's Data Protection key from Postgres to a configured key.
 
 ## Options considered
 

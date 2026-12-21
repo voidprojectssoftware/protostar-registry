@@ -1,0 +1,290 @@
+# 0017. Sign-in providers are configurable, with a built-in sign-in by default
+
+- **Status:** Proposed
+- **Date:** 2026-12-21
+- **Issue:** registry#92. Extends ADR 0015 (the hosted registry); touches ADR 0006 (access tokens) and ADR 0007 (MCP sign-in).
+
+## Context
+
+A registry outside Development offers GitHub and nothing else, so nobody can self-host without making a GitHub OAuth app.
+Anyone with a GitHub account who reaches a registry gets an account on it.
+
+Decided by the owner, not reopened here: which providers a registry offers is configurable. There is a built-in sign-in by
+default, so a self-hosted registry needs no GitHub app. The hosted registry (`registry.voidprojects.ai`, ADR 0015) is
+invite-only, passkeys first and GitHub second, and starts empty. One registry serves several users.
+
+### What we measured
+
+On 2026-12-21, with .NET 10.0.16 and Chrome 152, using throwaway code that is not in the repo.
+
+**Where a passkey works.** The home server guide has people use `https://192.168.1.50:7443` with a certificate they made.
+No passkey can ever work there:
+
+| Address | Chrome's answer to creating a passkey |
+|---|---|
+| `http://192.168.0.60` | The API is missing: not a secure context |
+| `http://127.0.0.1`, `https://127.0.0.1` | `SecurityError: This is an invalid domain.` An IP address cannot own a passkey |
+| `https://reg.test`, certificate not trusted, warning clicked through | `NotAllowedError: WebAuthn is not supported on sites with TLS certificate errors.` |
+| `http://localhost`, or an `https` name with an accepted certificate | Works |
+
+Plain HTTP to another machine is not a case to solve: a production registry refuses it, and so does the CLI.
+
+**What an anonymous visitor makes the database do.** The API ran as on Lambda (`Production`, `PublicOrigin`,
+`Pooling=false`, `Database:Migrate=validate`) against Postgres 18.6, counting connections. Any connection, even a refused
+one, resumes a paused Aurora, which then stays awake for at least five minutes.
+
+| Anonymous request | Connections |
+|---|---|
+| The first request to a new instance, whatever it asks for | 6 (startup checks, Data Protection keys, client seeding) |
+| `/connect/authorize` for the CLI's client | 1 |
+| Any page with a made-up sign-in cookie | 1 (the unknown key id reloads the key ring) |
+| `/connect/token` with a made-up refresh token | 2 |
+| Any API call with a made-up `protostar_pat_` token | 1 |
+| `/health` | 1 |
+| `/login`, `/v1/meta`, discovery, `/mcp` without a token, a junk bearer token | 0 |
+
+So the registry can be kept awake today, before any new sign-in exists. One request every five minutes is enough. It costs
+between about $44 a month (0.5 ACU) and $175 (the 2 ACU ceiling) at ADR 0015's prices.
+
+## Decision
+
+### 1. Three providers, one ordered setting
+
+`SignIn__Providers` lists what the registry offers, in the order the page shows it: `passkey`, `password`, `github`.
+
+| `SignIn__Providers` | `GitHub__ClientId` | What the registry offers |
+|---|---|---|
+| unset | set | **GitHub only, exactly as today** |
+| unset | unset | The built-in sign-in: `passkey` where the address allows it, otherwise `password` |
+| set | | What it lists |
+
+- **`passkey` needs a fixed address:** `PublicOrigin` or `OpenIddict__Issuer` set to `https` with a host name, not an IP
+  address. That host is the passkeys' domain (RP ID). Listing `passkey` without it, or `github` without its client id and
+  secret, stops startup with a message naming the setting.
+- **Changing the host name later disables every passkey.** People then get in with a recovery code. The docs say so where the
+  name is chosen.
+- `GitHub__Registration` is `open` (any GitHub account may join) or `invite`. Unset, it is `open` when `SignIn__Providers`
+  is unset too, which is today's behaviour, and `invite` otherwise. Built-in accounts always need an invite.
+- One log line at startup names the providers and who may join.
+- Development keeps its `dev` provider on top of these.
+
+The hosted registry sets `SignIn__Providers=passkey,github` and `GitHub__Registration=invite`.
+
+### 2. Without passkeys: a password the registry makes
+
+Where a passkey cannot work, a person signs in with a password that the registry generates (128 random bits, shown once,
+meant for a password manager). Nobody chooses one.
+
+- **Nothing can be guessed, so nothing needs limiting.** No lockout, no failure counter, no slow hash. The registry stores
+  a SHA-256 and looks the password up by it, as it does for access tokens (ADR 0006).
+- There is no user name to try, so no way to find out who has an account, and nobody to lock out.
+- **Cost:** it cannot be memorised, and it is tedious to type on a phone. People sign in once per machine, so this is rare.
+- It is a plain form and works without JavaScript.
+
+### 3. Accounts are made with an invite, and the first account is an invite too
+
+An invite is a random code (128 bits). It works once, can be revoked until it is used, and is stored as a hash. It
+may be for an administrator, who can invite others.
+
+- **Delivery:** a link the inviter sends however they like: `https://<registry>/join#<code>`. A browser does not send the part after `#`,
+  so the code stays out of access logs, and a chat app that previews the link uses nothing up. Without
+  JavaScript the person pastes the code into the page.
+- **Expiry:** 7 days when made on the page, 24 hours when made by an operator command.
+- **Use:** the account and the used mark are saved in one transaction, so two people cannot use one invite.
+- **A GitHub sign-in without an invite is refused** when registration is `invite`. The page names the GitHub account, says
+  no account was made, and stores nothing. With an invite, the code travels in the GitHub sign-in's sealed state. Someone
+  who already has an account never needs one.
+
+**The first account** is an administrator's invite, obtained in one of two ways:
+
+- **Self-hosted:** when a registry with a built-in provider starts with no accounts, it prints a setup link to the
+  container's log. Each start replaces it. It goes to the console only, never through the logger, so it is not exported
+  with telemetry. `SignIn__SetupLinkInLog=false` turns it off.
+- **Lambda:** `scripts/run-job.sh <tag> create-invite --admin`, with `SignIn__SetupLinkInLog=false` on the function. The link
+  is printed in the task's log, which CloudWatch keeps for 30 days. The code is dead once used, or after 24 hours. Run it
+  from an operator's terminal, not from a CI workflow, whose log more people can read.
+
+Whoever reaches a new registry first sees the ordinary sign-in page and can do nothing with it.
+
+Only administrators invite. Accounts from before the upgrade are not administrators; `make-admin <account>` changes that.
+An administrator cannot read other people's data and cannot reset their sign-in.
+
+### 4. Getting back in, without email
+
+| Situation | Way back |
+|---|---|
+| Lost one of several passkeys | Use another. An account can have up to 20, each with a name and last use |
+| Lost all of them, or the password | A recovery code. Eight are shown when the account is made; each works once, and signs in to a page that asks for a new passkey or password |
+| Lost the codes too | The operator runs `create-recovery-link <account>`: one use, 24 hours |
+| GitHub-only account | GitHub's own recovery, or the operator |
+
+- Signing in with a recovery code or link does not remove the old passkeys, because the person may only have forgotten a
+  device. The page shows them, with a button that removes them.
+- `--sign-out-everywhere` on the command also ends every browser session, client sign-in and access token of the account.
+  It is for a stolen device.
+- To make ending browser sessions possible, an account records the time before which its sign-in cookies no longer count.
+- **Cost:** whoever runs the server can get into any account. They already hold the database, so this adds nothing.
+
+### 5. One account, several ways in
+
+- **The account is `User`, and its id never changes.** `GitHubId` becomes optional and a `GitHubLogin` column is added.
+  Passkeys, one-time codes and passwords get their own tables. A table of external identities is left until there is a second external
+  provider.
+- **The sign-in cookie carries the registry's own user id.** A cookie from before the upgrade, which carries the GitHub id,
+  keeps working.
+- **Linking happens only while signed in,** on `/account`, after signing in again if the last sign-in is over ten minutes
+  old. The registry never links by matching a name or an email.
+- A GitHub account that already belongs to another registry account is refused. Accounts are never merged. The last way in
+  cannot be removed.
+- **Existing registries need no step.** With their settings unchanged they behave as today: same ids, same data, same direct
+  redirect to GitHub, same open registration. To add passkeys they set `SignIn__Providers=passkey,github`. That also makes
+  new GitHub accounts need an invite, unless they set `GitHub__Registration=open`.
+- GitHub keeps refreshing the name of an account it made. It does not rename an account whose owner chose a name.
+
+### 6. The CLI and claude.ai need no change
+
+Both open `/connect/authorize` in a browser and wait for a redirect. All of this happens on the registry's pages in
+between.
+
+- **GitHub only:** straight to GitHub, as today, with no page.
+- **Passkey only:** a page with one button, because browsers want a click before a passkey prompt. Under it, links for a
+  recovery code and an invite.
+- **Password only:** the form itself.
+- **Several:** one button for each, in the configured order. The page stays `/login`.
+- `--provider github` goes straight to GitHub. A provider the registry does not offer shows the page, as today.
+- **The page never appears twice in one sign-in.** `protostar auth login` and `setup` make a second authorize request for `/mcp` and wait only
+  30 seconds for it, so a browser that is signed in must pass straight through.
+- `preferred_username` is always sent. `github_login` is sent only for accounts with GitHub; the CLI reads
+  `preferred_username` first.
+- claude.ai's connector gets the same pages, then the consent page as now.
+
+### 7. The passkey code is ASP.NET Core Identity's, without the rest of Identity
+
+We use `IPasskeyHandler<TUser>`, new in .NET 10 and in the shared framework, so there is no new package. We do not use
+`SignInManager`, Identity's cookies or its tables.
+
+It makes the options and verifies the results. It needs a `UserManager` over a store that implements
+`IUserPasskeyStore<User>`, which we write against our own tables. It returns its state as a string and leaves keeping it
+to the caller. It does **not** protect that string: Microsoft's documentation warns that whoever alters it can attach their
+passkey to another account.
+
+We seal the state with Data Protection into a cookie that lasts five minutes (`HttpOnly`, `Secure`, `SameSite=Strict`)
+and clear it when the answer arrives. No state is kept on the server, so any instance can finish what another began. The
+experiment began a sign-in on one instance and finished it on the other. **Cost:** someone who could copy both the cookie and the signed answer
+could replay them for up to five minutes. Identity's own cookie has the same limit.
+
+Passkeys are discoverable (`residentKey: required`) and need user verification. Attestation is not checked: any
+authenticator is accepted.
+
+### 8. On the hosted registry, no proof means no database
+
+A rate limit cannot solve this: a limit low enough to let the database sleep would refuse real people. Instead, the
+hosted registry touches the database only for a request that carries something the registry made.
+
+**`SignIn__Key`** (32 random bytes, from Secrets Manager) turns this on:
+
+- It replaces the Data Protection keys in Postgres, so cookies, GitHub state and passkey state open without a query. The
+  experiment proved a fixed key ring from configuration works with the standard API.
+- Codes, access tokens and each passkey's user handle get a short tag made with it. A browser returns the user handle with
+  every passkey sign-in, so a forged one is refused first. In the experiment a forged handle caused no read and a real one
+  worked.
+- One guard refuses to open a database connection for a request without proof: a sealed cookie or state, a tagged code
+  or handle, a valid signed token, or a code or refresh token that decrypts. A route somebody forgets fails closed.
+- A signed-out browser at `/connect/authorize` goes to the sign-in page before the client is looked up. **Cost:** a
+  misconfigured client is told so after sign-in, not before.
+- `/health` is refused; `/alive` stays.
+- Startup work that needs the database waits for the first request that does.
+
+**The key must exist before the first account.** A passkey's handle cannot be changed later. Replacing the key therefore
+disables every passkey, code and access token, so it is kept like the token certificates. It protects cookies too, so a leaked key
+does have to be replaced.
+
+Self-hosters leave it unset. Their keys stay in Postgres, nothing is tagged, and a database that never sleeps loses nothing.
+
+**What remains:** someone with a real GitHub account can wake the database by completing a GitHub sign-in, because the
+registry must look them up. They are identified by then. Flooding the function itself is a matter for the front door (a
+rate rule in AWS WAF), not for the registry.
+
+### 9. The pages
+
+- **Without JavaScript:** GitHub, password, recovery code and joining with either GitHub or a password all work. Passkeys
+  cannot, and a `<noscript>` says so and points to the others.
+- **Policy:** `/login` sends no Content-Security-Policy today; only the consent pages do. All sign-in pages get
+  `default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'`,
+  with one script file and one style file, nothing inline, and `no-store`. A passkey was made and used under this policy, ending in a form post
+  that redirects to the CLI's loopback address. There is no `form-action`, for the reason the consent page gives: browsers may
+  apply it to that redirect.
+- **Accessibility:** WCAG 2.2 AA. Real buttons and labels, visible focus, errors tied to their field and announced, no time
+  limit that loses what was typed. Codes can be pasted, with or without dashes. A cancelled passkey prompt says what to do
+  next.
+- A failed GitHub sign-in gets a page. Today a bad callback to `/signin-github` answers `500`.
+
+## Consequences
+
+- Self-hosting no longer needs a GitHub app, and the home server guide loses its longest step.
+- Two built-in methods instead of one, because the most common self-hosted address cannot use passkeys.
+- We own the user store, the join flow and the recovery flow. Identity would not have given us invites or recovery without
+  email.
+- The database holds public keys and hashes only. A leaked backup does not let anyone sign in.
+- The hosted host name is now hard to change.
+- Codes, links and passwords are secrets: never logged, traced or put in a query string (ADR 0011).
+- ADR 0015 kept Data Protection keys in Postgres and expected brute-force counters there. On the hosted registry the first
+  moves to `SignIn__Key`; the second is not needed.
+
+## Options considered
+
+**When passkeys cannot work**
+
+- *A password the person chooses.* Familiar, but brings lockouts (which let a stranger lock you out), counters in the
+  database, slow hashing on Lambda and weak passwords. Rejected.
+- *A one-time code in the log at every sign-in.* Only someone with shell access could ever sign in. Rejected, except for
+  the first account.
+- *Require a host name and a trusted certificate.* The cleanest, but it puts DNS and certificates before the first
+  sign-in, in place of the GitHub app we are removing. Rejected as a requirement; the docs recommend it.
+
+**The first account**
+
+- *The first person to sign in becomes the administrator.* Whoever finds the address first owns it. Rejected.
+- *A code in an environment variable.* It stays in the configuration for good. Rejected.
+
+**Passkey implementation**
+
+- *Identity in full* (`AddIdentity`, its tables and `SignInManager`). A second user table beside ours, and a second set of
+  cookies. Rejected.
+- *Fido2NetLib* (`Fido2` 4.x). Complete, and independent of Identity's types, but a dependency for attestation features we do not
+  use. The fallback if Identity's handler falls short.
+- *Our own code.* Rejected: security code with nothing to gain.
+
+**Challenge state**
+
+- *In memory.* Breaks with several instances. Rejected.
+- *A row in Postgres.* Truly single use, but every anonymous visit to the page would write to the database. Rejected.
+
+**Keeping the database asleep**
+
+- *Rate limits by address.* One request in five minutes is under any limit. Per-instance counts mean little on Lambda.
+  Rejected for this purpose.
+- *Accept the cost.* Bounded at about $175 a month by the 2 ACU ceiling. It is the fallback if the guard is late, with an
+  alarm on the database's hours. The key itself cannot be late.
+- *A database that is always on* (about $14 a month, ADR 0015). It removes this problem and the 15 second wait. It was
+  weighed there and is not reopened here.
+
+**Invites**
+
+- *Any member can invite.* Growth without anyone deciding. Rejected as the default.
+- *The code in the query string.* It would be in every access log on the way. Rejected.
+
+## Not verified
+
+- Passkeys in Safari and Firefox, on real devices, and in the browser claude.ai opens on a phone. Some in-app browsers do
+  not support them; a recovery code or GitHub is the way in there.
+- The whole path through CloudFront and Lambda.
+- What capacity Aurora actually uses while something keeps it awake. The dollar figures are list prices times hours.
+
+## Sources
+
+- [ASP.NET Core passkeys](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/passkeys/?view=aspnetcore-10.0),
+  including its limits and the warning about unprotected state (read 2026-12-21), and the .NET 10.0.16 reference assemblies.
+- [Aurora auto-pause](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html):
+  a connection without valid credentials resumes the database; the shortest idle time is 300 seconds (read 2026-12-21).
+- [WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/): a discoverable credential always holds its user handle.
