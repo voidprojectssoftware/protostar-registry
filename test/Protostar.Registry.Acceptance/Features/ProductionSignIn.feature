@@ -57,5 +57,4 @@ Feature: A production registry signs in over HTTPS and goes straight to GitHub
         | setting             | value          | message                                                                |
         | SignIn:Providers    | passkey,github | SignIn__Providers lists passkey, which is not available in this release |
         | SignIn:Providers    | password       | SignIn__Providers lists password, which is not available in this release |
-        | SignIn:Providers    | github         | Set GitHub__Registration=open to let any GitHub account join           |
-        | GitHub:Registration | invite         | GitHub__Registration=invite is not available in this release           |
+        | GitHub:Registration | closed         | GitHub__Registration has 'closed'. It takes open or invite             |

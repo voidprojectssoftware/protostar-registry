@@ -14,6 +14,7 @@
   --control-border: #818b98;
   --warning: #9a6700;
   --success: #1a7f37;
+  --danger: #cf222e;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -27,6 +28,7 @@
     --control-border: #6e7681;
     --warning: #d29922;
     --success: #3fb950;
+    --danger: #ff7b72;
   }
 }
 
@@ -91,3 +93,28 @@ li.client { margin: 1rem 0; }
   text-decoration: none;
 }
 .provider:hover { background: var(--control-hover); }
+button.provider { width: 100%; }
+
+/* A form whose fields are one under the other, and the fields of any form. */
+.stacked { display: block; margin: 1rem 0; text-align: left; }
+.stacked .provider { text-align: center; }
+label { font-weight: 600; }
+.check { display: flex; gap: .5rem; align-items: baseline; flex-basis: 100%; font-weight: inherit; }
+input[type="text"] {
+  display: block;
+  width: 100%;
+  margin: .35rem 0;
+  padding: .6rem .7rem;
+  border: 1px solid var(--control-border);
+  border-radius: .4rem;
+  background: var(--background);
+  color: var(--text);
+  font: 1rem ui-monospace, monospace;
+}
+input[aria-invalid="true"] { border-color: var(--danger); }
+.centered .help { margin: 0 0 1rem; font-size: .85rem; }
+.centered .error { margin: 0 0 .5rem; color: var(--danger); }
+
+.made { border: 1px solid var(--success); border-radius: .5rem; padding: 0 1rem .25rem; margin: 1.5rem 0; }
+ul.past { padding-left: 1.1rem; color: var(--muted); font-size: .9rem; }
+ul.past li { margin: .4rem 0; }

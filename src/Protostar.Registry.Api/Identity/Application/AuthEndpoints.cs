@@ -153,11 +153,15 @@ public static class AuthEndpoints
         // hint) or to the only provider offered, else send them to the registry's sign-in chooser to pick one.
         // The challenge returns to this same authorize request, so its PKCE challenge and state survive.
         var login = await context.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        if (!login.Succeeded || login.Principal?.Identity?.IsAuthenticated != true ||
-            await accounts.OfBrowserAsync(BrowserSignIn.From(login.Principal), context.RequestAborted) is not { } user)
-        {
-            var returnUrl = context.Request.PathBase + context.Request.Path + context.Request.QueryString;
+        var returnUrl = context.Request.PathBase + context.Request.Path + context.Request.QueryString;
+        var account = login.Succeeded && login.Principal?.Identity?.IsAuthenticated == true
+            ? await accounts.OfBrowserAsync(BrowserSignIn.From(login.Principal), context.RequestAborted)
+            : new AccountResult(null, null);
+        if (account.Refusal is { } refusal)
+            return JoinPages.Refused(context, BrowserSignIn.From(login.Principal!).GitHub!.Login, refusal, returnUrl);
 
+        if (account.User is not { } user)
+        {
             if ((providers.ByHint(context.Request.Query["identity_provider"].ToString()) ?? providers.Sole) is { } provider)
             {
                 return Results.Challenge(
@@ -188,7 +192,7 @@ public static class AuthEndpoints
         var client = await consents.ClientNeedingConsentAsync(request.ClientId!, context.RequestAborted);
         if (client is not null)
         {
-            if (await ConsentAsync(context, antiforgery, consents, client, user, login.Principal, request, identity, configuration) is { } answer)
+            if (await ConsentAsync(context, antiforgery, consents, client, user, login.Principal!, request, identity, configuration) is { } answer)
                 return answer;
         }
 

@@ -34,6 +34,10 @@ public sealed class User
 
     public DateTimeOffset CreatedAt { get; private set; }
 
+    /// <summary>Whether the person may invite others. It gives no access to anyone's data or sign-in.</summary>
+    /// <remarks>False for every account from before invites, until the operator's <c>make-admin</c> changes it (ADR 0017 section 3).</remarks>
+    public bool IsAdministrator { get; private set; }
+
     /// <summary>The GitHub login to tell a client about, or <c>null</c> for an account without GitHub.</summary>
     public string? GitHubName => GitHubId is null ? null : GitHubLogin ?? Login;
 
@@ -44,6 +48,9 @@ public sealed class User
         user.RefreshFromGitHub(profile);
         return user;
     }
+
+    /// <summary>Lets the person invite others.</summary>
+    public void MakeAdministrator() => IsAdministrator = true;
 
     /// <summary>Takes the names and avatar GitHub has now, on a sign-in with the account's own GitHub account.</summary>
     /// <exception cref="InvalidOperationException"><paramref name="profile"/> is another GitHub account's.</exception>

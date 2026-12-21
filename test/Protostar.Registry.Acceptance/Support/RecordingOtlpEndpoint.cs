@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -59,6 +60,9 @@ public sealed class RecordingOtlpEndpoint : IAsyncDisposable
                 count++;
         return count;
     }
+
+    /// <summary>Everything received as text: OTLP's strings are readable in it, whatever is around them.</summary>
+    public string ReceivedText => string.Join('\n', _received.Select(export => Encoding.UTF8.GetString(export.Body)));
 
     public async ValueTask DisposeAsync()
     {

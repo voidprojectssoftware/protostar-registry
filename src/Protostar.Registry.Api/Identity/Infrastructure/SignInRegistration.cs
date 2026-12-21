@@ -32,6 +32,7 @@ public static class SignInRegistration
         services.AddSingleton(SignInKey.From(configuration)?.Tags ?? ProofTags.None);
         services.AddSingleton(providers);
         services.AddScoped<AccountService>();
+        services.AddScoped<InviteService>();
         services.AddHostedService<SignInStartupLog>();
 
         var authentication = services.AddAuthentication(options =>
@@ -54,6 +55,12 @@ public static class SignInRegistration
             {
                 AddJsonClaim(context, "urn:github:name", "name");
                 AddJsonClaim(context, "urn:github:avatar", "avatar_url");
+                return Task.CompletedTask;
+            };
+
+            options.Events.OnTicketReceived = context =>
+            {
+                context.Properties?.Items[JoinRefusals.ReturnUrlItem] = context.ReturnUri;
                 return Task.CompletedTask;
             };
 

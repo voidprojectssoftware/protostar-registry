@@ -27,11 +27,16 @@ public static class BrowserSession
     /// <remarks>
     /// So every provider that signs in with a GitHub identity gets its account here, once, as the sign-in completes, and the cookie
     /// names it. A cookie that is only renewed does not come through here: one from an earlier release stays as it is.
+    /// Someone who may not join gets no cookie: <see cref="JoinRefusedException"/>, which <see cref="JoinRefusals"/> answers with a page.
+    /// The invite they brought is in the sign-in's properties (<see cref="JoinRefusals.InviteItem"/>), and is taken out here, because
+    /// what is left in them is kept in the cookie.
     /// </remarks>
     public static void Configure(CookieAuthenticationOptions options)
     {
         options.Events.OnSigningIn = async context =>
         {
+            context.Properties.Items.Remove(JoinRefusals.InviteItem, out var invite);
+            context.Properties.Items.Remove(JoinRefusals.ReturnUrlItem, out var returnUrl);
             if (context.Principal?.Identity is ClaimsIdentity identity)
             {
                 foreach (var old in identity.FindAll(Claim).ToList())
@@ -43,8 +48,10 @@ public static class BrowserSession
                 {
                     var profile = signIn.GitHub ?? throw new InvalidOperationException("GitHub did not return a user id.");
                     var account = await context.HttpContext.RequestServices.GetRequiredService<AccountService>()
-                        .SignInWithGitHubAsync(profile, context.HttpContext.RequestAborted);
-                    identity.AddClaim(new Claim(BrowserSignIn.AccountClaim, account.Id.ToString()));
+                        .SignInWithGitHubAsync(profile, invite, context.HttpContext.RequestAborted);
+                    if (account.User is null)
+                        throw new JoinRefusedException(profile.Login, account.Refusal!.Value, returnUrl);
+                    identity.AddClaim(new Claim(BrowserSignIn.AccountClaim, account.User.Id.ToString()));
                 }
             }
         };

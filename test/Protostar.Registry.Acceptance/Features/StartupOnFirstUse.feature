@@ -29,6 +29,12 @@ Feature: A registry that checks on first use opens no database connection until 
         | GET /login with alice's cookie                    | 6        | 2         |
         | GET /login with a made-up cookie                  | 7        | 3         |
         | GET the CLI's sign-in, signed out                 | 7        | 3         |
+        | GET /join                                         | 6        | 0         |
+        | GET /invites signed out                           | 6        | 2         |
+        | POST /join with text that is no invite            | 6        | 0         |
+        | POST /join with a made-up invite                  | 7        | 2         |
+        | POST /join with a made-up tagged invite           | 7        | 2         |
+        | POST /join with an invite                         | 7        | 3         |
 
     # With SignIn__Key (registry#283) a cookie is opened, and a made-up credential refused, without the database.
     Scenario: What it opens when the registry has a sign-in key
@@ -44,6 +50,12 @@ Feature: A registry that checks on first use opens no database connection until 
         | GET /v1/skills with a made-up tagged access token        | 5        | 0         |
         | POST /mcp with a made-up tagged access token             | 5        | 0         |
         | GET /v1/access-tokens/current with alice's access token  | 8        | 4         |
+        | GET /join                                                | 5        | 0         |
+        | GET /invites signed out                                  | 5        | 0         |
+        | POST /join with text that is no invite                   | 5        | 0         |
+        | POST /join with a made-up invite                         | 5        | 0         |
+        | POST /join with a made-up tagged invite                  | 5        | 0         |
+        | POST /join with an invite                                | 6        | 2         |
 
     # Listing projects opens 3 connections of its own.
     Scenario: Requests that arrive together share one run of the checks
