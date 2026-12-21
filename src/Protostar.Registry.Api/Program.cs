@@ -32,6 +32,13 @@ var originSecret = OriginSecret.From(builder.Configuration);
 // host right after it is built, before the operator commands or the schema step.
 var migrationModeRead = SchemaMigration.TryReadMode(builder.Configuration, out var migrationMode, out var migrationModeError);
 
+// Startup:Checks: whether the checks before serving (the schema, the object store's owner) run now, the default, or wait for the first use
+// of what they protect, so that a cold start on AWS Lambda opens no database connection (StartupGate). Only for serving: an operator command
+// always checks for itself. A command missing from this list would be gated too, never unchecked.
+var checksOnFirstUse = StartupGate.ChecksOnFirstUse(builder.Configuration) && args is not
+    ["migrate" or "sweep-orphan-blobs" or "reparse-sessions" or "reindex-search" or "compact-sessions"
+        or ObjectStoreOwnership.AdoptCommand or ObjectStoreOwnership.AdoptFolderCommand, ..];
+
 // `migrate --script` writes SQL to stdout, so the migrate commands keep every log line on stderr.
 if (args is ["migrate", ..])
     builder.Services.Configure<ConsoleLoggerOptions>(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
@@ -302,8 +309,10 @@ builder.Services.AddOpenApi(options =>
     options.AddOperationTransformer<OAuthSecuritySchemeTransformer>();
 });
 
-// Seed the public CLI client outside the test host (which has no live database).
-if (!builder.Environment.IsEnvironment("Testing"))
+// Seed the public CLI client outside the test host (which has no live database). With the checks on first use the gate seeds it after them.
+if (checksOnFirstUse)
+    builder.Services.AddStartupGate(migrationMode);
+else if (!builder.Environment.IsEnvironment("Testing"))
     builder.Services.AddHostedService<OpenIddictClientSeeder>();
 
 // Seed the browser client the Scalar UI logs in with. Development only; never seed it in production.
@@ -393,6 +402,9 @@ if (args is ["compact-sessions", ..])
 // body, no database connection (registry#268). Adds nothing unless OriginSecret is set.
 app.UseOriginSecret(originSecret);
 
+// Around everything that may need the database: a request the startup checks refused is answered 503 (Startup:Checks=first-use only).
+app.UseStartupGate();
+
 // First of the rest, so everything after it (OpenIddict's HTTPS check, issuer, redirects) sees the public scheme and host:
 // PublicOrigin when it is set, otherwise what a known proxy forwarded.
 app.UseRegistryForwardedHeaders(app.Configuration);
@@ -406,6 +418,7 @@ app.UseMcpOriginCheck();
 app.UseBrowserPageHeaders();
 
 app.UseAuthentication();
+app.UseStartupGateAfterAuthentication();
 app.UseAuthorization();
 
 // After authorization, so it knows the caller: a read-only browser sign-in calling a write tool is asked to step up.
@@ -422,8 +435,9 @@ app.UseUploadLimits();
 // before app.Run starts the hosted services (the client seeders, the orphan sweep), so they always see the
 // current schema. EF Core takes a database lock for the duration, so two instances starting together do not
 // both migrate; the registry runs as one instance anyway (docs/deploy/production.md). A database a newer build
-// migrated is refused, untouched, with a non-zero exit (SchemaMigration).
-if (!app.Environment.IsEnvironment("Testing") && !await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
+// migrated is refused, untouched, with a non-zero exit (SchemaMigration). With Startup:Checks=first-use, StartupGate
+// runs this and the next check instead, before the first connection and the first call to the store.
+if (!checksOnFirstUse && !app.Environment.IsEnvironment("Testing") && !await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
     return 1;
 
 // Then, with the schema current, refuse an object store that is not this database's: an unmounted volume, an emptied
@@ -431,7 +445,7 @@ if (!app.Environment.IsEnvironment("Testing") && !await SchemaMigration.PrepareF
 // install from before buckets had markers takes the bucket its blobs are in. On a recognised store this is one small read.
 // Not skipped by Database:Migrate=off. The migrate command does not look at the store at all: where migrating is its own
 // step, that step often has only the connection string.
-if (!app.Environment.IsEnvironment("Testing") && !await ObjectStoreOwnership.CheckAsync(app.Services))
+if (!checksOnFirstUse && !app.Environment.IsEnvironment("Testing") && !await ObjectStoreOwnership.CheckAsync(app.Services))
     return 1;
 
 if (app.Environment.IsDevelopment())

@@ -23,6 +23,19 @@ public enum ObjectStoreVerdict
     MarkerForeign,
 }
 
+/// <summary>How a check of the store ended (<see cref="ObjectStoreOwnership.CheckScopeAsync"/>).</summary>
+internal enum ObjectStoreCheck
+{
+    /// <summary>The store is this database's.</summary>
+    Passed,
+
+    /// <summary>It is not, or nothing shows that it is.</summary>
+    Refused,
+
+    /// <summary>The marker could not be read, so nothing is known about the store.</summary>
+    Unreadable,
+}
+
 /// <summary>What an unmarked store and the database hold, for <see cref="ObjectStoreOwnership.Judge"/>.</summary>
 /// <param name="StoreHasBlobs">Whether the store holds any blob. Only looked up when <paramref name="Sampled"/> is 0.</param>
 /// <param name="Sampled">How many of the blobs the database references were looked for; 0 when it references none.</param>
@@ -107,22 +120,28 @@ public static class ObjectStoreOwnership
     public static async Task<bool> CheckAsync(IServiceProvider services, bool mayTake = true, CancellationToken cancellationToken = default)
     {
         await using var scope = services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<RegistryDbContext>();
-        var store = scope.ServiceProvider.GetRequiredService<IBlobStore>();
-        var logger = Logger(scope.ServiceProvider);
-        var provider = Provider(scope.ServiceProvider);
+        return await CheckScopeAsync(scope.ServiceProvider, mayTake, StoreWait, cancellationToken) == ObjectStoreCheck.Passed;
+    }
+
+    /// <summary><see cref="CheckAsync"/> in the caller's scope, waiting up to <paramref name="storeWait"/> for a store that does not answer.</summary>
+    internal static async Task<ObjectStoreCheck> CheckScopeAsync(IServiceProvider scope, bool mayTake, TimeSpan storeWait, CancellationToken cancellationToken)
+    {
+        var db = scope.GetRequiredService<RegistryDbContext>();
+        var store = scope.GetRequiredService<IBlobStore>();
+        var logger = Logger(scope);
+        var provider = Provider(scope);
 
         for (var attempt = 1; ; attempt++)
         {
             Guid? marker;
             try
             {
-                marker = await ReadMarkerOnceAvailableAsync(store, provider, logger, cancellationToken);
+                marker = await ReadMarkerOnceAvailableAsync(store, provider, storeWait, logger, cancellationToken);
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
             {
                 logger.ObjectStoreUnreadable(exception, Setting(provider));
-                return false;
+                return ObjectStoreCheck.Unreadable;
             }
 
             var record = await db.ObjectStoreRecords.AsNoTracking().SingleOrDefaultAsync(cancellationToken);
@@ -138,7 +157,7 @@ public static class ObjectStoreOwnership
             {
                 if (!hadMarker)
                     await ConfirmAsync(db, marker!.Value, provider, cancellationToken);
-                return true;
+                return ObjectStoreCheck.Passed;
             }
 
             if (verdict is ObjectStoreVerdict.NewInstall or ObjectStoreVerdict.BelongsTogether)
@@ -146,7 +165,7 @@ public static class ObjectStoreOwnership
                 if (!mayTake)
                 {
                     logger.ObjectStoreNotTakenYet(Setting(provider));
-                    return false;
+                    return ObjectStoreCheck.Refused;
                 }
 
                 var storeId = await ClaimAsync(db, record, marker, provider, cancellationToken);
@@ -160,7 +179,7 @@ public static class ObjectStoreOwnership
                         logger.ObjectStoreTaken(Setting(provider), storeId);
                     else
                         logger.ObjectStoreRecognisedByContent(Setting(provider), found.Found, found.Sampled, storeId);
-                    return true;
+                    return ObjectStoreCheck.Passed;
                 }
 
                 // Another registry wrote its own marker in the same moment.
@@ -177,7 +196,7 @@ public static class ObjectStoreOwnership
                 logger.ObjectStoreFolderUnmarked(Why(hadMarker, found), AdoptCommand);
             else
                 logger.ObjectStoreBucketUnmarked(Why(hadMarker, found), AdoptCommand);
-            return false;
+            return ObjectStoreCheck.Refused;
         }
     }
 
@@ -289,7 +308,7 @@ public static class ObjectStoreOwnership
             set => set.SetProperty(r => r.Provider, provider).SetProperty(r => r.MarkedAt, now), cancellationToken);
     }
 
-    private static async Task<Guid?> ReadMarkerOnceAvailableAsync(IBlobStore store, string provider, ILogger logger, CancellationToken cancellationToken)
+    private static async Task<Guid?> ReadMarkerOnceAvailableAsync(IBlobStore store, string provider, TimeSpan storeWait, ILogger logger, CancellationToken cancellationToken)
     {
         var waiting = System.Diagnostics.Stopwatch.StartNew();
         for (var waited = false; ; waited = true)
@@ -298,10 +317,10 @@ public static class ObjectStoreOwnership
             {
                 return await ReadMarkerAsync(store, cancellationToken);
             }
-            catch (BlobStoreUnavailableException) when (waiting.Elapsed < StoreWait)
+            catch (BlobStoreUnavailableException) when (waiting.Elapsed < storeWait)
             {
                 if (!waited)
-                    logger.WaitingForObjectStore(Setting(provider), (int)StoreWait.TotalSeconds);
+                    logger.WaitingForObjectStore(Setting(provider), (int)storeWait.TotalSeconds);
                 await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
             }
         }

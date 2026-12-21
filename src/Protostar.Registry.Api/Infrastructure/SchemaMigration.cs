@@ -60,12 +60,18 @@ public static class SchemaMigration
     /// <returns><see langword="false"/> when the registry must not start; nothing was changed.</returns>
     public static async Task<bool> PrepareForStartAsync(IServiceProvider services, MigrationMode mode, CancellationToken cancellationToken = default)
     {
+        await using var scope = services.CreateAsyncScope();
+        return await PrepareScopeAsync(scope.ServiceProvider, mode, cancellationToken);
+    }
+
+    /// <summary><see cref="PrepareForStartAsync"/> in the caller's scope, on its <see cref="RegistryDbContext"/> and so on the connection it holds open.</summary>
+    internal static async Task<bool> PrepareScopeAsync(IServiceProvider scope, MigrationMode mode, CancellationToken cancellationToken)
+    {
         if (mode == MigrationMode.Off)
             return true;
 
-        await using var scope = services.CreateAsyncScope();
-        var database = scope.ServiceProvider.GetRequiredService<RegistryDbContext>().Database;
-        var logger = Logger(scope.ServiceProvider);
+        var database = scope.GetRequiredService<RegistryDbContext>().Database;
+        var logger = Logger(scope);
         if (!await RefuseNewerSchemaAsync(database, logger, cancellationToken))
             return false;
 

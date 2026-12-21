@@ -202,7 +202,8 @@ public sealed class TelemetryArchitectureTests
 
         // A new adapter is added here and to the contract suite (BlobStoreContract in the acceptance project).
         var stores = Api.GetTypes().Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IBlobStore).IsAssignableFrom(t)).ToList();
-        Assert.Equal([typeof(FileSystemBlobStore), typeof(S3BlobStore), typeof(TracedBlobStore)], stores.OrderBy(t => t.Name));
+        // GatedBlobStore goes around TracedBlobStore, not around an adapter.
+        Assert.Equal([typeof(FileSystemBlobStore), typeof(GatedBlobStore), typeof(S3BlobStore), typeof(TracedBlobStore)], stores.OrderBy(t => t.Name));
     }
 
     [Fact]

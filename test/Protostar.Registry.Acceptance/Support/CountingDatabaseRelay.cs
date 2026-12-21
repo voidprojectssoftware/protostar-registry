@@ -18,6 +18,7 @@ public sealed class CountingDatabaseRelay : IAsyncDisposable
     private readonly int _port;
     private readonly Task _accepting;
     private int _connections;
+    private int _open;
 
     /// <param name="connectionString">The connection string of the database to relay to.</param>
     public CountingDatabaseRelay(string connectionString)
@@ -40,6 +41,12 @@ public sealed class CountingDatabaseRelay : IAsyncDisposable
     /// <summary>How many connections have been opened through the relay.</summary>
     public int Connections => Volatile.Read(ref _connections);
 
+    /// <summary>How many of them are still open.</summary>
+    public int Open => Volatile.Read(ref _open);
+
+    /// <summary>Whether the database is still waking: a connection is accepted and hears nothing until this is false again, as with a paused Aurora.</summary>
+    public bool Asleep { get; set; }
+
     private async Task AcceptAsync()
     {
         try
@@ -48,6 +55,7 @@ public sealed class CountingDatabaseRelay : IAsyncDisposable
             {
                 var client = await _listener.AcceptTcpClientAsync(_stop.Token);
                 Interlocked.Increment(ref _connections);
+                Interlocked.Increment(ref _open);
                 _ = RelayAsync(client);
             }
         }
@@ -63,6 +71,8 @@ public sealed class CountingDatabaseRelay : IAsyncDisposable
         {
             try
             {
+                while (Asleep)
+                    await Task.Delay(20, _stop.Token);
                 await server.ConnectAsync(_host, _port, _stop.Token);
                 var (near, far) = (client.GetStream(), server.GetStream());
                 // Either side closing ends the connection; disposing both ends the other copy.
@@ -70,6 +80,10 @@ public sealed class CountingDatabaseRelay : IAsyncDisposable
             }
             catch (Exception e) when (e is IOException or SocketException or OperationCanceledException)
             {
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _open);
             }
         }
     }

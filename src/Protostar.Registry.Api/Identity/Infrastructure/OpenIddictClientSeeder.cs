@@ -31,8 +31,13 @@ public sealed class OpenIddictClientSeeder : IHostedService
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         using var scope = _services.CreateScope();
-        var manager = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+        await SeedAsync(scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>(), cancellationToken);
+    }
 
+    /// <summary>Seeds the clients that are absent: one read each, and nothing written once they are there.</summary>
+    /// <remarks>Also run by <see cref="Infrastructure.StartupGate"/>, in place of the hosted service, when the startup checks wait for the first use.</remarks>
+    internal static async Task SeedAsync(IOpenIddictApplicationManager manager, CancellationToken cancellationToken)
+    {
         await SeedAsync(manager, LoopbackClient(CliClientId, "protostar CLI", RegistryAuthorization.FullScope), cancellationToken);
         await SeedAsync(manager,
             LoopbackClient(McpClientId, "MCP client (Claude Code and others)", RegistryAuthorization.FullScope, RegistryAuthorization.ReadScope),
