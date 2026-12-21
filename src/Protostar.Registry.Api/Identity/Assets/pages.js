@@ -25,7 +25,7 @@ if (navigator.clipboard) {
         said.textContent = "Copied.";
       } catch {
         source.select();
-        said.textContent = "Copy the selected link yourself: the browser did not allow it.";
+        said.textContent = "Copy the selected text yourself: the browser did not allow it.";
       }
     });
   }

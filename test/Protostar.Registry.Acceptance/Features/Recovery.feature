@@ -123,6 +123,12 @@ Feature: Someone who lost their passkeys gets back in, and nobody gets into anot
       Then that browser is at carol's account page, which says she used a recovery code and asks for a new passkey
       And the link signs nobody in again
 
+    Scenario: The command's telemetry has neither the link nor the account it was given
+      Given a registry with a sign-in key that offers passkeys
+      And "Zebulon-Quill" has joined with a passkey
+      When the operator runs "create-recovery-link Zebulon-Quill" with a collector
+      Then the collector has the command's trace "Command.create-recovery-link" and its span "RecoveryService.MakeLinkForOperator", and nowhere "Zebulon" or an invite's code
+
     Scenario Outline: A recovery link the operator cannot make
       Given a registry with a sign-in key that offers passkeys
       And "carol" has joined with a passkey

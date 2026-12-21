@@ -19,13 +19,16 @@ public sealed class AccountWaysIn
 
     private readonly User _account;
     private readonly List<Passkey> _passkeys;
+    private readonly bool _gitHubSignsIn;
 
     /// <param name="account">The account.</param>
     /// <param name="passkeys">All of its passkeys, as read with it.</param>
-    public AccountWaysIn(User account, IEnumerable<Passkey> passkeys)
+    /// <param name="gitHubSignsIn">Whether the registry offers GitHub. Without it, an account's GitHub account is no way in.</param>
+    public AccountWaysIn(User account, IEnumerable<Passkey> passkeys, bool gitHubSignsIn = true)
     {
         _account = account;
         _passkeys = [.. passkeys];
+        _gitHubSignsIn = gitHubSignsIn;
         if (_passkeys.Any(p => p.UserId != account.Id))
             throw new ArgumentException("A passkey of another account was given.", nameof(passkeys));
     }
@@ -33,8 +36,8 @@ public sealed class AccountWaysIn
     /// <summary>The account's passkeys, oldest first.</summary>
     public IReadOnlyList<Passkey> Passkeys => [.. _passkeys.OrderBy(p => p.CreatedAt)];
 
-    /// <summary>Whether the account can be signed in to with GitHub.</summary>
-    public bool HasGitHub => _account.GitHubId is not null;
+    /// <summary>Whether the account can be signed in to with GitHub: it belongs to a GitHub account, and the registry offers GitHub.</summary>
+    public bool HasGitHub => _gitHubSignsIn && _account.GitHubId is not null;
 
     /// <summary>Whether another passkey may be added.</summary>
     public bool CanAdd => _passkeys.Count < MaxPasskeys;

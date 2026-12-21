@@ -42,6 +42,9 @@ public sealed class AuthProviders
     /// <summary>Whether the <see cref="DevelopmentSignInHandler"/> provider (hint <c>dev</c>) is offered.</summary>
     public bool OffersDevelopmentSignIn => All.Contains(DevelopmentLocal);
 
+    /// <summary>Whether GitHub is offered, so an account that belongs to a GitHub account can sign in with it.</summary>
+    public bool OffersGitHub => All.Contains(GitHub);
+
     /// <summary>Whether passkeys are offered.</summary>
     public bool OffersPasskeys => All.Contains(Passkey);
 

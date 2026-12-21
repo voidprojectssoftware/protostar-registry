@@ -19,9 +19,11 @@ public sealed class AccountWaysInService
     private readonly PasskeyCeremonies _ceremonies;
     private readonly ProofTags _tags;
     private readonly TimeProvider _time;
+    private readonly bool _gitHubSignsIn;
 
-    public AccountWaysInService(RegistryDbContext db, PasskeyCeremonies ceremonies, ProofTags tags, IServiceProvider services)
+    public AccountWaysInService(RegistryDbContext db, PasskeyCeremonies ceremonies, ProofTags tags, AuthProviders providers, IServiceProvider services)
     {
+        _gitHubSignsIn = providers.OffersGitHub;
         _db = db;
         _ceremonies = ceremonies;
         _tags = tags;
@@ -274,7 +276,7 @@ public sealed class AccountWaysInService
         if (accounts is null || await accounts.SingleOrDefaultAsync(cancellationToken) is not { } account || !account.CountsSignInAt(browser.SignedInAt))
             return null;
         var passkeys = await _db.Passkeys.Where(p => p.UserId == account.Id).ToListAsync(cancellationToken);
-        return (account, new AccountWaysIn(account, passkeys));
+        return (account, new AccountWaysIn(account, passkeys, _gitHubSignsIn));
     }
 
     // The save of a change to the ways in, or Changed when another tab or browser changed them since they were read.

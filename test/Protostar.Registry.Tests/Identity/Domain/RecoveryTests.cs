@@ -170,6 +170,17 @@ public sealed class RecoveryTests
     }
 
     [Fact]
+    public void A_github_account_is_no_way_in_on_a_registry_that_does_not_offer_github()
+    {
+        var account = User.FromGitHub(new GitHubProfile("42", "alice", null, null), Now);
+        var only = PasskeyOf(account);
+        var waysIn = new AccountWaysIn(account, [only], gitHubSignsIn: false);
+
+        Assert.True(waysIn.IsLastWayIn(only));
+        Assert.Equal(WaysInRefusal.LastWayIn, waysIn.Remove(only.Id, out _));
+    }
+
+    [Fact]
     public void Removing_one_of_two_changes_the_accounts_ways_in()
     {
         var account = Account();
