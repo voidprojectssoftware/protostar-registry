@@ -82,7 +82,8 @@ public sealed class SignInRegistrationTests
         var lines = new Lines();
         using var services = Compose(environmentName, gitHubApp ? new() { ["GitHub:ClientId"] = "id", ["GitHub:ClientSecret"] = "secret" } : null, lines);
 
-        foreach (var service in services.GetServices<IHostedService>())
+        // Only the registry's own: Data Protection's would write a key to this machine's profile.
+        foreach (var service in services.GetServices<IHostedService>().Where(s => s.GetType().Assembly == typeof(SignInRegistration).Assembly))
             await service.StartAsync(CancellationToken.None);
 
         Assert.Equal(expected, lines.Written);
