@@ -131,7 +131,8 @@ An administrator cannot read other people's data and cannot reset their sign-in.
   Passkeys, one-time codes and passwords get their own tables. A table of external identities is left until there is a second external
   provider.
 - **The sign-in cookie carries the registry's own user id.** A cookie from before the upgrade, which carries the GitHub id,
-  keeps working.
+  keeps working. A GitHub sign-in's cookie keeps the GitHub id where it was and gets the registry's id beside it: the release
+  before reads that place as a GitHub id, so during a deploy it would make a second account from anything else put there.
 - **Linking happens only while signed in,** on `/account`, after signing in again if the last sign-in is over ten minutes
   old. The registry never links by matching a name or an email.
 - A GitHub account that already belongs to another registry account is refused. Accounts are never merged. The last way in

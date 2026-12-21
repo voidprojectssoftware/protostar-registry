@@ -21,11 +21,16 @@ public static class SignInRegistration
     /// request's scheme and host, so behind a proxy that is the public origin once forwarded headers apply, or
     /// <c>PublicOrigin</c> when it is set (<see cref="Infrastructure.PublicOrigin"/>).
     /// </remarks>
+    /// <exception cref="InvalidOperationException">The sign-in settings cannot be honored (<see cref="SignInSettings.From"/>).</exception>
     public static IServiceCollection AddRegistrySignIn(
         this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
-        var providers = AuthProviders.For(environment);
+        var settings = SignInSettings.From(configuration);
+        var providers = AuthProviders.For(settings, environment);
+        services.AddSingleton(settings);
         services.AddSingleton(providers);
+        services.AddScoped<AccountService>();
+        services.AddHostedService<SignInStartupLog>();
 
         var authentication = services.AddAuthentication(options =>
         {
@@ -36,8 +41,8 @@ public static class SignInRegistration
         .AddCookie(BrowserSession.Configure)
         .AddGitHub(AuthEndpoints.GitHubScheme, options =>
         {
-            options.ClientId = configuration["GitHub:ClientId"] ?? "placeholder";
-            options.ClientSecret = configuration["GitHub:ClientSecret"] ?? "placeholder";
+            options.ClientId = ValueOrPlaceholder("GitHub:ClientId");
+            options.ClientSecret = ValueOrPlaceholder("GitHub:ClientSecret");
             options.Scope.Add("read:user");
             options.Scope.Add("user:email");
             options.SaveTokens = true;
@@ -55,6 +60,8 @@ public static class SignInRegistration
             authentication.AddScheme<AuthenticationSchemeOptions, DevelopmentSignInHandler>(DevelopmentSignInHandler.SchemeName, null);
 
         return services;
+
+        string ValueOrPlaceholder(string key) => configuration[key] is { } value && !string.IsNullOrWhiteSpace(value) ? value : "placeholder";
     }
 
     private static void AddJsonClaim(OAuthCreatingTicketContext context, string claimType, string jsonKey)

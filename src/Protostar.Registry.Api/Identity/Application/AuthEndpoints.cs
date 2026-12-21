@@ -139,7 +139,7 @@ public static class AuthEndpoints
             ?? throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
 
     private static async Task<IResult> AuthorizeAsync(
-        HttpContext context, RegistryDbContext db, AuthProviders providers, IConfiguration configuration, Sessions.TranscriptService transcripts,
+        HttpContext context, AccountService accounts, AuthProviders providers, IConfiguration configuration, Sessions.TranscriptService transcripts,
         ClientConsentService consents, IAntiforgery antiforgery)
     {
         var request = GetServerRequest(context);
@@ -149,11 +149,12 @@ public static class AuthEndpoints
             return unknown;
 
         // The login step is delegated to an external provider and carried back by the cookie. If the
-        // user isn't signed in yet, auto-forward to a provider they explicitly named (the identity_provider
+        // user isn't signed in yet, or the cookie's account is gone, auto-forward to a provider they explicitly named (the identity_provider
         // hint) or to the only provider offered, else send them to the registry's sign-in chooser to pick one.
         // The challenge returns to this same authorize request, so its PKCE challenge and state survive.
         var login = await context.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        if (!login.Succeeded || login.Principal?.Identity?.IsAuthenticated != true)
+        if (!login.Succeeded || login.Principal?.Identity?.IsAuthenticated != true ||
+            await accounts.OfBrowserAsync(BrowserSignIn.From(login.Principal), context.RequestAborted) is not { } user)
         {
             var returnUrl = context.Request.PathBase + context.Request.Path + context.Request.QueryString;
 
@@ -167,8 +168,6 @@ public static class AuthEndpoints
             return Results.Redirect($"/login?returnUrl={Uri.EscapeDataString(returnUrl)}");
         }
 
-        var user = await FindOrCreateUserAsync(db, login.Principal);
-
         var identity = new ClaimsIdentity(
             authenticationType: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme,
             nameType: Claims.Name,
@@ -177,7 +176,7 @@ public static class AuthEndpoints
         identity.SetClaim(Claims.Subject, user.Id.ToString())
             .SetClaim(Claims.Name, user.Name ?? user.Login)
             .SetClaim(Claims.PreferredUsername, user.Login)
-            .SetClaim("github_login", user.Login);
+            .SetClaim("github_login", user.GitHubName);
 
         identity.SetScopes(request.GetScopes());
         // OpenIddict makes the access token's audience from these; it does not copy the request's resource on its own.
@@ -362,7 +361,7 @@ public static class AuthEndpoints
             Subject = subject,
             PreferredUsername = user.Login,
             Name = user.Name,
-            GitHubLogin = user.Login,
+            GitHubLogin = user.GitHubName,
             AvatarUrl = user.AvatarUrl,
         });
     }
@@ -373,40 +372,6 @@ public static class AuthEndpoints
         return Results.SignOut(
             new AuthenticationProperties { RedirectUri = "/" },
             [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
-    }
-
-    private static async Task<User> FindOrCreateUserAsync(RegistryDbContext db, ClaimsPrincipal principal)
-    {
-        var gitHubId = principal.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? throw new InvalidOperationException("GitHub did not return a user id.");
-        var login = principal.FindFirstValue(ClaimTypes.Name) ?? gitHubId;
-        var name = principal.FindFirstValue("urn:github:name");
-        var avatar = principal.FindFirstValue("urn:github:avatar");
-
-        var user = await db.Users.FirstOrDefaultAsync(u => u.GitHubId == gitHubId);
-        if (user is null)
-        {
-            user = new User
-            {
-                Id = Guid.NewGuid(),
-                GitHubId = gitHubId,
-                Login = login,
-                Name = name,
-                AvatarUrl = avatar,
-                CreatedAt = DateTimeOffset.UtcNow,
-            };
-            db.Users.Add(user);
-        }
-        else
-        {
-            // Keep the profile fresh on each login.
-            user.Login = login;
-            user.Name = name;
-            user.AvatarUrl = avatar;
-        }
-
-        await db.SaveChangesAsync();
-        return user;
     }
 
     /// <summary>Decides which token(s) each claim is emitted into.</summary>

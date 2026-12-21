@@ -151,12 +151,22 @@ What it costs: a skill version over about 3.9 MB of files, or a configuration do
 pushed; a transcript chunk over 4,000,000 bytes compressed is refused until the CLI cuts chunks by `transcriptChunkBytes`
 (cli#385). The CLI already batches memory by `memoryRequestBytes`.
 
-### GitHub sign-in
+### Sign-in
+
+GitHub is the only sign-in this release has, and any GitHub account that reaches the registry may join. A registry that
+sets only the two GitHub variables needs nothing else.
 
 | Variable | Required | Meaning | Example |
 |---|---|---|---|
-| `GitHub__ClientId` | yes | Client id of the GitHub OAuth app for this deployment. Without it the registry boots but nobody can sign in. | `Ov23li...` |
+| `GitHub__ClientId` | yes | Client id of the GitHub OAuth app for this deployment. Without it the registry boots, but nobody can sign in, and a warning in its log says so. | `Ov23li...` |
 | `GitHub__ClientSecret` | yes | That app's client secret. | `...` |
+| `SignIn__Providers` | no, leave unset | The sign-in methods to offer, separated by commas, in the order the sign-in page shows them. Unset means `github`. `passkey` and `password` are planned (ADR 0017) and not available yet. | `github` |
+| `GitHub__Registration` | only when `SignIn__Providers` is set | Who may join with GitHub. `open`: any GitHub account. `invite` is planned and not available yet. | `open` |
+
+A provider or registration this release does not have stops startup with a message naming the setting, so a registry is
+never open to more people than its settings say. So does listing `github` without its client id and secret. Setting
+`SignIn__Providers` without `GitHub__Registration` stops startup too, because it will mean `invite` once invites exist. One
+line in the log at startup says what is offered and who may join.
 
 The GitHub OAuth app's **Authorization callback URL** is:
 

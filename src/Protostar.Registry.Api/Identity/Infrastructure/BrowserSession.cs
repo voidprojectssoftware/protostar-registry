@@ -8,7 +8,7 @@ namespace Protostar.Registry.Api.Identity;
 /// <summary>Ties the registry's own browser forms (the consent page, the consent list) to one sign-in of one browser.</summary>
 /// <remarks>
 /// <para>
-/// Every cookie sign-in gets a random session id claim. ASP.NET Core's antiforgery token already names the signed-in user;
+/// Every cookie sign-in gets a random session id claim, and the registry account it is for (<see cref="BrowserSignIn"/>). ASP.NET Core's antiforgery token already names the signed-in user;
 /// <see cref="AntiforgeryData"/> adds this id to it, so a token from one sign-in is refused after signing out and in again, and a
 /// token copied from another browser of the same user is refused too. A form that approves a client or revokes one is accepted
 /// only with such a token, as a <c>POST</c>.
@@ -23,19 +23,30 @@ public static class BrowserSession
     /// <summary>The claim the session id travels in, inside the sign-in cookie only.</summary>
     public const string Claim = "registry_session";
 
-    /// <summary>Adds a new session id to every cookie sign-in.</summary>
+    /// <summary>Adds a new session id to every cookie sign-in, and the registry account when the provider did not name it.</summary>
+    /// <remarks>
+    /// So every provider that signs in with a GitHub identity gets its account here, once, as the sign-in completes, and the cookie
+    /// names it. A cookie that is only renewed does not come through here: one from an earlier release stays as it is.
+    /// </remarks>
     public static void Configure(CookieAuthenticationOptions options)
     {
-        options.Events.OnSigningIn = context =>
+        options.Events.OnSigningIn = async context =>
         {
             if (context.Principal?.Identity is ClaimsIdentity identity)
             {
                 foreach (var old in identity.FindAll(Claim).ToList())
                     identity.RemoveClaim(old);
                 identity.AddClaim(new Claim(Claim, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16))));
-            }
 
-            return Task.CompletedTask;
+                var signIn = BrowserSignIn.From(context.Principal);
+                if (signIn.AccountId is null)
+                {
+                    var profile = signIn.GitHub ?? throw new InvalidOperationException("GitHub did not return a user id.");
+                    var account = await context.HttpContext.RequestServices.GetRequiredService<AccountService>()
+                        .SignInWithGitHubAsync(profile, context.HttpContext.RequestAborted);
+                    identity.AddClaim(new Claim(BrowserSignIn.AccountClaim, account.Id.ToString()));
+                }
+            }
         };
     }
 
