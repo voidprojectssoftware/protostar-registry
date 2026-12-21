@@ -415,6 +415,9 @@ app.MapDefaultEndpoints();
 // Before authentication, so a request from a foreign origin is refused whatever it carries.
 app.UseMcpOriginCheck();
 
+// The browser pages' headers, also on what authentication answers itself: OpenIddict's refusals and the GitHub callback.
+app.UseBrowserPageHeaders();
+
 app.UseAuthentication();
 app.UseStartupGateAfterAuthentication();
 app.UseAuthorization();
@@ -470,6 +473,7 @@ if (app.Environment.IsDevelopment())
 
 app.MapAuthEndpoints();
 app.MapLoginEndpoints();
+app.MapBrowserPageAssets();
 app.MapAccessTokenEndpoints();
 app.MapClientConsentEndpoints();
 app.MapConsentPageEndpoints();

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using AspNet.Security.OAuth.GitHub;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OAuth;
@@ -17,7 +18,7 @@ public static class SignInRegistration
     /// <remarks>
     /// GitHub falls back to placeholder credentials so the app boots without them (tests, plain
     /// <c>dotnet run</c>); only real <c>GitHub:ClientId</c> and <c>GitHub:ClientSecret</c> make the GitHub leg
-    /// work. GitHub calls back to <c>/signin-github</c> (the handler's default <c>CallbackPath</c>) on the
+    /// work. GitHub calls back to <c>/signin-github</c> (<see cref="GitHubCallback"/>, which answers a failed one with a page) on the
     /// request's scheme and host, so behind a proxy that is the public origin once forwarded headers apply, or
     /// <c>PublicOrigin</c> when it is set (<see cref="Infrastructure.PublicOrigin"/>).
     /// </remarks>
@@ -55,7 +56,13 @@ public static class SignInRegistration
                 AddJsonClaim(context, "urn:github:avatar", "avatar_url");
                 return Task.CompletedTask;
             };
+
+            GitHubCallback.AnswerFailuresWithPages(options);
         });
+
+        // At Information the GitHub handler logs a failed callback's message, which is made of text anyone can put in its address.
+        // GitHubCallback logs what an operator needs of it.
+        services.AddLogging(logging => logging.AddFilter(typeof(GitHubAuthenticationHandler).FullName, LogLevel.Warning));
 
         if (providers.OffersDevelopmentSignIn)
             authentication.AddScheme<AuthenticationSchemeOptions, DevelopmentSignInHandler>(DevelopmentSignInHandler.SchemeName, null);

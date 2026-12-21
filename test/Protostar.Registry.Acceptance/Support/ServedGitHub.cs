@@ -20,12 +20,18 @@ public sealed class ServedGitHub : HttpMessageHandler
     /// <summary>Makes <paramref name="key"/> a person on GitHub, or changes what GitHub says about them.</summary>
     public void Set(string key, long id, string login, string name) => _people[key] = (id, login, name);
 
+    /// <summary>What GitHub answers a request with instead, or <c>null</c> for its usual answer; it may throw, as an unreachable GitHub does.</summary>
+    public Func<HttpRequestMessage, HttpResponseMessage?>? Answer { get; set; }
+
     /// <summary>Puts this under the registry's GitHub handler.</summary>
     public void AddTo(IServiceCollection services) =>
         services.Configure<GitHubAuthenticationOptions>(AuthEndpoints.GitHubScheme, options => options.BackchannelHttpHandler = this);
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        if (Answer?.Invoke(request) is { } instead)
+            return instead;
+
         switch (request.RequestUri!.GetLeftPart(UriPartial.Path))
         {
             case "https://github.com/login/oauth/access_token":

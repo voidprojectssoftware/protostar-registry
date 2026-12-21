@@ -35,6 +35,11 @@
     <ProjectReference Include="..\Protostar.Registry.ServiceDefaults\Protostar.Registry.ServiceDefaults.csproj" />
   </ItemGroup>
 
+  <!-- The files the registry's browser pages load (Identity/Application/BrowserPage.cs). -->
+  <ItemGroup>
+    <EmbeddedResource Include="Identity\Assets\*" LogicalName="browser-page/%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Protostar.Registry.Tests" />
   </ItemGroup>

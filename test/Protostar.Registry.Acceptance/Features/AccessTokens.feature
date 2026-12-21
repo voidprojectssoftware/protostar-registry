@@ -146,6 +146,7 @@ Feature: A container signs in with an access token
       | POST   | /connect/userinfo                            | public    |
       | GET    | /login                                       | public    |
       | GET    | /login/challenge                             | public    |
+      | GET    | /assets/pages.css                            | public    |
       | GET    | /client-consents                             | public    |
       | POST   | /client-consents/{id}/revoke                 | public    |
     And alice's token "viewer" is refused as read-only by every "write" endpoint
