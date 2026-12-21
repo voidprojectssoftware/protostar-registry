@@ -115,6 +115,7 @@ public static class ProtostarAttributes
         public const string Account = "account";
         public const string AccessToken = "access-token";
         public const string Invite = "invite";
+        public const string Passkey = "passkey";
         public const string ClientConsent = "client-consent";
         public const string SyncState = "sync-state";
         public const string Search = "search";

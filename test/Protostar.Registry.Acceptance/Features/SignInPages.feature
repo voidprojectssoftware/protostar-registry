@@ -59,6 +59,33 @@ Feature: Every page of a sign-in is safe to show, and a sign-in that GitHub did 
       Then it is shown a page with the status 403 and the heading "Only administrators can invite"
       And the page is as strict as every page of the registry
 
+    Scenario: The pages of passkeys
+      Given a registry that offers passkeys and needs an invite, whose GitHub is served here
+      When a browser opens "/login"
+      Then it is shown a page with the status 200 and the heading "protostar"
+      And the page is as strict as every page of the registry
+      When a browser chooses to join with a passkey and an invite
+      Then it is shown a page with the status 200 and the heading "Choose your name"
+      And the page is as strict as every page of the registry
+      When it calls itself "<script>alert(1)</script>"
+      Then it is shown a page with the status 400 and the heading "Choose your name"
+      And the page is as strict as every page of the registry
+      When it calls itself "alice"
+      Then it is shown a page with the status 200 and the heading "Make your passkey"
+      And the page is as strict as every page of the registry
+      When its device answers with something that is not a passkey
+      Then it is shown a page with the status 400 and the heading "Make your passkey"
+      And the page is as strict as every page of the registry
+      When it answers again without asking for the options
+      Then it is shown a page with the status 400 and the heading "Start joining again"
+      And the page is as strict as every page of the registry
+      When a browser signs in with a passkey this registry does not know
+      Then it is shown a page with the status 403 and the heading "This registry does not know that passkey"
+      And the page is as strict as every page of the registry
+      When it signs in again without asking for the options
+      Then it is shown a page with the status 400 and the heading "Start the sign-in again"
+      And the page is as strict as every page of the registry
+
     Scenario: A request that OpenIddict refuses is plain text under the same policy
       Given a registry whose GitHub is served here
       When a browser opens "/connect/authorize?client_id=<script>alert(1)</script>&response_type=code"

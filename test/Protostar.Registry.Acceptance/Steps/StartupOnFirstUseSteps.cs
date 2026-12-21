@@ -37,6 +37,8 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
     private string _invite = "";
     private string? _signInKey;
     private string _cookie = "";
+    private string _signInState = "";
+    private string _joinState = "";
     private string _session = "";
     private string _tables = "";
     private string _storeId = "";
@@ -69,6 +71,14 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
         using var browser = scenario.Factory.CreateDefaultClient(scenario.BaseAddress);
         var signedIn = await browser.GetAsync($"{AcceptanceSignIn.Path}?login=alice");
         _cookie = signedIn.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
+        if (_signInKey is not null)
+        {
+            // A passkey ceremony's state from another instance, which opens with the same key.
+            _signInState = StateOf(await browser.PostAsync("/login/passkey/options", new FormUrlEncodedContent([])));
+            _joinState = StateOf(await browser.PostAsync("/join/passkey/options",
+                new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = _invite, ["name"] = "carol" })));
+        }
+
         await scenario.StopAsync();
         _storeId = (await scenario.QueryAsync("""SELECT "StoreId" FROM "ObjectStoreFolders" """)).Single()[0]!;
         _tables = await scenario.TableRowCountsAsync();
@@ -410,6 +420,26 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
             return;
         }
 
+        if (request.Contains("/passkey"))
+        {
+            var (form, cookie, status) = request switch
+            {
+                "POST /login/passkey/options" => (new Dictionary<string, string>(), "", HttpStatusCode.OK),
+                "POST /login/passkey with a made-up answer" => (new() { ["credential"] = MadeUpAnswer(tagged: false) }, _signInState, HttpStatusCode.Forbidden),
+                "POST /login/passkey with a made-up tagged answer" => (new() { ["credential"] = MadeUpAnswer(tagged: true) }, _signInState, HttpStatusCode.Forbidden),
+                "POST /join/passkey/options" => (new() { ["code"] = _invite, ["name"] = "carol" }, "", HttpStatusCode.OK),
+                "POST /join/passkey with a made-up answer" => (new() { ["credential"] = MadeUpAnswer(tagged: true) }, _joinState, HttpStatusCode.BadRequest),
+                _ => throw new ArgumentException(request),
+            };
+            message.RequestUri = new Uri(request.Split(' ')[1], UriKind.Relative);
+            message.Content = new FormUrlEncodedContent(form);
+            if (cookie.Length > 0)
+                message.Headers.Add("Cookie", cookie);
+            var answer = await http.SendAsync(message);
+            Assert.True(answer.StatusCode == status, $"{request} was answered {(int)answer.StatusCode}: {await answer.Content.ReadAsStringAsync()}");
+            return;
+        }
+
         if (request.StartsWith("POST /join"))
         {
             var code = request switch
@@ -503,7 +533,39 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
         }, settings);
     }
 
-    private Dictionary<string, string> SignInKeySettings() => _signInKey is null ? [] : new() { [SignInKey.Setting] = _signInKey };
+    // With the key, the registry offers passkeys too, so the table can say what their ceremonies open.
+    private Dictionary<string, string> SignInKeySettings() => _signInKey is null ? [] : new()
+    {
+        [SignInKey.Setting] = _signInKey,
+        ["SignIn:Providers"] = "passkey,github",
+        ["GitHub:Registration"] = "open",
+        ["PublicOrigin"] = "https://localhost",
+    };
+
+    private static string StateOf(HttpResponseMessage options)
+    {
+        Assert.Equal(HttpStatusCode.OK, options.StatusCode);
+        return options.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
+    }
+
+    // An answer naming an account by a handle nobody made: an id alone, or with a tag the key did not make.
+    private static string MadeUpAnswer(bool tagged)
+    {
+        byte[] handle = [.. Guid.NewGuid().ToByteArray(bigEndian: true), .. tagged ? RandomNumberGenerator.GetBytes(16) : []];
+        return new JsonObject
+        {
+            ["id"] = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16)),
+            ["type"] = "public-key",
+            ["clientExtensionResults"] = new JsonObject(),
+            ["response"] = new JsonObject
+            {
+                ["clientDataJSON"] = "e30",
+                ["authenticatorData"] = "AAAA",
+                ["signature"] = "AAAA",
+                ["userHandle"] = Base64Url.EncodeToString(Encoding.UTF8.GetBytes(Base64Url.EncodeToString(handle))),
+            },
+        }.ToJsonString();
+    }
 
     public async ValueTask DisposeAsync()
     {

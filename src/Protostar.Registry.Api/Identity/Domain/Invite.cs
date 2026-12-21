@@ -119,4 +119,13 @@ public enum JoinRefusal
 
     /// <summary>The invite is too old.</summary>
     InviteExpired,
+
+    /// <summary>The name they chose for an account without GitHub breaks <see cref="AccountName"/>'s rules.</summary>
+    NameInvalid,
+
+    /// <summary>Another account has chosen the name.</summary>
+    NameTaken,
+
+    /// <summary>The passkey they made is one the registry has already: it signs in to an account that exists.</summary>
+    PasskeyKnown,
 }

@@ -93,6 +93,7 @@ public sealed partial class InviteSteps(RegistryScenario scenario) : IAsyncDispo
         void Services(IServiceCollection services)
         {
             _gitHub.AddTo(services);
+            services.AddSingleton<TimeProvider>(_time);
             services.AddSingleton<ClientMetadataDocumentHandler>(new ServedClientMetadataDocuments());
         }
 

@@ -38,6 +38,8 @@ public sealed class RegistryDbContext(DbContextOptions<RegistryDbContext> option
 
     public DbSet<Invite> Invites => Set<Invite>();
 
+    public DbSet<Passkey> Passkeys => Set<Passkey>();
+
     public DbSet<Skill> Skills => Set<Skill>();
 
     public DbSet<SkillVersion> SkillVersions => Set<SkillVersion>();

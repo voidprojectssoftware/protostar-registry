@@ -118,3 +118,7 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 .made { border: 1px solid var(--success); border-radius: .5rem; padding: 0 1rem .25rem; margin: 1.5rem 0; }
 ul.past { padding-left: 1.1rem; color: var(--muted); font-size: .9rem; }
 ul.past li { margin: .4rem 0; }
+
+/* Shown by the script once it knows what works: a passkey's button, a copy button. */
+[hidden] { display: none !important; }
+.passkey .error:empty { display: none; }

@@ -81,6 +81,13 @@ public static class LoginPageEndpoints
         var buttons = new StringBuilder();
         foreach (var provider in providers.All)
         {
+            // A passkey prompt has to start from a click on the registry's page, so its button is a form the script runs.
+            if (provider.Hint == SignInSettings.Passkey)
+            {
+                buttons.Append(PasskeyPages.SignInButton(settings.Passkeys!, returnUrl, others: providers.All.Count > 1));
+                continue;
+            }
+
             var href = $"/login/challenge?provider={Uri.EscapeDataString(provider.Hint)}&returnUrl={Uri.EscapeDataString(returnUrl)}";
             buttons.Append($"<a class=\"provider\" href=\"{H(href)}\">Continue with {H(provider.DisplayName)}</a>");
         }
@@ -90,7 +97,7 @@ public static class LoginPageEndpoints
             ? "<p class=\"note\">Development: add <code>&amp;user=NAME</code> to the dev link to sign in as another dev user.</p>"
             : "";
 
-        var invite = settings.InviteOnly
+        var invite = settings.InviteOnly || settings.Passkeys is not null
             ? $"<p class=\"note\">New here? <a href=\"{H($"{JoinPageEndpoints.Path}?returnUrl={Uri.EscapeDataString(returnUrl)}")}\">Join with an invite</a>.</p>"
             : "";
 

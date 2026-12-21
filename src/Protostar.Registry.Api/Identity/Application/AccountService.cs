@@ -5,10 +5,10 @@ using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Identity;
 
-/// <summary>Finds the registry account a sign-in is for, and makes one for a GitHub account that has none and may join.</summary>
+/// <summary>Finds the registry account a sign-in is for, and makes one for a GitHub account that has none and may join, or for someone with an invite and a passkey.</summary>
 /// <remarks>
 /// The one place an account is made (ADR 0017 section 3). When joining needs an invite, someone without an account and without an invite that
-/// works gets a <see cref="JoinRefusal"/> and nothing is saved, whichever way their sign-in got here.
+/// works gets a <see cref="JoinRefusal"/> and nothing is saved, whichever way their sign-in got here. Joining with a passkey always needs one.
 /// </remarks>
 public sealed class AccountService
 {
@@ -34,6 +34,88 @@ public sealed class AccountService
             var (result, created) = await FindOrCreateAsync(profile, inviteCode, cancellationToken);
             Record(activity, result, created);
             return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    /// <summary>Makes an account named <paramref name="name"/> with its first passkey, with an invite; or says why none was made, and then stores nothing.</summary>
+    /// <param name="accountId">The id the passkey holds as its user handle, which the account gets.</param>
+    /// <param name="name">The name its owner chose.</param>
+    /// <param name="inviteCode">The invite. It is used up in the same save that stores the account and the passkey, or none of the three is stored.</param>
+    /// <param name="passkey">The passkey the browser made, verified.</param>
+    /// <param name="begunAt">When the ceremony that made it began.</param>
+    /// <param name="cancellationToken">Cancels the queries.</param>
+    public async Task<AccountResult> JoinWithPasskeyAsync(
+        Guid accountId, AccountName name, string inviteCode, VerifiedPasskey passkey, DateTimeOffset begunAt, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AccountService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Account);
+        try
+        {
+            var (result, created) = await JoinAsync();
+            Record(activity, result, created);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+
+        async Task<(AccountResult, bool)> JoinAsync()
+        {
+            if (InviteCode.Read(inviteCode, _tags)?.Hash is not { } hash || await _db.Invites.SingleOrDefaultAsync(i => i.Hash == hash, cancellationToken) is not { } invite)
+                return Refused(JoinRefusal.InviteUnknown);
+            var now = DateTimeOffset.UtcNow;
+            if (invite.RefusalAt(now) is { } refusal)
+                return Refused(refusal);
+            if (await IsTakenAsync(name, cancellationToken))
+                return Refused(JoinRefusal.NameTaken);
+
+            // One save, so one transaction: the account, its passkey and the invite's used mark are all stored or none is.
+            var user = User.Named(accountId, name, now);
+            _db.Users.Add(user);
+            _db.Passkeys.Add(Passkey.Of(user, passkey, begunAt, now));
+            invite.Use(user, now);
+            try
+            {
+                await _db.SaveChangesRacingAsync(cancellationToken);
+                return (new AccountResult(user, null), true);
+            }
+            catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException || ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                _db.ChangeTracker.Clear();
+                if (ex is DbUpdateConcurrencyException)
+                {
+                    // Someone else used the invite first, or it was revoked just now.
+                    var after = await _db.Invites.AsNoTracking().SingleOrDefaultAsync(i => i.Id == invite.Id, cancellationToken);
+                    return Refused(after?.RefusalAt(DateTimeOffset.UtcNow) ?? JoinRefusal.InviteUsed);
+                }
+
+                // Someone took the name at the same moment, or the passkey (or the whole answer, sent twice) is stored already.
+                return Refused(ex.InnerException is PostgresException { ConstraintName: var constraint } && constraint?.Contains(nameof(User.ChosenName), StringComparison.Ordinal) == true
+                    ? JoinRefusal.NameTaken
+                    : JoinRefusal.PasskeyKnown);
+            }
+        }
+
+        static (AccountResult, bool) Refused(JoinRefusal refusal) => (new AccountResult(null, refusal), false);
+    }
+
+    /// <summary>Whether an account is called <paramref name="name"/>, in any case: one whose owner chose it, or one GitHub named so.</summary>
+    public async Task<bool> IsNameTakenAsync(AccountName name, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AccountService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Account);
+        try
+        {
+            var taken = await IsTakenAsync(name, cancellationToken);
+            activity.Outcome(ProtostarOutcome.Ok);
+            return taken;
         }
         catch (Exception exception)
         {
@@ -141,6 +223,13 @@ public sealed class AccountService
             ProtostarTelemetry.RecordFailure(activity, exception);
             throw;
         }
+    }
+
+    // A GitHub login that is the same is taken too, so make-admin can tell the two apart; only a chosen name is unique in the database.
+    private Task<bool> IsTakenAsync(AccountName name, CancellationToken cancellationToken)
+    {
+        var key = name.Key;
+        return _db.Users.AnyAsync(u => u.ChosenName == key || u.Login.ToLower() == key, cancellationToken);
     }
 
     private IQueryable<User>? Of(BrowserSignIn browser) => browser switch

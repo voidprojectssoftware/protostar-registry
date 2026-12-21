@@ -34,7 +34,8 @@ OpenIddict__SigningCertificate__Password=...
 OpenIddict__EncryptionCertificate__Base64=...
 OpenIddict__EncryptionCertificate__Password=...
 
-# GitHub sign-in
+# Sign-in: a passkey, or GitHub
+SignIn__Providers=passkey,github                      # passkeys belong to PublicOrigin's host name: never change it afterwards
 GitHub__ClientId=...
 GitHub__ClientSecret=...
 GitHub__Registration=invite                           # a new account needs an invite
@@ -139,9 +140,11 @@ nobody out.
 | An API call with a made-up access token | 2 | 0 |
 | `/join` given a made-up invite | 2 | 0 |
 | `/join` given a real invite | 3 | 2 |
+| Starting a passkey sign-in or join | not measured (the keys are read) | 0 |
+| A passkey answer that names no account the key made | not measured | 0 |
 
 **What still wakes the database:** `/health`, `/connect/authorize` from a signed-out browser, `/connect/token` with a made-up
-code or refresh token, and a completed GitHub sign-in, invited or not, because the account has to be looked up. The key does not cover those.
+code or refresh token, and a completed GitHub or passkey sign-in, invited or not, because the account has to be looked up. The key does not cover those.
 
 The scheduled tasks do not need it: `migrate`, `compact-sessions`, `sweep-orphan-blobs` and `reparse-sessions` make and check no credentials. `create-invite` does need it ([below](#the-first-account-and-invites)). Given a
 malformed one, they stop like the function does. What else changes, and what to do if the key leaks, is in
@@ -170,6 +173,20 @@ create-invite --admin
 - `make-admin <account>` runs the same way and makes someone who already has an account an administrator.
 
 From then on administrators invite people at `<PublicOrigin>/invites`. See [Invites](./production.md#invites).
+
+## Passkeys
+
+```bash
+SignIn__Providers=passkey,github
+```
+
+Someone with an invite then joins with a passkey, or with GitHub. The passkey belongs to `PublicOrigin`'s host name, the one CloudFront
+serves. **Changing that host name later disables every passkey**: browsers offer a passkey only on the host it was made for, and this
+release has no other way in to a passkey account. Choose the name before the first person joins. A function without `PublicOrigin`, or
+with an IP address in it, stops at startup with a message naming the setting.
+
+With `SignIn__Key`, starting a passkey ceremony and refusing a made-up answer wake no database. A passkey sign-in that is real
+does, as a GitHub sign-in does: the passkey has to be looked up and its use recorded. See [Passkeys](./production.md#passkeys).
 
 ## Object store
 

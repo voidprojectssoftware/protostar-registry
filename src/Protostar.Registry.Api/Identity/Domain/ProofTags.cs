@@ -14,6 +14,10 @@ public sealed class ProofKind
     /// <remarks>Shorter than an access token's: it has to be read and pasted by people, and 80 bits cannot be tried out either.</remarks>
     public static readonly ProofKind Invite = new("invite", tagLength: 10);
 
+    /// <summary>The user handle of a <see cref="Passkey"/> (<see cref="PasskeyHandle"/>).</summary>
+    /// <remarks>Nobody types it, and it fits WebAuthn's 64 bytes with room to spare.</remarks>
+    public static readonly ProofKind PasskeyHandle = new("passkey-handle", tagLength: 16);
+
     private ProofKind(string purpose, int tagLength) => (Purpose, TagLength) = (purpose, tagLength);
 
     /// <summary>The name the kind's key is derived with.</summary>

@@ -15,8 +15,8 @@ public static class JoinPageEndpoints
 {
     public const string Path = "/join";
 
-    // Where joining ends when nothing was waiting for it.
-    private const string DonePath = Path + "/done";
+    /// <summary>Where joining ends when nothing was waiting for it.</summary>
+    public const string DonePath = Path + "/done";
 
     public static void MapJoinPageEndpoints(this WebApplication app)
     {
@@ -37,7 +37,7 @@ public static class JoinPageEndpoints
             .WithSummary("Sign in with an invite, from the page")
             .WithDescription("Takes the page's form: `code`, `provider` and `returnUrl`. An invite that works goes with the browser through the " +
                 "provider's sign-in, and makes the account when it comes back.")
-            .ProducesRedirect("To the identity provider's sign-in page.")
+            .ProducesRedirect("To the identity provider's sign-in page. With `provider=passkey`, the page that takes a name instead.")
             .Produces<string>(StatusCodes.Status400BadRequest, "text/html")
             .WithResponseDescription(StatusCodes.Status400BadRequest, "The page again, saying why the invite does not work.");
 
@@ -58,6 +58,9 @@ public static class JoinPageEndpoints
             return JoinPages.Join(context, providers, returnUrl, typed, refusal);
 
         var provider = providers.ByHint(form[JoinPages.ProviderField]) ?? providers.All[0];
+        // A passkey is made on the registry's own pages, after the person chooses a name.
+        if (provider.Hint == SignInSettings.Passkey)
+            return PasskeyPages.ChooseName(context, code.Value, returnUrl);
         return Results.Challenge(
             new AuthenticationProperties { RedirectUri = returnUrl, Items = { [JoinRefusals.InviteItem] = code.Value } }, [provider.Scheme]);
     }
