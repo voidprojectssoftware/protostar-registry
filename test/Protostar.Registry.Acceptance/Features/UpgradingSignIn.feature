@@ -55,6 +55,12 @@ Feature: A registry that signs people in with GitHub is upgraded with no step
       Then the CLI is signed in as the account the other instance made, called "carol"
       And the registry has 1 account
 
+    Scenario: A CLI signed in on the release before is still told its GitHub login here
+      Given a registry that signs people in with GitHub
+      When "carol" signs in to the CLI with GitHub in a new browser
+      And her account is as the release before stores it
+      Then her CLI is told she is "carol", with the GitHub login "carol"
+
     Scenario: A cookie from this release still says to the release before who signed in
       Given a registry that signs people in with GitHub
       When "carol" signs in to the CLI with GitHub in a new browser

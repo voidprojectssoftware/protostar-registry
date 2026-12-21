@@ -85,6 +85,12 @@ public sealed partial class UpgradingSignInSteps
         _cookieFromBefore = () => CookieOfTheReleaseBefore(CarolGitHubId, login, null);
     }
 
+    [When("her account is as the release before stores it")]
+    public Task WhenHerAccountIsAsBefore() => _scenario.ExecuteAsync("""UPDATE "Users" SET "GitHubLogin" = NULL""");
+
+    [Then("her CLI is told she is {string}, with the GitHub login {string}")]
+    public Task ThenHerCliIsTold(string login, string gitHubLogin) => AssertUserInfoAsync(login, gitHubLogin);
+
     [Given("two accounts without GitHub, {string} and {string}")]
     public Task GivenAccountsWithoutGitHub(string first, string second) => _scenario.ExecuteAsync(
         $"""
