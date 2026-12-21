@@ -62,6 +62,12 @@ public static class ProtostarTelemetry
         return Source.StartActivity(Name(typeof(TService), "Pass"), ActivityKind.Internal, parentContext: default);
     }
 
+    /// <summary>Starts the span of an operator command, named <c>Command.{command}</c>, as the root of the command's trace.</summary>
+    /// <param name="command">The command's name, one of the fixed set Program takes, never an argument as typed.</param>
+    /// <returns>The started span, or <c>null</c> when nothing listens.</returns>
+    public static Activity? StartCommand(string command) =>
+        Source.StartActivity("Command." + command, ActivityKind.Internal);
+
     /// <summary>Records the resource a span acted on: its kind, and whichever of id, name and version are known.</summary>
     /// <param name="activity">The span, or <c>null</c>.</param>
     /// <param name="kind">One of <see cref="ProtostarAttributes.ResourceKinds"/>.</param>
@@ -166,6 +172,15 @@ public static class ProtostarTelemetry
     {
         activity?.SetTag(ProtostarAttributes.Outcome, outcome);
         return activity;
+    }
+
+    /// <summary>Records a command's exit code and outcome. Any code but 0 is status Error, as the convention for <c>process.exit.code</c> says.</summary>
+    public static Activity? ExitCode(this Activity? activity, int exitCode)
+    {
+        activity?.SetTag(ProtostarAttributes.ProcessExitCode, exitCode);
+        if (exitCode != 0)
+            activity?.SetStatus(ActivityStatusCode.Error);
+        return activity.Outcome(exitCode == 0 ? ProtostarOutcome.Ok : ProtostarOutcome.Failed);
     }
 
     /// <summary>Records a refusal: <c>protostar.outcome=refused</c> and the refusal's slug. A refusal is not an error, so the status stays Unset.</summary>

@@ -103,7 +103,7 @@ public static class Extensions
     /// <param name="serviceVersion">The <c>service.version</c> resource attribute.</param>
     public static TBuilder ConfigureOpenTelemetry<TBuilder>(this TBuilder builder, string? serviceVersion = null) where TBuilder : IHostApplicationBuilder
     {
-        if (string.Equals(builder.Configuration["OTEL_SDK_DISABLED"], "true", StringComparison.OrdinalIgnoreCase))
+        if (SdkDisabled(builder.Configuration))
             return builder;
 
         builder.Logging.AddOpenTelemetry(logging =>
@@ -165,7 +165,7 @@ public static class Extensions
     /// <remarks>
     /// After <see cref="AddOpenTelemetryExporters{TBuilder}"/>, so the flushing processor comes after the exporters' and a request's
     /// server span is in the batch before it is flushed. Refused at startup when <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> is not on
-    /// loopback: a flush per request is for a collector next to the process (the Lambda extension), never one across the internet.
+    /// loopback: a flush per request is for a collector next to the process (such as a forwarder in the Lambda image), never one across the internet.
     /// </remarks>
     private static TBuilder AddRequestTelemetryFlush<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {
@@ -175,7 +175,7 @@ public static class Extensions
         if (!string.IsNullOrWhiteSpace(endpoint) && !RequestTelemetryFlush.IsLoopback(endpoint))
             throw new InvalidOperationException(
                 $"{RequestTelemetryFlush.Setting} flushes at the end of every request, so it needs a collector on loopback " +
-                "(such as the Lambda extension); OTEL_EXPORTER_OTLP_ENDPOINT is not on this machine.");
+                "(such as a forwarder in the same Lambda image); OTEL_EXPORTER_OTLP_ENDPOINT is not on this machine.");
 
         builder.Services.AddSingleton<RequestTelemetryFlush>();
         builder.Services.ConfigureOpenTelemetryTracerProvider((services, tracing) =>
@@ -235,6 +235,14 @@ public static class Extensions
     public static bool Exports(IConfiguration configuration, string signal) =>
         !string.IsNullOrWhiteSpace(configuration["OTEL_EXPORTER_OTLP_ENDPOINT"])
         && !string.Equals(configuration[$"OTEL_{signal}_EXPORTER"]?.Trim(), "none", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether any signal is exported over OTLP: <see cref="Exports"/> for one of them, and <c>OTEL_SDK_DISABLED</c> not <c>true</c>.</summary>
+    public static bool ExportsAnything(IConfiguration configuration) =>
+        !SdkDisabled(configuration)
+        && (Exports(configuration, "TRACES") || Exports(configuration, "METRICS") || Exports(configuration, "LOGS"));
+
+    private static bool SdkDisabled(IConfiguration configuration) =>
+        string.Equals(configuration["OTEL_SDK_DISABLED"], "true", StringComparison.OrdinalIgnoreCase);
 
     public static TBuilder AddDefaultHealthChecks<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {

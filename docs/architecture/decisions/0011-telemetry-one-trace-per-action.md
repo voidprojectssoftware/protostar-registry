@@ -88,6 +88,7 @@ ServiceDefaults already registers) and `Protostar.Cli`. Library sources are adde
 | MCP request | `{mcp.method.name} {gen_ai.tool.name}`, e.g. `tools/call list_skills` | Server (registry), Server (CLI stdio) | MCP SDK ([semconv-mcp]) |
 | Application service | `{ServiceClass}.{Method}` without `Async`, e.g. `SkillPushService.Push` | Internal | our code, every public method an endpoint or tool calls |
 | Domain event handler | `{HandlerClass}.Handle`, e.g. `IndexAppendedChunk.Handle` | Internal | our code |
+| Operator command | `Command.{command}`, e.g. `Command.compact-sessions` (a fixed set of names) | Internal, a root | our code |
 | Background pass | `{HostedService}.Pass`, e.g. `ReprocessingService.Pass`, `OrphanChunkBlobSweep.Pass` | Internal, a root | our code |
 | Database | `db.query.summary`, else `{db.operation.name} {db.collection.name}` | Client | Npgsql ([semconv-db]) |
 | Object store | `S3.{Operation}`, e.g. `S3.PutObject` | Client | our `IBlobStore` decorator ([semconv-s3]) |
