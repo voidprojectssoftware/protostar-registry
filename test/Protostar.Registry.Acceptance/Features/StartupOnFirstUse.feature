@@ -38,6 +38,7 @@ Feature: A registry that checks on first use opens no database connection until 
       Then all of them are answered
       And the store's marker was read once
       And the database saw 37 connections
+      And none of them stays open, which would keep it awake
 
   Rule: everything the checks at start do is done
 

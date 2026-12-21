@@ -259,6 +259,15 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
     [Then("all of them together opened {int} database connection")]
     public void ThenConnections(int count) => Assert.Equal(count, _relay!.Connections);
 
+    [Then("none of them stays open, which would keep it awake")]
+    public async Task ThenNoneStaysOpen()
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (_relay!.Open > 0 && DateTime.UtcNow < deadline)
+            await Task.Delay(20);
+        Assert.Equal(0, _relay.Open);
+    }
+
     [Then("{string} and {string} still answer 200")]
     public async Task ThenStillAnswer(string first, string second)
     {
