@@ -146,6 +146,32 @@ An administrator cannot read other people's data and cannot reset their sign-in.
 - To make ending browser sessions possible, an account records the time before which its sign-in cookies no longer count.
 - **Cost:** whoever runs the server can get into any account. They already hold the database, so this adds nothing.
 
+**As built (registry#285).** What this section left open was decided as follows.
+
+- **A code** is 100 random bits in Crockford's base32, shown in groups of four, and read with or without the dashes, in any case, or as a
+  whole link. With `SignIn__Key` it ends in a 40-bit tag (`ProofKind.Recovery`), so a made-up code is refused without a query. Only its
+  SHA-256 hash is stored, in `RecoveryCodes`, which holds an operator's links too (`Kind = Link`, with an expiry).
+- **Once means once.** Using a code sets its `UsedAt`, a concurrency token, so of several requests with one code exactly one signs in and
+  the others are told it was used. A new set deletes the old one, and a new link the older link, in the save that stores them.
+- **Codes are not a way in** for the rule that the last way in stays: the ways in are the passkeys and GitHub. Every change to them saves
+  a new `User.WaysInVersion`, a concurrency token, so two tabs that each remove one of the last two passkeys cannot both succeed.
+- **The ten minutes** count from a claim the cookie gets when the browser signs in, not from the cookie's issue time, which sliding renewal
+  moves. A cookie without it, such as one from registry#284, is never recent: it shows the page and changes nothing.
+- **Remove every other passkey** keeps the one the browser signed in with and any made since that sign-in, so after a recovery code it
+  leaves only the new passkey.
+- **The recovery form is tied to its browser** with a random value in a `__Host-`, `SameSite=Strict` cookie and in the form, so another
+  site cannot sign a visitor in to an account of its choosing. Antiforgery tokens need a sign-in, which this form is for.
+- **Ending browser sessions:** `User.SessionsEndedAt` is checked in the queries that already read the account a cookie names, so it
+  costs no query, and a request without a cookie opens no connection.
+- **Ending client sign-ins:** the account's OpenIddict authorizations and tokens are revoked, and its access tokens. A JWT access token
+  is valid until it expires unless something is looked up, so on a registry that offers recovery the HTTP API looks up the token's
+  authorization on every request, as `/mcp` already did. **Cost:** one query per API request with a client's token on such a registry.
+- **During a deploy,** an instance of the release before does not check either, so the docs say to run the command once the deploy
+  has finished.
+- **GitHub-only accounts** see on `/account` that recovery is GitHub's or the operator's. Adding a passkey there is allowed, after a
+  recent sign-in; the account then has two ways in. Linking GitHub to a passkey account is left to a later story.
+- **The seam for a password** (section 2) is `AuthProviders.OffersRecovery`, true today when passkeys are offered.
+
 ### 5. One account, several ways in
 
 - **The account is `User`, and its id never changes.** `GitHubId` becomes optional and a `GitHubLogin` column is added.

@@ -32,7 +32,10 @@ public static class BrowserPage
 
     // Where a browser can be shown something that Render did not make: OpenIddict's plain-text refusals, and empty answers.
     private static readonly PathString[] Paths =
-        ["/connect/authorize", "/connect/logout", "/login", ConsentPageEndpoints.Path, GitHubCallback.Path, JoinPageEndpoints.Path, InvitePageEndpoints.Path];
+        [
+            "/connect/authorize", "/connect/logout", "/login", ConsentPageEndpoints.Path, GitHubCallback.Path, JoinPageEndpoints.Path, InvitePageEndpoints.Path,
+            RecoveryEndpoints.Path, AccountPageEndpoints.Path,
+        ];
 
     /// <summary>Puts the pages' headers on everything the sign-in addresses answer, whoever answers it.</summary>
     /// <remarks>Goes before authentication, which answers OpenIddict's refusals and the GitHub callback itself.</remarks>

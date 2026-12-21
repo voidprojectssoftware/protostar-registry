@@ -2,12 +2,12 @@ using Microsoft.AspNetCore.Identity;
 
 namespace Protostar.Registry.Api.Identity;
 
-/// <summary>The store <see cref="PasskeyHandler{TUser}"/> is given for one ceremony: the one account and passkey the caller looked up, or none.</summary>
+/// <summary>The store <see cref="PasskeyHandler{TUser}"/> is given for one ceremony: the one account and the passkeys of it the caller looked up, or none.</summary>
 /// <remarks>
 /// It answers from memory and never reads or writes the database. The caller looks up what the browser's answer names, before the handler
 /// runs, and saves what changed, after. Everything else the interface asks for is something no ceremony here does.
 /// </remarks>
-internal sealed class CeremonyUserStore(string? handle, User? account, Passkey? passkey) : IUserPasskeyStore<User>
+internal sealed class CeremonyUserStore(string? handle, User? account, IReadOnlyList<Passkey> passkeys) : IUserPasskeyStore<User>
 {
     public Task<User?> FindByIdAsync(string userId, CancellationToken cancellationToken) =>
         Task.FromResult(handle is not null && string.Equals(userId, handle, StringComparison.Ordinal) ? account : null);
@@ -16,13 +16,13 @@ internal sealed class CeremonyUserStore(string? handle, User? account, Passkey? 
         Task.FromResult(ReferenceEquals(user, account) ? handle! : throw new InvalidOperationException("The ceremony is not for this account."));
 
     public Task<UserPasskeyInfo?> FindPasskeyAsync(User user, byte[] credentialId, CancellationToken cancellationToken) =>
-        Task.FromResult(ReferenceEquals(user, account) && passkey is not null && credentialId.AsSpan().SequenceEqual(passkey.CredentialId) ? Info(passkey) : null);
+        Task.FromResult(ReferenceEquals(user, account) && Find(credentialId) is { } passkey ? Info(passkey) : null);
 
     public Task<IList<UserPasskeyInfo>> GetPasskeysAsync(User user, CancellationToken cancellationToken) =>
-        Task.FromResult<IList<UserPasskeyInfo>>(ReferenceEquals(user, account) && passkey is not null ? [Info(passkey)] : []);
+        Task.FromResult<IList<UserPasskeyInfo>>(ReferenceEquals(user, account) ? [.. passkeys.Select(Info)] : []);
 
     public Task<User?> FindByPasskeyIdAsync(byte[] credentialId, CancellationToken cancellationToken) =>
-        Task.FromResult(passkey is not null && credentialId.AsSpan().SequenceEqual(passkey.CredentialId) ? account : null);
+        Task.FromResult(Find(credentialId) is not null ? account : null);
 
     public Task<string?> GetUserNameAsync(User user, CancellationToken cancellationToken) => Task.FromResult<string?>(user.Login);
 
@@ -47,6 +47,8 @@ internal sealed class CeremonyUserStore(string? handle, User? account, Passkey? 
     public void Dispose()
     {
     }
+
+    private Passkey? Find(byte[] credentialId) => passkeys.FirstOrDefault(p => credentialId.AsSpan().SequenceEqual(p.CredentialId));
 
     // The attestation and client data are not kept (Passkey), and nothing the handler checks reads them.
     private static UserPasskeyInfo Info(Passkey passkey) => new(

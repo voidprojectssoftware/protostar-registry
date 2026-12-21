@@ -142,11 +142,13 @@ nobody out.
 | `/join` given a real invite | 3 | 2 |
 | Starting a passkey sign-in or join | not measured (the keys are read) | 0 |
 | A passkey answer that names no account the key made | not measured | 0 |
+| `/recover` given a made-up recovery code, tagged or not | not measured | 0 |
+| `/account`, or any change on it, from a signed-out browser | not measured | 0 |
 
 **What still wakes the database:** `/health`, `/connect/authorize` from a signed-out browser, `/connect/token` with a made-up
 code or refresh token, and a completed GitHub or passkey sign-in, invited or not, because the account has to be looked up. The key does not cover those.
 
-The scheduled tasks do not need it: `migrate`, `compact-sessions`, `sweep-orphan-blobs` and `reparse-sessions` make and check no credentials. `create-invite` does need it ([below](#the-first-account-and-invites)). Given a
+The scheduled tasks do not need it: `migrate`, `compact-sessions`, `sweep-orphan-blobs` and `reparse-sessions` make and check no credentials. `create-invite` and `create-recovery-link` do need it ([below](#the-first-account-and-invites)). Given a
 malformed one, they stop like the function does. What else changes, and what to do if the key leaks, is in
 [The sign-in key](./production.md#the-sign-in-key). Set but empty refuses to start.
 
@@ -181,12 +183,32 @@ SignIn__Providers=passkey,github
 ```
 
 Someone with an invite then joins with a passkey, or with GitHub. The passkey belongs to `PublicOrigin`'s host name, the one CloudFront
-serves. **Changing that host name later disables every passkey**: browsers offer a passkey only on the host it was made for, and this
-release has no other way in to a passkey account. Choose the name before the first person joins. A function without `PublicOrigin`, or
+serves. **Changing that host name later disables every passkey**: browsers offer a passkey only on the host it was made for, so
+every passkey account then needs a recovery code or a recovery link to get back in. Choose the name before the first person joins. A function without `PublicOrigin`, or
 with an IP address in it, stops at startup with a message naming the setting.
 
 With `SignIn__Key`, starting a passkey ceremony and refusing a made-up answer wake no database. A passkey sign-in that is real
 does, as a GitHub sign-in does: the passkey has to be looked up and its use recorded. See [Passkeys](./production.md#passkeys).
+
+### Getting back in
+
+Each passkey account gets eight recovery codes when it is made, and manages its passkeys and codes at `<PublicOrigin>/account`
+([Getting back in](./production.md#getting-back-in)). With `SignIn__Key`, a made-up recovery code is refused, and `/account` answers a
+signed-out browser, without a connection. Someone who lost their codes too gets a link from the operator, run as a task like
+`create-invite`, with the same settings and **the function's `SignIn__Key`**:
+
+```
+create-recovery-link <account>
+create-recovery-link <account> --sign-out-everywhere     # a stolen device: also ends every sign-in the account has
+```
+
+It prints the link on its own line to standard output, as `create-invite` does, and the same care applies: whoever reads the task's log
+first can use it. The link works once and for 24 hours. **Run it with `--sign-out-everywhere` only once the deploy has finished:**
+until the function's last instance of the release before is gone, that instance still takes the account's old browser sign-ins and client
+tokens. Run it again after a deploy if a deploy was in progress, and give out the newest link.
+
+On a function that offers passkeys, every API call made with a CLI's token reads that sign-in's record, one query, so a sign-in the
+operator ended is refused at once. Calls with an access token (`protostar_pat_`) look the token up as before.
 
 ## Object store
 
@@ -341,7 +363,7 @@ TelemetryRelay__Mode=inline
   default is `grpc`.
 
 **The scheduled tasks export too.** `migrate`, `compact-sessions`, `sweep-orphan-blobs`, `reparse-sessions`,
-`adopt-object-store`, `create-invite` and `make-admin` each send one trace, their log lines and metrics before they exit, whether they succeeded or not, when
+`adopt-object-store`, `create-invite`, `make-admin` and `create-recovery-link` each send one trace, their log lines and metrics before they exit, whether they succeeded or not, when
 `OTEL_EXPORTER_OTLP_ENDPOINT` is set. The endpoint must be one the task can reach: with the function's `localhost:4318`, the
 forwarder has to run in the task as well. With `Telemetry__FlushEachRequest=true` a task refuses an endpoint that is not on
 loopback, as the function does, so leave that setting out of a task that sends elsewhere. A command's flush has its own limit,

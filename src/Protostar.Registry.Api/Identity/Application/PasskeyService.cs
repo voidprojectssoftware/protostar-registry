@@ -51,10 +51,10 @@ public sealed class PasskeyService
         }
     }
 
-    /// <summary>Finishes a sign-in: the account whose passkey answered, or why nobody is signed in.</summary>
+    /// <summary>Finishes a sign-in: the account whose passkey answered and the passkey, or why nobody is signed in.</summary>
     /// <param name="context">The request, which brings the ceremony's sealed state.</param>
     /// <param name="credentialJson">The browser's answer, the <c>PublicKeyCredential</c> as JSON.</param>
-    public async Task<(User? Account, PasskeyRefusal? Refusal)> FinishSignInAsync(HttpContext context, string? credentialJson)
+    public async Task<(User? Account, Guid? PasskeyId, PasskeyRefusal? Refusal)> FinishSignInAsync(HttpContext context, string? credentialJson)
     {
         using var activity = ProtostarTelemetry.StartService<PasskeyService>();
         activity.Resource(ProtostarAttributes.ResourceKinds.Passkey);
@@ -95,7 +95,7 @@ public sealed class PasskeyService
             }
 
             activity.Outcome(ProtostarOutcome.Ok);
-            return (found.Account, null);
+            return (found.Account, found.Passkey.Id, null);
         }
         catch (Exception exception)
         {
@@ -103,11 +103,11 @@ public sealed class PasskeyService
             throw;
         }
 
-        (User?, PasskeyRefusal?) Refused(PasskeyRefusal refusal)
+        (User?, Guid?, PasskeyRefusal?) Refused(PasskeyRefusal refusal)
         {
             activity.Refused(refusal);
             _logger.PasskeySignInRefused(refusal);
-            return (null, refusal);
+            return (null, null, refusal);
         }
     }
 
@@ -197,7 +197,7 @@ public sealed class PasskeyService
                 return Refused(new PasskeyJoin(null, null, joined.Refusal, invite, name.Value));
 
             activity.Owner(account.Id).Outcome(ProtostarOutcome.Created);
-            return new PasskeyJoin(account, null, null, null, null);
+            return new PasskeyJoin(account, null, null, null, null, joined.RecoveryCodes, joined.PasskeyId);
         }
         catch (Exception exception)
         {
@@ -233,4 +233,8 @@ public enum PasskeyRefusal
 /// <param name="JoinRefusal">Why the ceremony's passkey made no account, or <c>null</c>.</param>
 /// <param name="Invite">The invite, to try again with when the ceremony's state was read.</param>
 /// <param name="Name">The name, likewise.</param>
-public sealed record PasskeyJoin(User? Account, PasskeyRefusal? Refusal, JoinRefusal? JoinRefusal, string? Invite, string? Name);
+/// <param name="RecoveryCodes">The new account's recovery codes, to show once, or <c>null</c>.</param>
+/// <param name="PasskeyId">The new account's passkey, or <c>null</c>.</param>
+public sealed record PasskeyJoin(
+    User? Account, PasskeyRefusal? Refusal, JoinRefusal? JoinRefusal, string? Invite, string? Name,
+    IReadOnlyList<RecoverySecret>? RecoveryCodes = null, Guid? PasskeyId = null);

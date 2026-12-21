@@ -122,3 +122,33 @@ ul.past li { margin: .4rem 0; }
 /* Shown by the script once it knows what works: a passkey's button, a copy button. */
 [hidden] { display: none !important; }
 .passkey .error:empty { display: none; }
+
+/* The account page (AccountPages) and recovery codes (RecoveryPages). */
+.error { color: var(--danger); }
+.error:empty { display: none; }
+h3 { font-size: 1rem; margin-top: 1.25rem; }
+li.client form { margin-top: .5rem; }
+li.client input[type="text"] { flex: 1 1 12rem; width: auto; margin: 0; }
+textarea.codes {
+  display: block;
+  width: 100%;
+  margin: .35rem 0 .75rem;
+  padding: .6rem .7rem;
+  border: 1px solid var(--control-border);
+  border-radius: .4rem;
+  background: var(--control);
+  color: var(--text);
+  /* A code is 34 characters: on one line down to a 360-pixel phone, and scrolled sideways, not broken, below that. */
+  font: min(1.05rem, 3.9vw)/1.6 ui-monospace, monospace;
+  white-space: pre;
+  overflow-x: auto;
+  resize: none;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

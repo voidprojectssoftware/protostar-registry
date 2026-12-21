@@ -24,6 +24,17 @@ public static class BrowserSession
     /// <summary>The claim the session id travels in, inside the sign-in cookie only.</summary>
     public const string Claim = "registry_session";
 
+    /// <summary>The claim with when the browser signed in, in Unix milliseconds, inside the sign-in cookie only.</summary>
+    /// <remarks>
+    /// Set as the sign-in completes and kept as the cookie is renewed, unlike the cookie's issued time. It says whether the sign-in is recent
+    /// (<see cref="RecentSignIn"/>) and whether the operator ended it (<see cref="User.SessionsEndedAt"/>).
+    /// </remarks>
+    public const string SignedInAtClaim = "registry_signed_in_at";
+
+    /// <summary>The claim with the id of the passkey a browser signed in with, inside the sign-in cookie only.</summary>
+    /// <remarks>So the account page can keep that passkey when it removes every other.</remarks>
+    public const string PasskeyClaim = "registry_passkey";
+
     /// <summary>Adds a new session id to every cookie sign-in, and the registry account when the provider did not name it.</summary>
     /// <remarks>
     /// So every provider that signs in with a GitHub identity gets its account here, once, as the sign-in completes, and the cookie
@@ -40,9 +51,11 @@ public static class BrowserSession
             context.Properties.Items.Remove(JoinRefusals.ReturnUrlItem, out var returnUrl);
             if (context.Principal?.Identity is ClaimsIdentity identity)
             {
-                foreach (var old in identity.FindAll(Claim).ToList())
+                foreach (var old in identity.FindAll(Claim).Concat(identity.FindAll(SignedInAtClaim)).ToList())
                     identity.RemoveClaim(old);
                 identity.AddClaim(new Claim(Claim, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16))));
+                var now = (context.HttpContext.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
+                identity.AddClaim(new Claim(SignedInAtClaim, now.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture)));
 
                 var signIn = BrowserSignIn.From(context.Principal);
                 if (signIn.AccountId is null)
@@ -58,17 +71,24 @@ public static class BrowserSession
         };
     }
 
-    /// <summary>Signs the browser in to <paramref name="account"/>, after a way in that names the account itself: a passkey.</summary>
+    /// <summary>Signs the browser in to <paramref name="account"/>, after a way in that names the account itself: a passkey or a recovery code.</summary>
     /// <remarks>
     /// The cookie names the account and its name, and has no <see cref="ClaimTypes.NameIdentifier"/>, which the release before reads as a
     /// GitHub id (<see cref="BrowserSignIn"/>): an instance of that release, still serving during a deploy, fails that request and makes no
     /// account from it.
-    /// <see cref="Configure"/> adds the session id.
+    /// <see cref="Configure"/> adds the session id and the time.
     /// </remarks>
-    public static Task SignInAsync(HttpContext context, User account) => context.SignInAsync(
-        CookieAuthenticationDefaults.AuthenticationScheme,
-        new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(BrowserSignIn.AccountClaim, account.Id.ToString()), new Claim(ClaimTypes.Name, account.Login)], PasskeySignInHandler.SchemeName)));
+    /// <param name="context">The request.</param>
+    /// <param name="account">The account.</param>
+    /// <param name="passkeyId">The passkey it signed in with, or <c>null</c> for a recovery code.</param>
+    public static Task SignInAsync(HttpContext context, User account, Guid? passkeyId)
+    {
+        List<Claim> claims = [new(BrowserSignIn.AccountClaim, account.Id.ToString()), new(ClaimTypes.Name, account.Login)];
+        if (passkeyId is { } passkey)
+            claims.Add(new Claim(PasskeyClaim, passkey.ToString()));
+        return context.SignInAsync(
+            CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(new ClaimsIdentity(claims, PasskeySignInHandler.SchemeName)));
+    }
 
     /// <summary>The session id of the browser's sign-in, or <c>null</c> when it is not signed in or signed in before session ids.</summary>
     public static string? Of(ClaimsPrincipal user) =>

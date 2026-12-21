@@ -42,8 +42,15 @@ public sealed class AuthProviders
     /// <summary>Whether the <see cref="DevelopmentSignInHandler"/> provider (hint <c>dev</c>) is offered.</summary>
     public bool OffersDevelopmentSignIn => All.Contains(DevelopmentLocal);
 
+    /// <summary>Whether GitHub is offered, so an account that belongs to a GitHub account can sign in with it.</summary>
+    public bool OffersGitHub => All.Contains(GitHub);
+
     /// <summary>Whether passkeys are offered.</summary>
     public bool OffersPasskeys => All.Contains(Passkey);
+
+    /// <summary>Whether the registry has a way in of its own to get back to without email: recovery codes, operator's links and the account page (ADR 0017 section 4).</summary>
+    /// <remarks>Passkeys today; the generated password will be one too. A registry with GitHub alone leaves recovery to GitHub.</remarks>
+    public bool OffersRecovery => OffersPasskeys;
 
     /// <summary>The provider to send a browser to without showing the chooser: the only one offered, or <see langword="null"/> when there is a choice.</summary>
     public AuthProvider? Sole => All.Count == 1 ? All[0] : null;

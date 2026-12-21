@@ -14,10 +14,16 @@ namespace Protostar.Registry.Api.Identity;
 /// still serving during a deploy or put back after one, would make a second account for the same person. The antiforgery tokens
 /// of the registry's forms name the user by that claim too.
 /// </para>
+/// <para>
+/// A cookie is trusted only through <see cref="AccountService"/>, which refuses one from before the account's sessions were ended
+/// (<see cref="User.SessionsEndedAt"/>) in the same query that finds the account. Nothing else turns a cookie into an account.
+/// </para>
 /// </remarks>
 /// <param name="AccountId">The registry account, or <c>null</c> in a cookie from before.</param>
 /// <param name="GitHub">The GitHub account that signed in, or <c>null</c> when another way in was used.</param>
-public sealed record BrowserSignIn(Guid? AccountId, GitHubProfile? GitHub)
+/// <param name="SignedInAt">When the browser signed in, or <c>null</c> in a cookie from before cookies said so.</param>
+/// <param name="PasskeyId">The passkey it signed in with, or <c>null</c> when it was another way in.</param>
+public sealed record BrowserSignIn(Guid? AccountId, GitHubProfile? GitHub, DateTimeOffset? SignedInAt = null, Guid? PasskeyId = null)
 {
     /// <summary>The claim the registry's own user id travels in, inside the sign-in cookie only.</summary>
     /// <remarks>A sign-in that knows the account (one that is not GitHub's) sets it itself; <see cref="BrowserSession"/> sets it for the rest.</remarks>
@@ -34,6 +40,9 @@ public sealed record BrowserSignIn(Guid? AccountId, GitHubProfile? GitHub)
                 browser.FindFirstValue("urn:github:name"),
                 browser.FindFirstValue("urn:github:avatar"))
             : null;
-        return new BrowserSignIn(accountId, gitHub);
+        DateTimeOffset? signedInAt = long.TryParse(browser.FindFirstValue(BrowserSession.SignedInAtClaim), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var milliseconds) ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
+        Guid? passkeyId = Guid.TryParse(browser.FindFirstValue(BrowserSession.PasskeyClaim), out var passkey) ? passkey : null;
+        return new BrowserSignIn(accountId, gitHub, signedInAt, passkeyId);
     }
 }

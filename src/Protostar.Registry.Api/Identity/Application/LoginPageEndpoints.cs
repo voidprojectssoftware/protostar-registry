@@ -85,6 +85,7 @@ public static class LoginPageEndpoints
             if (provider.Hint == SignInSettings.Passkey)
             {
                 buttons.Append(PasskeyPages.SignInButton(settings.Passkeys!, returnUrl, others: providers.All.Count > 1));
+                buttons.Append($"<p class=\"note\">Lost your passkey? <a href=\"{H($"{RecoveryEndpoints.Path}?returnUrl={Uri.EscapeDataString(returnUrl)}")}\">Use a recovery code</a>.</p>");
                 continue;
             }
 

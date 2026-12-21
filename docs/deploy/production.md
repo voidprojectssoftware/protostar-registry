@@ -239,8 +239,8 @@ GitHub sign-in and needs no GitHub app.
   else `OpenIddict__Issuer`, never from a request. It must be a name, not an IP address, and https (`http://localhost` works for
   development). Without one, startup stops with a message naming the setting.
 - **Changing the host name later disables every passkey.** Browsers offer a passkey only on the host it was made for, so after a move
-  every passkey account is locked out until it has a new way in. There is no way to sign in to such an account in this release
-  (recovery codes come with registry#285). Choose the name before the first person joins, and keep it.
+  every passkey account needs a recovery code or a recovery link ([Getting back in](#getting-back-in)) to make a new passkey. Choose
+  the name before the first person joins, and keep it.
 - **A name** is 1 to 39 letters A to Z and digits, with a single dash, dot or underscore between them. It is unique whatever its
   case, among passkey accounts and the GitHub names the registry has seen. It cannot be changed. `make-admin` takes it, as it takes a
   GitHub name.
@@ -249,6 +249,43 @@ GitHub sign-in and needs no GitHub app.
   database ([Sign-in key](#sign-in-key)).
 - **Deploying it over the release before** (0.19.0): its instances serve the migrated database, but cannot read a passkey sign-in's
   cookie, and answer such a browser's sign-in with an error until the deploy replaces them. They make no account from it.
+
+### Getting back in
+
+A registry that offers passkeys gives each person three ways back in, and needs no email for any of them:
+
+| Lost | Way back |
+|---|---|
+| One device | Another passkey. Each person adds, names and removes up to 20 at `https://<registry>/account` |
+| Every device | A recovery code. Eight are shown once, when the account is made; each signs in once, to `/account`, which asks for a new passkey |
+| The codes too | A recovery link from you: `create-recovery-link <account>`, below |
+
+- **`/account`** lists the account's passkeys with their names and when each was last used, and makes a new set of recovery codes,
+  shown once, which replaces the old set. A change needs a sign-in less than ten minutes old; after that the page asks the person to
+  sign in again. The last way in to an account cannot be removed. After a recovery code, "Remove every other passkey" removes all but
+  the new one, for a device that was lost or stolen.
+- **A recovery code or link does not remove the old passkeys.** The person may only have forgotten a device.
+- **An account that signs in only with GitHub** gets back in through GitHub's own account recovery, or a link from you.
+- Codes and links are stored only as hashes, and are in no log, trace or address the registry makes. A link is
+  `https://<registry>/recover#<code>`: the code is after the `#`, which browsers do not send.
+
+```bash
+docker exec protostar-registry dotnet Protostar.Registry.Api.dll create-recovery-link octocat
+docker exec protostar-registry dotnet Protostar.Registry.Api.dll create-recovery-link octocat --sign-out-everywhere
+```
+
+- **`create-recovery-link <account> [--sign-out-everywhere] [--url https://registry.example.com]`** takes a name or an account id, as
+  `make-admin` does, and prints only the link to standard output, as `create-invite` does: run it from your own terminal and give the link
+  to that person only. The link signs in once, within 24 hours. A new link replaces the account's earlier one. With `SignIn__Key` set, the
+  command needs the same key.
+- **`--sign-out-everywhere`** is for a stolen device. It also signs every browser of the account out, revokes every CLI and MCP sign-in
+  (their refresh tokens and access tokens are refused from their next request) and revokes every access token (`protostar_pat_`). People
+  who use the account make new access tokens afterwards.
+- **During a deploy,** an instance of the release before does not know that the account was signed out, and goes on taking its old
+  sign-ins until it is replaced. Run the command once the deploy has finished, or again after it, and give out the newest link.
+- **Cost:** on a registry that offers passkeys, each API request made with a CLI's sign-in looks up that sign-in, one query, so that one
+  this command ended is refused at once. `/mcp` already did. Registries without passkeys look nothing more up.
+- A registry that does not offer passkeys answers `/account` and `/recover` with `404`, and the command refuses with exit code 1.
 
 ### Sign-in key
 
@@ -420,7 +457,8 @@ With the key set:
 - Every access token the registry makes ends in a tag made with it. The token is longer (89 characters, still
   `protostar_pat_` and letters and digits), and every CLI release that has access tokens accepts it. One without a valid tag is answered `401` without a lookup.
 - The code of every invite ends in such a tag too (42 characters instead of 26), and one without it is refused without a lookup. So
-  [`create-invite`](#invites) needs the key as well.
+  [`create-invite`](#invites) needs the key as well. So does every recovery code and link (28 characters instead of 20), and
+  [`create-recovery-link`](#getting-back-in).
 - The key is never logged, traced or returned, and it is not kept in the database. **Back it up** with the token certificates.
 
 **Set it before the first account.** On a registry that already has users:
@@ -430,6 +468,7 @@ With the key set:
 | Browser sign-ins | People sign in again, once |
 | CLI and MCP sign-ins made in a browser | Keep working |
 | Invites nobody has used yet | Refused. Make them again |
+| Recovery codes and links | Refused. People make a new set at `/account`; you make new links |
 | **Access tokens (`protostar_pat_...`), in containers, CI and configuration files** | **All refused with `401`, until each is made again** |
 
 An old token has no tag, so the registry cannot tell it from a made-up one without looking it up, and that lookup is what the key exists
@@ -501,8 +540,8 @@ as it is on a server. `Startup__Checks=first-use` (default `start`) makes it wai
 [deployment on AWS Lambda](./aws-lambda.md#startup-checks), where every cold start would otherwise wake a paused database; a
 refused registry then stays up and answers `503`.
 
-The operator commands `compact-sessions`, `reparse-sessions`, `adopt-object-store`, `create-invite` and `make-admin` do the same before
-anything else (the last two look only at the schema), and exit with code 1 where the registry would refuse to start. `sweep-orphan-blobs` never migrates: with `apply` it
+The operator commands `compact-sessions`, `reparse-sessions`, `adopt-object-store`, `create-invite`, `make-admin` and `create-recovery-link`
+do the same before anything else (the last three look only at the schema), and exit with code 1 where the registry would refuse to start. `sweep-orphan-blobs` never migrates: with `apply` it
 checks as `validate` does, and refuses a database that is empty, behind or newer with one `crit` line and exit code 1,
 having listed, deleted and changed nothing. With `off` no command looks at the schema, so `sweep-orphan-blobs` and
 `compact-sessions`, which delete blobs, must then come from the release the schema belongs to.
@@ -637,7 +676,7 @@ everywhere else.
 ### Operator commands
 
 With `OTEL_EXPORTER_OTLP_ENDPOINT` set, every operator command (`migrate`, `compact-sessions`, `sweep-orphan-blobs`,
-`reparse-sessions`, `adopt-object-store`, `create-invite`, `make-admin`) exports before its process ends. Without it, nothing is different.
+`reparse-sessions`, `adopt-object-store`, `create-invite`, `make-admin`, `create-recovery-link`) exports before its process ends. Without it, nothing is different.
 
 - **What arrives:** one trace, whose root span is `Command.<command>` with `process.exit.code` and `protostar.outcome`; the
   command's log lines, in that trace; and one set of metrics. The root span's status is Error when the exit code is not 0,
@@ -649,7 +688,8 @@ With `OTEL_EXPORTER_OTLP_ENDPOINT` set, every operator command (`migrate`, `comp
 - **SIGTERM** (`docker stop`, ECS stopping a task): what the command recorded so far is exported within the same limit, its
   root span with status Error and the description `SIGTERM`, and then the process ends as it would have, with 143. Spans still
   open at that moment are not exported. SIGKILL exports nothing.
-- **Never exported:** the invite `create-invite` makes, its link, and the account given to `make-admin`.
+- **Never exported:** the invite `create-invite` makes, the link `create-recovery-link` makes, and the account given to either of
+  `make-admin` and `create-recovery-link`.
 - **Not exported:** a setting that stops the registry before it is built, such as a missing token certificate. Only the
   console has it.
 

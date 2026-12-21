@@ -17,5 +17,8 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
         // Unique among the accounts that have one, as GitHubId is. The release before does not know the column and leaves it null.
         builder.Property(u => u.ChosenName).HasMaxLength(AccountName.MaxLength);
         builder.HasIndex(u => u.ChosenName).IsUnique();
+
+        // Of two changes to the account's passkeys or recovery codes at the same moment, only one is saved (AccountWaysIn).
+        builder.Property(u => u.WaysInVersion).IsConcurrencyToken();
     }
 }

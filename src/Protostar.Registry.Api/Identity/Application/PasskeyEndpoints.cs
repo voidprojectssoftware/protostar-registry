@@ -70,9 +70,10 @@ public static class PasskeyEndpoints
             .DisableAntiforgery()
             .WithName("JoinWithPasskey")
             .WithSummary("Join with a passkey")
-            .WithDescription("Takes the form `credential`, the browser's answer as JSON, and `returnUrl`. Makes the account, its passkey, and uses " +
-                "up the invite, in one save; then signs the browser in.")
-            .ProducesRedirect("To `returnUrl`, signed in to the new account.")
+            .WithDescription("Takes the form `credential`, the browser's answer as JSON, and `returnUrl`. Makes the account, its passkey and its " +
+                "eight recovery codes, and uses up the invite, in one save; then signs the browser in.")
+            .Produces<string>(StatusCodes.Status200OK, "text/html")
+            .WithResponseDescription(StatusCodes.Status200OK, "A page with the account's recovery codes, shown this once, and a link on to `returnUrl`.")
             .Produces<string>(StatusCodes.Status400BadRequest, "text/html")
             .Produces<string>(StatusCodes.Status403Forbidden, "text/html");
     }
@@ -84,11 +85,11 @@ public static class PasskeyEndpoints
     {
         var form = await FormAsync(context, cancellationToken);
         var returnUrl = LoginPageEndpoints.LocalReturnUrl(form[JoinPages.ReturnUrlField]);
-        var (account, refusal) = await passkeys.FinishSignInAsync(context, form[PasskeyPages.CredentialField]);
+        var (account, passkeyId, refusal) = await passkeys.FinishSignInAsync(context, form[PasskeyPages.CredentialField]);
         if (account is null)
             return PasskeyPages.SignInRefused(context, refusal!.Value, returnUrl, settings.InviteOnly);
 
-        await BrowserSession.SignInAsync(context, account);
+        await BrowserSession.SignInAsync(context, account, passkeyId);
         return Results.Redirect(GoOn(returnUrl));
     }
 
@@ -127,9 +128,10 @@ public static class PasskeyEndpoints
         var joined = await passkeys.FinishJoinAsync(context, form[PasskeyPages.CredentialField]);
         switch (joined)
         {
-            case { Account: { } account }:
-                await BrowserSession.SignInAsync(context, account);
-                return Results.Redirect(returnUrl);
+            case { Account: { } account, RecoveryCodes: { } codes }:
+                // The account's recovery codes are shown in this answer and never again: it is not stored, and posting the form again makes no account.
+                await BrowserSession.SignInAsync(context, account, joined.PasskeyId);
+                return RecoveryPages.Codes(context, codes, returnUrl, joined: true);
             case { Invite: null }:
                 return PasskeyPages.JoinOver(context, returnUrl);
             case { JoinRefusal: JoinRefusal.NameTaken }:

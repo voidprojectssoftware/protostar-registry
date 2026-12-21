@@ -86,6 +86,28 @@ Feature: Every page of a sign-in is safe to show, and a sign-in that GitHub did 
       Then it is shown a page with the status 400 and the heading "Start the sign-in again"
       And the page is as strict as every page of the registry
 
+    Scenario: The pages of getting back in
+      Given a registry that offers passkeys and lets anyone join with GitHub, whose GitHub is served here
+      And "alice" is signed in to the registry in her browser
+      When a browser opens "/account"
+      Then it is shown a page with the status 200 and the heading "Your account"
+      And the page is as strict as every page of the registry
+      When she makes new recovery codes
+      Then it is shown a page with the status 200 and the heading "Save your recovery codes"
+      And the page is as strict as every page of the registry
+      When she changes her account with a form that is not from this sign-in
+      Then it is shown a page with the status 400 and the heading "Start again"
+      And the page is as strict as every page of the registry
+      When a browser opens "/recover?returnUrl=%2F%22%3E%3Cscript%3Ealert(1)%3C/script%3E"
+      Then it is shown a page with the status 200 and the heading "Use a recovery code"
+      And the page is as strict as every page of the registry
+      When it gives the page "<script>alert(1)</script>" as a code
+      Then it is shown a page with the status 400 and the heading "Use a recovery code"
+      And the page is as strict as every page of the registry
+      When it gives a code with a form from another browser
+      Then it is shown a page with the status 400 and the heading "Start again"
+      And the page is as strict as every page of the registry
+
     Scenario: A request that OpenIddict refuses is plain text under the same policy
       Given a registry whose GitHub is served here
       When a browser opens "/connect/authorize?client_id=<script>alert(1)</script>&response_type=code"

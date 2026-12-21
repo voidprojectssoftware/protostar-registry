@@ -54,6 +54,14 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario) : IAsyncD
         ["PublicOrigin"] = "https://localhost",
     });
 
+    [Given("a registry that offers passkeys and lets anyone join with GitHub, whose GitHub is served here")]
+    public Task GivenARegistryWithPasskeysOpenToGitHub() => StartAsync(new Dictionary<string, string>
+    {
+        ["SignIn:Providers"] = "passkey,github",
+        ["GitHub:Registration"] = "open",
+        ["PublicOrigin"] = "https://localhost",
+    });
+
     [Given("a registry in Development, with its dev sign-in, whose GitHub is served here")]
     public Task GivenADevelopmentRegistry() => StartAsync(new Dictionary<string, string> { [HostDefaults.EnvironmentKey] = Environments.Development });
 
@@ -234,6 +242,36 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario) : IAsyncD
     public Task WhenSignsInAgain() => ShowAsync(Browser().PostAsync("/login/passkey", new FormUrlEncodedContent(_form)));
 
     private Dictionary<string, string> _form = [];
+
+    // ── getting back in ───────────────────────────────────────────────────────────
+
+    // The page offers new codes to an account that has passkeys; this one signed in with GitHub, so the form is posted as the page's would be.
+    [When("she makes new recovery codes")]
+    public async Task WhenSheMakesCodes()
+    {
+        var token = Fields()["__RequestVerificationToken"];
+        await ShowAsync(Browser().PostAsync("/account/recovery-codes", new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token })));
+    }
+
+    [When("she changes her account with a form that is not from this sign-in")]
+    public Task WhenSheChangesWithAnotherForm() => ShowAsync(Browser().PostAsync("/account/recovery-codes", new FormUrlEncodedContent([])));
+
+    [When("it gives the page {string} as a code")]
+    public Task WhenItGivesACode(string code)
+    {
+        var form = Fields();
+        form["code"] = code;
+        return ShowAsync(Browser().PostAsync("/recover", new FormUrlEncodedContent(form)));
+    }
+
+    [When("it gives a code with a form from another browser")]
+    public Task WhenItGivesACodeFromAnotherBrowser()
+    {
+        var form = Fields();
+        form["code"] = "AAAA-AAAA-AAAA-AAAA-AAAA";
+        _cookies = new CookieContainer();
+        return ShowAsync(Browser().PostAsync("/recover", new FormUrlEncodedContent(form)));
+    }
 
     private Dictionary<string, string> Fields() => HiddenInput().Matches(_page).DistinctBy(field => field.Groups[1].Value)
         .ToDictionary(field => WebUtility.HtmlDecode(field.Groups[1].Value), field => WebUtility.HtmlDecode(field.Groups[2].Value));

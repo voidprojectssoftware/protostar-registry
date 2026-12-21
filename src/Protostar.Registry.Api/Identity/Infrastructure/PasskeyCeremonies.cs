@@ -15,6 +15,9 @@ public enum PasskeyPurpose
 
     /// <summary>Signing in with a passkey the registry knows.</summary>
     SignIn,
+
+    /// <summary>Adding a passkey to the account a browser is signed in to, on its account page.</summary>
+    Add,
 }
 
 /// <summary>A ceremony whose sealed state this browser brought back, within its lifetime.</summary>
@@ -22,7 +25,8 @@ public enum PasskeyPurpose
 /// <param name="State">ASP.NET Core's own state: the challenge, and for joining the user handle.</param>
 /// <param name="Invite">The invite's code, when joining.</param>
 /// <param name="Name">The name chosen, when joining.</param>
-public sealed record PasskeyCeremony(DateTimeOffset BegunAt, string State, string? Invite, string? Name);
+/// <param name="Account">The account the passkey is for, when adding one.</param>
+public sealed record PasskeyCeremony(DateTimeOffset BegunAt, string State, string? Invite, string? Name, Guid? Account = null);
 
 /// <summary>Runs ASP.NET Core Identity's passkey checks (<see cref="IPasskeyHandler{TUser}"/>) and keeps their state sealed in the browser (ADR 0017 section 7).</summary>
 /// <remarks>
@@ -75,15 +79,30 @@ public sealed class PasskeyCeremonies
     }
 
     /// <summary>The name of the cookie a purpose's state travels in.</summary>
-    public static string CookieName(PasskeyPurpose purpose) => purpose == PasskeyPurpose.Join ? "__Host-protostar.passkey-join" : "__Host-protostar.passkey-sign-in";
+    public static string CookieName(PasskeyPurpose purpose) => purpose switch
+    {
+        PasskeyPurpose.Join => "__Host-protostar.passkey-join",
+        PasskeyPurpose.Add => "__Host-protostar.passkey-add",
+        _ => "__Host-protostar.passkey-sign-in",
+    };
 
     /// <summary>Begins making a passkey whose user handle is <paramref name="handle"/>, and gives the browser its sealed state.</summary>
     /// <returns>The options to pass to <c>navigator.credentials.create</c>, as JSON.</returns>
     public async Task<string> BeginJoinAsync(HttpContext context, string handle, AccountName name, InviteCode invite)
     {
-        using var manager = Manager(new CeremonyUserStore(null, null, null));
+        using var manager = Manager(new CeremonyUserStore(null, null, []));
         var options = await Handler(manager).MakeCreationOptionsAsync(new PasskeyUserEntity { Id = handle, Name = name.Value, DisplayName = name.Value }, context);
         Seal(context, PasskeyPurpose.Join, options.AttestationState, invite.Value, name.Value);
+        return options.CreationOptionsJson;
+    }
+
+    /// <summary>Begins making another passkey for <paramref name="account"/>, which has <paramref name="passkeys"/>, and gives the browser its sealed state.</summary>
+    /// <returns>The options to pass to <c>navigator.credentials.create</c>, as JSON. They name the passkeys it has, so a device that holds one makes none.</returns>
+    public async Task<string> BeginAddAsync(HttpContext context, string handle, User account, IReadOnlyList<Passkey> passkeys)
+    {
+        using var manager = Manager(new CeremonyUserStore(handle, account, passkeys));
+        var options = await Handler(manager).MakeCreationOptionsAsync(new PasskeyUserEntity { Id = handle, Name = account.Login, DisplayName = account.Login }, context);
+        Seal(context, PasskeyPurpose.Add, options.AttestationState, null, null, account.Id);
         return options.CreationOptionsJson;
     }
 
@@ -91,7 +110,7 @@ public sealed class PasskeyCeremonies
     /// <returns>The options to pass to <c>navigator.credentials.get</c>, as JSON.</returns>
     public async Task<string> BeginSignInAsync(HttpContext context)
     {
-        using var manager = Manager(new CeremonyUserStore(null, null, null));
+        using var manager = Manager(new CeremonyUserStore(null, null, []));
         var options = await Handler(manager).MakeRequestOptionsAsync(null, context);
         Seal(context, PasskeyPurpose.SignIn, options.AssertionState, null, null);
         return options.RequestOptionsJson;
@@ -124,14 +143,14 @@ public sealed class PasskeyCeremonies
             return null;
         var begunAt = DateTimeOffset.FromUnixTimeMilliseconds(opened.BegunAt);
         var age = _time.GetUtcNow() - begunAt;
-        return age < TimeSpan.Zero || age > Lifetime ? null : new PasskeyCeremony(begunAt, opened.State, opened.Invite, opened.Name);
+        return age < TimeSpan.Zero || age > Lifetime ? null : new PasskeyCeremony(begunAt, opened.State, opened.Invite, opened.Name, opened.Account);
     }
 
     /// <summary>Checks the browser's answer to a join ceremony: a new passkey, made for the handle and challenge of <paramref name="ceremony"/>, here.</summary>
     public async Task<PasskeyAttestationResult> VerifyCreationAsync(HttpContext context, PasskeyCeremony ceremony, string credentialJson)
     {
         // Nobody has it: whether anybody does is decided by the save, which the credential id is unique in.
-        using var manager = Manager(new CeremonyUserStore(null, null, null));
+        using var manager = Manager(new CeremonyUserStore(null, null, []));
         return await Handler(manager).PerformAttestationAsync(new PasskeyAttestationContext
         {
             HttpContext = context,
@@ -144,7 +163,7 @@ public sealed class PasskeyCeremonies
     public async Task<PasskeyAssertionResult<User>> VerifySignInAsync(
         HttpContext context, PasskeyCeremony ceremony, string credentialJson, string handle, User account, Passkey passkey)
     {
-        using var manager = Manager(new CeremonyUserStore(handle, account, passkey));
+        using var manager = Manager(new CeremonyUserStore(handle, account, [passkey]));
         return await Handler(manager).PerformAssertionAsync(new PasskeyAssertionContext
         {
             HttpContext = context,
@@ -160,10 +179,10 @@ public sealed class PasskeyCeremonies
         store, Options.Create(new IdentityOptions()), new PasswordHasher<User>(), [], [], new UpperInvariantLookupNormalizer(), new IdentityErrorDescriber(),
         _services, Microsoft.Extensions.Logging.Abstractions.NullLogger<UserManager<User>>.Instance);
 
-    private void Seal(HttpContext context, PasskeyPurpose purpose, string state, string? invite, string? name)
+    private void Seal(HttpContext context, PasskeyPurpose purpose, string state, string? invite, string? name, Guid? account = null)
     {
         var begunAt = _time.GetUtcNow().ToUnixTimeMilliseconds();
-        var value = Protector(purpose).Protect(JsonSerializer.Serialize(new Sealed(begunAt, state, invite, name)));
+        var value = Protector(purpose).Protect(JsonSerializer.Serialize(new Sealed(begunAt, state, invite, name, account)));
         var options = CookieOptions();
         options.MaxAge = Lifetime;
         context.Response.Cookies.Append(CookieName(purpose), value, options);
@@ -174,5 +193,5 @@ public sealed class PasskeyCeremonies
 
     private static CookieOptions CookieOptions() => new() { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/", IsEssential = true };
 
-    private sealed record Sealed(long BegunAt, string State, string? Invite, string? Name);
+    private sealed record Sealed(long BegunAt, string State, string? Invite, string? Name, Guid? Account = null);
 }

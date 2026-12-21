@@ -62,6 +62,9 @@ public static class JoinPages
         var invites = account.IsAdministrator
             ? $"<p>You are an administrator. <a href=\"{InvitePageEndpoints.Path}\">Invite someone</a>.</p>"
             : "";
+        var page = context.RequestServices.GetRequiredService<AuthProviders>().OffersRecovery
+            ? $"<p><a href=\"{AccountPageEndpoints.Path}\">Your passkeys and recovery codes</a></p>"
+            : "";
         return Render(context, "You have an account", $"""
             <h1>You have an account</h1>
             <p>You are signed in to this registry as <strong>{H(account.Login)}</strong>. If you came with an invite and signed in with a GitHub
@@ -70,6 +73,7 @@ public static class JoinPages
             <p>On a computer with the CLI, run:</p>
             <p><code>protostar auth login --registry {H(origin)}</code></p>
             {invites}
+            {page}
             """);
     }
 

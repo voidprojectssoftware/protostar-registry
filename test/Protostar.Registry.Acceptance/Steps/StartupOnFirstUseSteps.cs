@@ -420,6 +420,42 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
             return;
         }
 
+        if (request.Contains("/recover"))
+        {
+            if (message.Method == HttpMethod.Get)
+            {
+                Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(message)).StatusCode);
+                return;
+            }
+
+            var check = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+            var code = request switch
+            {
+                "POST /recover with a made-up code" => RandomNumberGenerator.GetString("0123456789ABCDEFGHJKMNPQRSTVWXYZ", 20),
+                "POST /recover with a made-up tagged code" => RandomNumberGenerator.GetString("0123456789ABCDEFGHJKMNPQRSTVWXYZ", 28),
+                _ => "hello",
+            };
+            message.Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = code, ["check"] = check });
+            if (!request.EndsWith("without the form's cookie"))
+                message.Headers.Add("Cookie", $"__Host-protostar.form-check={check}");
+            Assert.Equal(HttpStatusCode.BadRequest, (await http.SendAsync(message)).StatusCode);
+            return;
+        }
+
+        if (request.Contains("/account"))
+        {
+            if (request.EndsWith("made-up cookie"))
+                message.Headers.Add("Cookie", ForgedCookie());
+            if (message.Method == HttpMethod.Post)
+                message.Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["name"] = "laptop", ["credential"] = "{}" });
+            var answer = await http.SendAsync(message);
+            if (message.Method == HttpMethod.Get)
+                Assert.StartsWith("/login?returnUrl=", answer.Headers.Location?.OriginalString);
+            else
+                Assert.Equal(HttpStatusCode.BadRequest, answer.StatusCode);
+            return;
+        }
+
         if (request.Contains("/passkey"))
         {
             var (form, cookie, status) = request switch

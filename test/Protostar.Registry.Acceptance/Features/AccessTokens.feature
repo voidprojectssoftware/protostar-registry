@@ -148,6 +148,15 @@ Feature: A container signs in with an access token
       | GET    | /login/challenge                             | public    |
       | POST   | /login/passkey/options                       | public    |
       | POST   | /login/passkey                               | public    |
+      | GET    | /recover                                     | public    |
+      | POST   | /recover                                     | public    |
+      | GET    | /account                                     | public    |
+      | POST   | /account/passkeys/options                    | public    |
+      | POST   | /account/passkeys                            | public    |
+      | POST   | /account/passkeys/{id:guid}/rename           | public    |
+      | POST   | /account/passkeys/{id:guid}/remove           | public    |
+      | POST   | /account/passkeys/remove-others              | public    |
+      | POST   | /account/recovery-codes                      | public    |
       | GET    | /assets/pages.css                            | public    |
       | GET    | /assets/pages.js                             | public    |
       | GET    | /join                                        | public    |
