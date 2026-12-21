@@ -66,10 +66,11 @@ public sealed class McpTokenHandler : McpAuthenticationHandler
     public const string SchemeName = "McpToken";
 
     private readonly IConfiguration _configuration;
+    private readonly ProofTags _tags;
 
     public McpTokenHandler(
-        IOptionsMonitor<McpAuthenticationOptions> options, ILoggerFactory logger, UrlEncoder encoder, IConfiguration configuration)
-        : base(options, logger, encoder) => _configuration = configuration;
+        IOptionsMonitor<McpAuthenticationOptions> options, ILoggerFactory logger, UrlEncoder encoder, IConfiguration configuration, ProofTags tags)
+        : base(options, logger, encoder) => (_configuration, _tags) = (configuration, tags);
 
     /// <summary>Sets up the metadata document: read-only scope by default, header tokens only, resource and issuer per request.</summary>
     public static void Configure(McpAuthenticationOptions options)
@@ -122,11 +123,11 @@ public sealed class McpTokenHandler : McpAuthenticationHandler
     {
         var presented = Request.Headers.Authorization.Count > 0;
         Response.Headers.WWWAuthenticate = Challenge(presented ? "error=\"invalid_token\", " : "", McpResource.DefaultScope);
-        return (AccessTokenHandler.Presented(Request) is not null
+        return (AccessTokenHandler.Presented(Request) is { } accessToken
             ? Results.Problem(
                 statusCode: StatusCodes.Status401Unauthorized,
                 type: AccessTokenProblemTypes.Refused,
-                title: "The registry refused the access token: it was revoked, has expired, or is not one of this registry's.")
+                title: AccessTokenHandler.RefusedTitle(accessToken, _tags))
             : Results.Problem(
                 statusCode: StatusCodes.Status401Unauthorized,
                 type: McpProblemTypes.SignInRequired,

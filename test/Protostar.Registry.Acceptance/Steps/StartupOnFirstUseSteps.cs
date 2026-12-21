@@ -3,13 +3,16 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Protostar.Registry.Acceptance.Support;
+using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
 using Protostar.Registry.Api.Sessions;
 using Reqnroll;
@@ -31,6 +34,8 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
     private CountingDatabaseRelay? _relay;
     private string _token = "";
     private string _mcpToken = "";
+    private string _accessToken = "";
+    private string? _signInKey;
     private string _cookie = "";
     private string _session = "";
     private string _tables = "";
@@ -41,10 +46,21 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
     private Exception? _startError;
 
     [Given("a database and object store the registry has used, and alice's token and browser")]
-    public async Task GivenAUsedRegistry()
+    public Task GivenAUsedRegistry() => UseRegistryAsync();
+
+    [Given("a database and object store the registry has used with a sign-in key, and alice's token and browser")]
+    public Task GivenAUsedRegistryWithAKey()
     {
-        await scenario.StartAsync(_store.Install);
+        _signInKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        return UseRegistryAsync();
+    }
+
+    private async Task UseRegistryAsync()
+    {
+        await scenario.StartAsync(_store.Install, SignInKeySettings());
         var alice = await scenario.SignInAsync("alice");
+        var made = await alice.Http.PostAsJsonAsync("/v1/access-tokens", new { name = "ci" });
+        _accessToken = (await made.Content.ReadFromJsonAsync<JsonObject>())!["value"]!.GetValue<string>();
         _token = alice.Http.DefaultRequestHeaders.Authorization!.Parameter!;
         _mcpToken = await scenario.IssueTokenAsync("alice", "protostar-mcp", "openid registry", resource: "https://localhost/mcp");
         _session = await alice.BackUpSessionAsync("hello");
@@ -381,16 +397,30 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
         var message = request == "GET the CLI's sign-in, signed out"
             ? new HttpRequestMessage(HttpMethod.Get, CliSignIn)
             : new HttpRequestMessage(new HttpMethod(request.Split(' ')[0]), request.Split(' ')[1]);
+        if (request.EndsWith("made-up state"))
+        {
+            // The GitHub handler fails on it, which TestServer hands over as an exception.
+            message.RequestUri = new Uri($"/signin-github?code=none&state={ForgedCookie().Split('=', 2)[1]}", UriKind.Relative);
+            await Assert.ThrowsAsync<AuthenticationFailureException>(() => http.SendAsync(message));
+            return;
+        }
+
         if (request.EndsWith("alice's token"))
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
         else if (request.EndsWith("made-up access token"))
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "protostar_pat_" + new string('a', 43));
+        else if (request.EndsWith("made-up tagged access token"))
+            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "protostar_pat_" + new string('a', _accessToken.Length - "protostar_pat_".Length));
+        else if (request.EndsWith("alice's access token"))
+            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
         else if (request.EndsWith("made-up JWT"))
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token[..^20] + new string('a', 20));
         else if (request.EndsWith("alice's cookie"))
             message.Headers.Add("Cookie", _cookie);
         else if (request.EndsWith("made-up cookie"))
             message.Headers.Add("Cookie", ForgedCookie());
+        else if (request.EndsWith("altered cookie"))
+            message.Headers.Add("Cookie", _cookie[..^8] + new string('A', 8));
         if (message.Method == HttpMethod.Post)
             message.Content = JsonContent.Create(new { jsonrpc = "2.0", id = 1, method = "tools/list" });
         Assert.NotEqual(HttpStatusCode.NotFound, (await http.SendAsync(message)).StatusCode);
@@ -445,12 +475,16 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
             ["Database:Migrate"] = "validate",
             ["ConnectionStrings:registrydb"] = _relay!.ConnectionString,
         };
+        foreach (var (key, value) in SignInKeySettings())
+            settings[key] = value;
         return scenario.StartAsync(services =>
         {
             _store.Install(services);
             services.AddSingleton<TimeProvider>(_clock);
         }, settings);
     }
+
+    private Dictionary<string, string> SignInKeySettings() => _signInKey is null ? [] : new() { [SignInKey.Setting] = _signInKey };
 
     public async ValueTask DisposeAsync()
     {

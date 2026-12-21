@@ -5,12 +5,14 @@ internal sealed class SignInStartupLog : IHostedService
 {
     private readonly AuthProviders _providers;
     private readonly SignInSettings _settings;
+    private readonly ProofTags _tags;
     private readonly ILogger<SignInStartupLog> _logger;
 
-    public SignInStartupLog(AuthProviders providers, SignInSettings settings, ILogger<SignInStartupLog> logger)
+    public SignInStartupLog(AuthProviders providers, SignInSettings settings, ProofTags tags, ILogger<SignInStartupLog> logger)
     {
         _providers = providers;
         _settings = settings;
+        _tags = tags;
         _logger = logger;
     }
 
@@ -20,6 +22,8 @@ internal sealed class SignInStartupLog : IHostedService
         // Development signs in without GitHub, so there it is a normal way to run.
         if (_settings.MissingGitHubSettings.Count > 0 && !_providers.OffersDevelopmentSignIn)
             _logger.NobodyCanSignIn(string.Join(" and ", _settings.MissingGitHubSettings));
+        if (_tags.Required)
+            _logger.SignInKeySet(_tags.AcceptsPrevious ? $"{SignInKey.Setting} or {SignInKey.PreviousSetting}" : SignInKey.Setting);
         return Task.CompletedTask;
     }
 

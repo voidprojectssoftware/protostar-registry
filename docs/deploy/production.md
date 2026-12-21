@@ -180,6 +180,16 @@ the full URL from the request's scheme and host, which are the public ones once 
 `PublicOrigin` when it is set.
 Use a separate OAuth app from the development one, whose callback is `https://localhost:7443/signin-github`.
 
+### Sign-in key
+
+| Variable | Required | Meaning | Example |
+|---|---|---|---|
+| `SignIn__Key` | no; set it when the database sleeps while nobody uses it (AWS Lambda with Aurora) | 32 random bytes in base64. The registry then recognises its own cookies and access tokens without the database. | `openssl rand -base64 32` |
+| `SignIn__PreviousKey` | no, only after replacing the key | The key before it. Access tokens made with it still work; browser sign-ins do not. | the old value |
+
+Set but empty, not base64, not exactly 32 bytes, `PreviousKey` without `Key`, or the same key in both stops startup with a
+message naming the setting. Read [The sign-in key](#the-sign-in-key) before you set it on a registry that already has users.
+
 ### Token signing and encryption keys
 
 | Variable | Required | Meaning | Example |
@@ -322,6 +332,52 @@ To rotate it without refusing anyone:
 3. Remove `OriginSecret__Previous` and restart again. Remove it, do not empty it: an empty value stops startup.
 
 Unset, which is the default, nothing is checked.
+
+### The sign-in key
+
+A registry normally looks everything up: its Data Protection keys for a browser's cookie, and an access token by its hash. So
+a stranger with a made-up cookie or token makes it open a database connection. That costs nothing where the database is always on,
+so **most registries should leave this unset**. It matters where the database sleeps while nobody uses it.
+
+```bash
+openssl rand -base64 32      # SignIn__Key, from a secret store, the same on every instance
+```
+
+With the key set:
+
+- Browser sign-ins, GitHub sign-ins in progress and the consent form are sealed with a key made from it. The `DataProtectionKeys`
+  table is neither read nor written.
+- Every access token the registry makes ends in a tag made with it. The token is longer (89 characters, still
+  `protostar_pat_` and letters and digits), and every CLI release that has access tokens accepts it. One without a valid tag is answered `401` without a lookup.
+- The key is never logged, traced or returned, and it is not kept in the database. **Back it up** with the token certificates.
+
+**Set it before the first account.** On a registry that already has users:
+
+| Made before the key | After you set it |
+|---|---|
+| Browser sign-ins | People sign in again, once |
+| CLI and MCP sign-ins made in a browser | Keep working |
+| **Access tokens (`protostar_pat_...`), in containers, CI and configuration files** | **All refused with `401`, until each is made again** |
+
+An old token has no tag, so the registry cannot tell it from a made-up one without looking it up, and that lookup is what the key exists
+to avoid. There is no setting to let old tokens in. The refusal tells the caller to make a new token, and the registry logs
+a warning at every start while the key is set. To move over, set the key on every instance at the same time, then for each token revoke it
+and make a new one with the same name (it keeps its machine), and put the new value where the old one was. Removing the key again
+makes the old tokens work, and the new ones go on working too.
+
+**If the key leaks, replace it at once.** Whoever has it can make a browser sign-in for any user.
+
+1. Set `SignIn__PreviousKey` to the old key and `SignIn__Key` to a new one, and restart every instance together. The old key's browser
+   sign-ins stop working immediately, for you and for whoever has it, and people sign in again. Access tokens keep working: the old key
+   can still make a tag, but a tag only leads to a lookup, which a made-up token fails.
+2. What was obtained with a forged sign-in outlives the key. Have people look for access tokens and connected clients
+   they do not know and revoke them. To end every CLI and MCP sign-in as well, replace the
+   [token certificates](#signing-and-encryption-keys).
+3. Remove `SignIn__PreviousKey` when the access tokens from before have been replaced or have expired (at most 365 days). Only one
+   previous key is accepted, so replacing the key again refuses the tokens of the key before last. Remove it, do not empty it.
+
+Without `SignIn__PreviousKey`, replacing the key refuses every access token made with the old one. The same steps serve for a
+key that did not leak.
 
 ### Sign-in through the proxy
 
@@ -574,6 +630,7 @@ Drops are counted on the metric `protostar.telemetry_relay.dropped` (by `protost
 | Postgres data | volume at `/var/lib/postgresql` (Postgres 18 keeps it in `18/docker` below that) | everything |
 | Object store data | RustFS volume at `/data`, or the `ObjectStore__Root` volume with the filesystem provider | all transcript content |
 | Token keys | `token-certs/` on the host, mounted read-only | every user signed out |
+| The sign-in key, if you set one | your secret store or `.env` | browsers signed out, every access token refused |
 
 Data Protection keys (which protect browser sign-in sessions, in-flight GitHub sign-ins and the consent form) are kept in
 Postgres, in the `DataProtectionKeys` table, each encrypted with the token encryption certificate. They need no volume
@@ -581,7 +638,7 @@ of their own: they are backed up with the database, and every instance of the re
 signed in across restarts and whichever instance answers. A volume at `/home/app/.aspnet/DataProtection-Keys` from
 older instructions is no longer used and can be removed. Upgrading from a release that kept them there signs browsers
 out once (not CLI tokens). Losing the table does the same; losing the encryption certificate makes the stored keys
-unreadable, with the same effect.
+unreadable, with the same effect. With a [sign-in key](#the-sign-in-key) the table is not used.
 
 ## Health
 

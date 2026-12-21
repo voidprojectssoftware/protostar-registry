@@ -1,9 +1,11 @@
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Protostar.Registry.Api.Identity;
 
 namespace Protostar.Registry.Api.Infrastructure;
 
-/// <summary>Registers ASP.NET Core Data Protection with its key ring in the registry's database.</summary>
+/// <summary>Registers ASP.NET Core Data Protection with its key ring in the registry's database, or with the one key <c>SignIn__Key</c> gives.</summary>
 /// <remarks>
 /// <para>
 /// Data Protection keys protect the browser's sign-in cookie, the GitHub sign-in's state and correlation cookie, and the
@@ -22,18 +24,28 @@ namespace Protostar.Registry.Api.Infrastructure;
 /// Lambda function and a test host. Two instances starting together on an empty table may each create a key; both are
 /// kept and both are read, which is harmless.
 /// </para>
+/// <para>
+/// With a <see cref="SignInKey"/> none of that applies: every instance has the key from its configuration, and the table is neither read nor
+/// written (<see cref="SignInKeyRing"/>). It stays, for a registry that removes the setting again.
+/// </para>
 /// </remarks>
 public static class DataProtectionRegistration
 {
     /// <summary>The application name every instance protects data under.</summary>
     public const string ApplicationName = "protostar-registry";
 
-    /// <summary>Adds Data Protection, keeping its keys in <see cref="RegistryDbContext.DataProtectionKeys"/>, encrypted with the token encryption certificate when there is one.</summary>
-    public static IServiceCollection AddRegistryDataProtection(this IServiceCollection services, TokenCertificates? tokenCertificates)
+    /// <summary>Adds Data Protection, keeping its keys in <see cref="RegistryDbContext.DataProtectionKeys"/>, encrypted with the token encryption certificate when there is one, or using <paramref name="signInKey"/> instead when there is one.</summary>
+    public static IServiceCollection AddRegistryDataProtection(this IServiceCollection services, TokenCertificates? tokenCertificates, SignInKey? signInKey)
     {
-        var dataProtection = services.AddDataProtection()
-            .SetApplicationName(ApplicationName)
-            .PersistKeysToDbContext<RegistryDbContext>();
+        var dataProtection = services.AddDataProtection().SetApplicationName(ApplicationName);
+        if (signInKey is not null)
+        {
+            dataProtection.DisableAutomaticKeyGeneration();
+            services.Replace(ServiceDescriptor.Singleton<IKeyManager>(provider => new SignInKeyRing(signInKey, provider.GetRequiredService<ILoggerFactory>())));
+            return services;
+        }
+
+        dataProtection.PersistKeysToDbContext<RegistryDbContext>();
 
         if (tokenCertificates is not null)
             dataProtection.ProtectKeysWithCertificate(tokenCertificates.Encryption);
