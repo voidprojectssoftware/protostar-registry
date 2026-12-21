@@ -12,7 +12,7 @@ namespace Protostar.Registry.Api.Identity;
 /// audience, and today the only one is the MCP endpoint (ADR 0007), so a token held by an MCP client is good at <c>/mcp</c> and
 /// nowhere else. A sign-in without a resource, which is every CLI sign-in, has no audience and is accepted as before.
 /// A token with an audience is answered <c>401 invalid_token</c> (RFC 6750); other challenges and refusals go to OpenIddict, as they did
-/// when the API used its scheme directly. On a registry that offers recovery, a token whose sign-in was revoked is refused too.
+/// when the API used its scheme directly. On a registry that offers recovery, a token whose sign-in was revoked is answered the same way.
 /// </remarks>
 public sealed class ApiSignInTokenHandler : AuthenticationHandler<AuthenticationSchemeOptions>
 {
@@ -23,7 +23,7 @@ public sealed class ApiSignInTokenHandler : AuthenticationHandler<Authentication
     {
     }
 
-    private bool _issuedForAnotherResource;
+    private string? _refusal;
 
     /// <summary>Sends refusals to OpenIddict's validation scheme.</summary>
     public static void Configure(AuthenticationSchemeOptions options) =>
@@ -37,7 +37,7 @@ public sealed class ApiSignInTokenHandler : AuthenticationHandler<Authentication
 
         if (!result.Principal.GetAudiences().IsEmpty)
         {
-            _issuedForAnotherResource = true;
+            _refusal = "The token was issued for another resource, such as the MCP endpoint.";
             return AuthenticateResult.Fail("The token was issued for another resource.");
         }
 
@@ -49,7 +49,10 @@ public sealed class ApiSignInTokenHandler : AuthenticationHandler<Authentication
             var authorizations = Context.RequestServices.GetRequiredService<IOpenIddictAuthorizationManager>();
             if (await authorizations.FindByIdAsync(authorizationId, Context.RequestAborted) is not { } authorization ||
                 !await authorizations.HasStatusAsync(authorization, OpenIddictConstants.Statuses.Valid, Context.RequestAborted))
-                return AuthenticateResult.Fail("The sign-in this token came from was ended.");
+            {
+                _refusal = "The sign-in this token came from was ended.";
+                return AuthenticateResult.Fail(_refusal);
+            }
         }
 
         return AuthenticateResult.Success(new AuthenticationTicket(result.Principal, Scheme.Name));
@@ -58,12 +61,11 @@ public sealed class ApiSignInTokenHandler : AuthenticationHandler<Authentication
     // OpenIddict validated the token, so its own challenge would not say what is wrong with it.
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)
     {
-        if (!_issuedForAnotherResource)
+        if (_refusal is null)
             return Context.ChallengeAsync(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme, properties);
 
         Response.StatusCode = StatusCodes.Status401Unauthorized;
-        Response.Headers.WWWAuthenticate =
-            "Bearer error=\"invalid_token\", error_description=\"The token was issued for another resource, such as the MCP endpoint.\"";
+        Response.Headers.WWWAuthenticate = $"Bearer error=\"invalid_token\", error_description=\"{_refusal}\"";
         return Task.CompletedTask;
     }
 }

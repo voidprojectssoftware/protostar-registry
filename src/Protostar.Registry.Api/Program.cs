@@ -38,13 +38,13 @@ var migrationModeRead = SchemaMigration.TryReadMode(builder.Configuration, out v
 var command = args is
     ["migrate" or "sweep-orphan-blobs" or "reparse-sessions" or "reindex-search" or "compact-sessions"
         or ObjectStoreOwnership.AdoptCommand or ObjectStoreOwnership.AdoptFolderCommand
-        or AccountCommands.CreateInvite or AccountCommands.MakeAdmin, ..] ? args[0] : null;
+        or AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink, ..] ? args[0] : null;
 var checksOnFirstUse = StartupGate.ChecksOnFirstUse(builder.Configuration) && command is null;
 if (command is not null)
     OperatorCommand.ExportWithoutRetries(builder.Services);
 
-// `migrate --script` writes SQL to stdout and `create-invite` a link, so these commands keep every log line on stderr.
-if (args is ["migrate" or AccountCommands.CreateInvite or AccountCommands.MakeAdmin, ..])
+// `migrate --script` writes SQL to stdout and `create-invite` and `create-recovery-link` a link, so these commands keep every log line on stderr.
+if (args is ["migrate" or AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink, ..])
     builder.Services.Configure<ConsoleLoggerOptions>(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 
 // Postgres + EF Core. Aspire injects the "registrydb" connection string. UseOpenIddict() adds

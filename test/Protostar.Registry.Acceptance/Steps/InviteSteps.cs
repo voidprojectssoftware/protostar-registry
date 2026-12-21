@@ -615,7 +615,7 @@ public sealed partial class InviteSteps(RegistryScenario scenario) : IAsyncDispo
     {
         Assert.True(_command.ExitCode == code, $"It exited {_command.ExitCode}: {_command.Error}");
         Assert.Contains(saying, _command.Error);
-        Assert.Empty(_command.Output);
+        Assert.True(_command.Output.Length == 0, $"Output: {_command.Output}");
     }
 
     [Then("the registry has no invite")]
