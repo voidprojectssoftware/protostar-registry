@@ -54,6 +54,7 @@ ASP.NET Core maps `__` in a variable name to a configuration section (`ObjectSto
 |---|---|---|---|
 | `ConnectionStrings__registrydb` | yes | Npgsql connection string for Postgres. The database must exist; the registry creates and migrates its tables. Add `GSS Encryption Mode=Disable`: the image has no Kerberos library, and Npgsql logs a load error when it tries GSS without one. | `Host=postgres;Port=5432;Database=registry;Username=registry;Password=...;GSS Encryption Mode=Disable` |
 | `Database__Migrate` | no (default `apply`) | What the registry does about its schema when it starts: `apply` pending migrations, `validate` (start only when none is pending), or `off` (do not look). See [Migrations](#migrations). | `apply` |
+| `Startup__Checks` | no (default `start`) | When the registry checks its schema and that its object store is its own: at `start`, exiting when it refuses, or on `first-use`, for [AWS Lambda](./aws-lambda.md#startup-checks). | `start` |
 
 ### Object store (see ADR 0001 and ADR 0013)
 
@@ -365,6 +366,11 @@ Kubernetes Job, a pipeline, or a DBA who reviews schema changes first), set `Dat
 | `apply` (default) | Applies pending migrations, then serves. |
 | `validate` | Serves only when no migration is pending. Otherwise it logs one `crit` line naming the pending migrations and exits with code 1, changing nothing. |
 | `off` | Does not look at the schema. For a deployment that manages it entirely elsewhere; the newer-schema refusal does not run either. |
+
+The registry checks this, and that the [object store](#object-store-see-adr-0001-and-adr-0013) is its own, before it serves. Leave that
+as it is on a server. `Startup__Checks=first-use` (default `start`) makes it wait for the first request that needs the database, for a
+[deployment on AWS Lambda](./aws-lambda.md#startup-checks), where every cold start would otherwise wake a paused database; a
+refused registry then stays up and answers `503`.
 
 The operator commands `compact-sessions`, `reparse-sessions` and `adopt-object-store` do the same before anything
 else, and exit with code 1 where the registry would refuse to start. `sweep-orphan-blobs` never migrates: with `apply` it

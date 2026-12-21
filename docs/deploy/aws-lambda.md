@@ -26,6 +26,7 @@ OriginSecret__Current=...                             # from a secret store; Clo
 # Database
 ConnectionStrings__registrydb=Host=<aurora endpoint>;Port=5432;Database=registry;Username=registry;Password=...;GSS Encryption Mode=Disable;Pooling=false
 Database__Migrate=validate
+Startup__Checks=first-use                             # a cold start opens no database connection
 
 # Token certificates (from a secret store, not function environment variables)
 OpenIddict__SigningCertificate__Base64=...
@@ -115,7 +116,8 @@ the registry and passes them as the process's environment variables, which that 
 
 Nothing to set, and no volume. The keys that protect the browser sign-in cookie, in-flight GitHub sign-ins and the
 consent form are kept in Postgres, in the `DataProtectionKeys` table, encrypted with the token encryption certificate,
-so every instance shares them and a recycled instance signs nobody out. See
+so every instance shares them and a recycled instance signs nobody out. With `Startup__Checks=first-use` an instance reads
+them for the first request that brings a protected cookie or is given one, not as it starts. See
 [Data that must persist](./production.md#data-that-must-persist).
 
 ## Object store
@@ -139,11 +141,11 @@ ObjectStore__CreateBucket=false
   `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and `s3:ListBucket`, and no `s3:CreateBucket`.
 
 The bucket belongs to this database alone: the orphan sweep deletes blobs the database does not reference. The registry
-keeps a marker in the bucket, `.protostar-store-id`, and refuses a bucket whose marker is not its database's. A cold start
-reads it: one `GetObject` of 37 bytes, no write and no listing. Only the first cold start on a bucket without a marker does
+keeps a marker in the bucket, `.protostar-store-id`, and refuses a bucket whose marker is not its database's. Each instance
+reads it before it first uses the database or the bucket: one `GetObject` of 37 bytes, no write and no listing. Only the first instance on a bucket without a marker does
 more (at most 13 small calls, one of them a write), and several at once agree on one marker. The deploy's `migrate` does not
-look at the bucket. The scheduled `sweep-orphan-blobs` never marks one, so it exits with code 1 until the function has started
-on it once. After restoring Aurora to a time before the bucket was marked, the registry refuses the bucket until you run
+look at the bucket. The scheduled `sweep-orphan-blobs` never marks one, so it exits with code 1 until the function has answered
+one request that needs the database, such as `/health`. After restoring Aurora to a time before the bucket was marked, the registry refuses the bucket until you run
 `adopt-object-store`. Run it the way you run `migrate`, also when the registry refuses a bucket you know is right
 ([why it refuses](../self-hosting/object-store.md#if-the-registry-refuses-to-start-on-its-folder-or-bucket)). See
 [Use AWS S3 with a role](../self-hosting/object-store.md#use-aws-s3-with-a-role).
@@ -180,10 +182,46 @@ small pool instead (`Maximum Pool Size=2`) together with a short server-side `id
 Postgres closes what a frozen instance left open. Both are Npgsql connection string keywords; the registry passes the
 string through unchanged. Keep `GSS Encryption Mode=Disable` as for any deployment.
 
-**Migrations as their own step.** `validate` serves only when no migration is pending; otherwise the instance logs one
-`crit` line naming them and exits, changing nothing. A cold start therefore never migrates. The deploy runs the image's
+**Migrations as their own step.** `validate` uses the database only when no migration is pending; otherwise the instance logs
+one `Critical` line naming them and refuses, changing nothing ([below](#startup-checks)). An instance therefore never migrates. The deploy runs the image's
 `migrate` command once, with the same settings, before the new version takes traffic: `migrate` applies pending
 migrations whatever `Database__Migrate` says. See [Choosing when it migrates](./production.md#choosing-when-it-migrates).
+
+## Startup checks
+
+```bash
+Startup__Checks=first-use
+```
+
+Before it serves, a registry normally checks its schema and that the object store is its database's, adds its own sign-in
+clients if they are missing and reads its Data Protection keys: 6 database connections, whatever the first request asks for. Any
+connection wakes a paused Aurora for at least five minutes. With `first-use` an instance starts without one, and
+does the same checks before the first connection or bucket call that a request needs. Everything it does then shares 1 connection,
+so the first such request opens one more than later ones do. Requests that ask for nothing in the database (`/alive`,
+`/v1/meta`, `/login`, discovery, a call without a token) open none.
+
+Nothing reads or writes the database or the bucket before the checks have passed. The gate is where a connection opens and where the bucket
+is called, not a list of routes, so no request, MCP call or background worker can go around it. Requests that arrive together
+wait for one run of the checks. What a request sees when they do not pass:
+
+| | Answer | Then |
+|---|---|---|
+| **Refused:** a migration is pending or unknown, or the bucket is not this database's | `503`, problem `startup-refused` | Every request that needs either gets the same answer at once, without a connection. After a minute the next one checks again, so a fix takes hold without a new deploy. |
+| **Not completed:** the database or S3 did not answer, or the checks took over a minute | `503`, problem `registry-starting`, `Retry-After: 5` | The next request tries again. A database that is still resuming is waited for, so this is rare. |
+
+**The process does not exit.** Without this setting a failed check ends the process with code 1, so Lambda reports an error and nothing
+answers. With it, `/alive` stays green on purpose: it says the process runs, and the adapter would otherwise never pass on a request.
+`/v1/meta` still answers too. So a deploy that checks only those two **no longer notices** a refused database or bucket, and Lambda's
+own `Errors` metric does not count a `503`. Use instead:
+
+- **In the deploy's smoke test:** one `GET /health` through CloudFront, which must answer `200`. It runs the checks and wakes the
+  database, so make it part of a deploy, never a monitor.
+- **As alarms:** a metric filter on the function's log group for `"LogLevel":"Critical"`, the same line a refused start logs, saying
+  what is wrong (one for each run of the checks); and the function URL's `Url5xxCount`. Checks that were not completed log `Error`.
+
+Only serving waits. The operator commands (`migrate` and the scheduled tasks below) check for themselves and exit with code 1, so
+they can have the same settings as the function. Any other value than `start` (the default) or `first-use` refuses to start.
+Leave the background work off, as below: a worker that is on uses the database as the instance starts.
 
 ## Background work, as scheduled tasks
 
