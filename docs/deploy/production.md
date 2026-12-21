@@ -54,6 +54,7 @@ ASP.NET Core maps `__` in a variable name to a configuration section (`ObjectSto
 |---|---|---|---|
 | `ConnectionStrings__registrydb` | yes | Npgsql connection string for Postgres. The database must exist; the registry creates and migrates its tables. Add `GSS Encryption Mode=Disable`: the image has no Kerberos library, and Npgsql logs a load error when it tries GSS without one. | `Host=postgres;Port=5432;Database=registry;Username=registry;Password=...;GSS Encryption Mode=Disable` |
 | `Database__Migrate` | no (default `apply`) | What the registry does about its schema when it starts: `apply` pending migrations, `validate` (start only when none is pending), or `off` (do not look). See [Migrations](#migrations). | `apply` |
+| `Startup__Checks` | no (default `start`) | When the registry checks its schema and that its object store is its own: at `start`, exiting when it refuses, or on `first-use`, for [AWS Lambda](./aws-lambda.md#startup-checks). | `start` |
 
 ### Object store (see ADR 0001 and ADR 0013)
 
