@@ -22,9 +22,9 @@ Feature: A production registry signs in over HTTPS and goes straight to GitHub
   Scenario: A production registry has no dev sign-in, with or without a dev user
     Given a running registry
     When a browser asks to sign in with the provider "dev"
-    Then the registry answers 400 that it knows no identity provider "dev"
+    Then the registry answers 400 that it does not offer that way to sign in
     When a browser asks to sign in with the provider "dev" as the dev user "priya"
-    Then the registry answers 400 that it knows no identity provider "dev"
+    Then the registry answers 400 that it does not offer that way to sign in
     And the sign-in chooser offers no dev sign-in
 
   Rule: SignIn__Providers says what the registry offers (ADR 0017, registry#280)

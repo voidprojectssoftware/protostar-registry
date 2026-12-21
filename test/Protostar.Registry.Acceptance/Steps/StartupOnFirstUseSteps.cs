@@ -6,7 +6,6 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -189,6 +188,8 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
         await SendAsync("GET", "/login", cookie: _cookie);
         await SendAsync("GET", CliSignIn);
         await SendAsync("GET", CliSignIn, cookie: _cookie);
+        // A callback whose sealed state names a key: it cannot be opened without reading the keys, as a cookie cannot.
+        await SendAsync("GET", "/signin-github?code=none&state=" + ForgedCookie().Split('=', 2)[1]);
         await SendAsync("POST", "/connect/token", body: new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["grant_type"] = "authorization_code", ["client_id"] = "protostar-cli", ["code"] = "none", ["redirect_uri"] = "http://127.0.0.1/callback", ["code_verifier"] = new string('a', 43),
@@ -399,9 +400,10 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
             : new HttpRequestMessage(new HttpMethod(request.Split(' ')[0]), request.Split(' ')[1]);
         if (request.EndsWith("made-up state"))
         {
-            // The GitHub handler fails on it, which TestServer hands over as an exception.
             message.RequestUri = new Uri($"/signin-github?code=none&state={ForgedCookie().Split('=', 2)[1]}", UriKind.Relative);
-            await Assert.ThrowsAsync<AuthenticationFailureException>(() => http.SendAsync(message));
+            var page = await http.SendAsync(message);
+            Assert.Equal(HttpStatusCode.BadRequest, page.StatusCode);
+            Assert.Contains("<h1>Start the sign-in again</h1>", await page.Content.ReadAsStringAsync());
             return;
         }
 
