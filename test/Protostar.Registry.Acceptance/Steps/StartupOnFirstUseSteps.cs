@@ -6,6 +6,13 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -22,8 +29,10 @@ namespace Protostar.Registry.Acceptance.Steps;
 /// <summary>Steps for StartupOnFirstUse.feature: a cold start that opens no connection, and the checks that still come before everything.</summary>
 [Binding]
 [Scope(Feature = "A registry that checks on first use opens no database connection until a request needs one")]
-public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDisposable
+public sealed partial class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDisposable
 {
+    private const string ForgetfulRoute = "/acceptance/forgets-proof";
+
     private const string Problems = "https://protostar.dev/problems/";
     private const string NewerMigration = "29991231000000_FromTheFuture";
     private const string Orphan = TranscriptChunk.BlobKeyPrefix + "nobody/orphan";
@@ -39,6 +48,9 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
     private string _cookie = "";
     private string _signInState = "";
     private string _joinState = "";
+    private readonly Queue<string> _refreshTokens = new();
+    private readonly List<string> _unanswered = [];
+    private HttpResponseMessage? _answer;
     private string _session = "";
     private string _tables = "";
     private string _storeId = "";
@@ -77,6 +89,9 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
             _signInState = StateOf(await browser.PostAsync("/login/passkey/options", new FormUrlEncodedContent([])));
             _joinState = StateOf(await browser.PostAsync("/join/passkey/options",
                 new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = _invite, ["name"] = "carol" })));
+            // One for each run of its row: a refresh token is used up.
+            _refreshTokens.Enqueue(await RefreshTokenAsync());
+            _refreshTokens.Enqueue(await RefreshTokenAsync());
         }
 
         await scenario.StopAsync();
@@ -146,6 +161,107 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
         _command = await scenario.RunCommandAsync("migrate", new Dictionary<string, string> { ["Startup:Checks"] = "first-use", ["Database:Migrate"] = "validate" });
         Assert.True(_command.ExitCode == 0, _command.Output);
     }
+
+    [Given("a new instance that checks on first use, with a route that forgets to ask for proof")]
+    public async Task GivenAForgetfulRoute()
+    {
+        await StartAsync("first-use", forgetful: true);
+        Assert.Equal(0, _relay!.Connections);
+    }
+
+    [When("that route is asked without proof")]
+    public async Task WhenTheForgetfulRouteIsAsked()
+    {
+        using var http = Client(token: null);
+        _answer = await http.GetAsync(ForgetfulRoute);
+    }
+
+    [When("that route is asked with alice's cookie")]
+    public async Task WhenTheForgetfulRouteIsAskedWithACookie()
+    {
+        using var http = Client(token: null);
+        using var request = new HttpRequestMessage(HttpMethod.Get, ForgetfulRoute);
+        request.Headers.Add("Cookie", _cookie);
+        _answer = await http.SendAsync(request);
+    }
+
+    [Then("it is answered {int} {string}, and the log says a route queried without proof")]
+    public async Task ThenTheForgetfulRouteIsRefused(int status, string problem)
+    {
+        var body = await _answer!.Content.ReadAsStringAsync();
+        Assert.True((int)_answer.StatusCode == status, $"Answered {(int)_answer.StatusCode}: {body}");
+        Assert.Equal(Problems + problem, JsonNode.Parse(body)!["type"]!.GetValue<string>());
+        Assert.False(_answer.Headers.Contains("Set-Cookie"));
+        Assert.Contains(scenario.Factory.Logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("without proof", StringComparison.Ordinal));
+    }
+
+    [Then("it is answered {int}")]
+    public async Task ThenTheForgetfulRouteIsAnswered(int status) =>
+        Assert.True((int)_answer!.StatusCode == status, $"Answered {(int)_answer.StatusCode}: {await _answer.Content.ReadAsStringAsync()}");
+
+    // The made-up credentials: none, a cookie sealed with a key nobody has, an altered one, a JWT whose signature is wrong, and access tokens
+    // with and without a tag.
+    [When("every mapped endpoint is asked without proof")]
+    public async Task WhenEveryEndpointIsAsked()
+    {
+        var endpoints = scenario.Factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .SelectMany(e => (e.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? ["GET"]).Select(method => (Method: method, Endpoint: e)))
+            .ToList();
+        Assert.True(endpoints.Count > 100, $"Only {endpoints.Count} endpoints were found.");
+        var credentials = new (string Name, Action<HttpRequestMessage> Add)[]
+        {
+            ("nothing", _ => { }),
+            ("a made-up cookie", r => r.Headers.Add("Cookie", ForgedCookie())),
+            ("an altered cookie", r => r.Headers.Add("Cookie", _cookie[..^8] + new string('A', 8))),
+            ("a made-up JWT", r => r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token[..^20] + new string('a', 20))),
+            ("a made-up access token", r => r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "protostar_pat_" + new string('a', 43))),
+            ("a made-up tagged access token", r => r.Headers.Authorization =
+                new AuthenticationHeaderValue("Bearer", "protostar_pat_" + new string('a', _accessToken.Length - "protostar_pat_".Length))),
+        };
+
+        using var http = Client(token: null);
+        foreach (var (method, endpoint) in endpoints)
+        {
+            var path = "/" + RouteParameter().Replace(endpoint.RoutePattern.RawText!.TrimStart('/'), m =>
+                m.Value.Contains(":guid", StringComparison.Ordinal) ? Guid.NewGuid().ToString()
+                : m.Value.Contains(":int", StringComparison.Ordinal) ? "1"
+                : "unknown");
+            foreach (var (name, add) in credentials)
+            {
+                using var request = new HttpRequestMessage(new HttpMethod(method), path) { Content = Body(method, endpoint) };
+                add(request);
+                var answer = await http.SendAsync(request);
+                var body = await answer.Content.ReadAsStringAsync();
+                if ((int)answer.StatusCode >= 500 || body.Contains(RequestProof.ProblemType, StringComparison.Ordinal))
+                    _unanswered.Add($"{method} {path} with {name}: {(int)answer.StatusCode} {body[..Math.Min(body.Length, 200)]}");
+            }
+        }
+    }
+
+    [Then("none of them was answered 5xx or refused for want of proof")]
+    public void ThenNoneWasRefused() => Assert.True(_unanswered.Count == 0, string.Join('\n', _unanswered));
+
+    // What the endpoint reads: routing answers 415 to another type before anything else runs.
+    private static HttpContent? Body(string method, RouteEndpoint endpoint)
+    {
+        if (method is "GET" or "HEAD" or "DELETE")
+            return null;
+        var accepted = endpoint.Metadata.GetMetadata<IAcceptsMetadata>()?.ContentTypes.FirstOrDefault() ?? "application/json";
+        if (accepted.StartsWith("multipart", StringComparison.Ordinal))
+            return new MultipartFormDataContent { { new StringContent("x"), "unknown" } };
+        if (accepted == "application/x-www-form-urlencoded")
+        {
+            return new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["code"] = "hello", ["credential"] = "{}", ["grant_type"] = "refresh_token", ["refresh_token"] = "hello", ["client_id"] = "protostar-cli",
+            });
+        }
+
+        return new StringContent("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", MediaTypeHeaderValue.Parse(accepted));
+    }
+
+    [GeneratedRegex(@"\{[^}]+\}")]
+    private static partial Regex RouteParameter();
 
     [When("a new instance that checks on first use serves it")]
     public Task WhenItServes() => GivenANewInstance();
@@ -238,7 +354,8 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
             measured.Add($"{row["request"]}: {counts[0]}, {counts[1]}");
         }
 
-        Assert.Equal(expected.Rows.Select(r => $"{r["request"]}: {r["at start"]}, {r["first use"]}"), measured);
+        var wanted = expected.Rows.Select(r => $"{r["request"]}: {r["at start"]}, {r["first use"]}").ToList();
+        Assert.True(wanted.SequenceEqual(measured), "Measured, where they differ:\n" + string.Join("\n", measured.Where((m, i) => m != wanted[i])));
     }
 
     [Then("all of them are answered")]
@@ -408,9 +525,35 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
         if (request == "none")
             return;
         using var http = Client(token: null);
-        var message = request == "GET the CLI's sign-in, signed out"
+        var message = request.StartsWith("GET the CLI's sign-in", StringComparison.Ordinal)
             ? new HttpRequestMessage(HttpMethod.Get, CliSignIn)
             : new HttpRequestMessage(new HttpMethod(request.Split(' ')[0]), request.Split(' ')[1]);
+        if (request.StartsWith("POST /connect/token", StringComparison.Ordinal))
+        {
+            var (form, real) = request switch
+            {
+                "POST /connect/token with a made-up code" => (CodeForm(MadeUpEncrypted()), false),
+                "POST /connect/token with alice's access token as a code" => (CodeForm(_token), false),
+                "POST /connect/token with a made-up refresh token" => (RefreshForm(MadeUpEncrypted()), false),
+                "POST /connect/token with alice's refresh token" => (RefreshForm(_refreshTokens.Dequeue()), true),
+                _ => throw new ArgumentException(request),
+            };
+            message.Content = new FormUrlEncodedContent(form);
+            var exchanged = await http.SendAsync(message);
+            var body = await exchanged.Content.ReadAsStringAsync();
+            Assert.True(exchanged.StatusCode == (real ? HttpStatusCode.OK : HttpStatusCode.BadRequest), $"{request} was answered {(int)exchanged.StatusCode}: {body}");
+            if (!real)
+                Assert.Equal("invalid_grant", JsonNode.Parse(body)!["error"]!.GetValue<string>());
+            return;
+        }
+
+        if (request == "GET the CLI's sign-in, signed out" && _signInKey is not null)
+        {
+            var redirected = await http.SendAsync(message);
+            Assert.Equal(HttpStatusCode.Redirect, redirected.StatusCode);
+            Assert.StartsWith("/login?returnUrl=", redirected.Headers.Location!.OriginalString);
+            return;
+        }
         if (request.EndsWith("made-up state"))
         {
             message.RequestUri = new Uri($"/signin-github?code=none&state={ForgedCookie().Split('=', 2)[1]}", UriKind.Relative);
@@ -490,7 +633,9 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
             return;
         }
 
-        if (request.EndsWith("alice's token"))
+        if (request.EndsWith("alice's MCP token"))
+            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _mcpToken);
+        else if (request.EndsWith("alice's token"))
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
         else if (request.EndsWith("made-up access token"))
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "protostar_pat_" + new string('a', 43));
@@ -507,8 +652,51 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
         else if (request.EndsWith("altered cookie"))
             message.Headers.Add("Cookie", _cookie[..^8] + new string('A', 8));
         if (message.Method == HttpMethod.Post)
+        {
             message.Content = JsonContent.Create(new { jsonrpc = "2.0", id = 1, method = "tools/list" });
-        Assert.NotEqual(HttpStatusCode.NotFound, (await http.SendAsync(message)).StatusCode);
+            message.Headers.Accept.ParseAdd("application/json, text/event-stream");
+        }
+        var sent = await http.SendAsync(message);
+        Assert.NotEqual(HttpStatusCode.NotFound, sent.StatusCode);
+        if (request.Contains("alice's", StringComparison.Ordinal))
+            Assert.True(sent.IsSuccessStatusCode || sent.StatusCode == HttpStatusCode.Redirect, $"{request} was answered {(int)sent.StatusCode}: {await sent.Content.ReadAsStringAsync()}");
+        else if (_signInKey is not null && request.StartsWith("GET /health", StringComparison.Ordinal))
+            Assert.Equal(HttpStatusCode.Unauthorized, sent.StatusCode);
+    }
+
+    private static Dictionary<string, string> CodeForm(string code) => new()
+    {
+        ["grant_type"] = "authorization_code", ["client_id"] = "protostar-cli", ["code"] = code, ["redirect_uri"] = "http://127.0.0.1/callback",
+        ["code_verifier"] = new string('a', 43),
+    };
+
+    private static Dictionary<string, string> RefreshForm(string token) => new()
+    {
+        ["grant_type"] = "refresh_token", ["client_id"] = "protostar-cli", ["refresh_token"] = token,
+    };
+
+    // Shaped like the registry's codes and refresh tokens, a JWT encrypted for it, but made by nobody.
+    private static string MadeUpEncrypted() =>
+        string.Join('.', Enumerable.Range(0, 5).Select(_ => Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32))));
+
+    // The CLI's sign-in in alice's browser, which is signed in, then the code exchanged for a refresh token.
+    private async Task<string> RefreshTokenAsync()
+    {
+        using var browser = scenario.CreateAnonymousClient(allowAutoRedirect: false);
+        var verifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        var challenge = Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+        using var authorize = new HttpRequestMessage(HttpMethod.Get,
+            "/connect/authorize?response_type=code&client_id=protostar-cli&redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback" +
+            $"&scope=openid%20registry%20offline_access&code_challenge={challenge}&code_challenge_method=S256");
+        authorize.Headers.Add("Cookie", _cookie);
+        var sent = await browser.SendAsync(authorize);
+        Assert.True(sent.StatusCode == HttpStatusCode.Redirect, await sent.Content.ReadAsStringAsync());
+        var form = CodeForm(QueryHelpers.ParseQuery(sent.Headers.Location!.Query)["code"].ToString());
+        form["code_verifier"] = verifier;
+        var exchange = await browser.PostAsync("/connect/token", new FormUrlEncodedContent(form));
+        var tokens = (await exchange.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(exchange.IsSuccessStatusCode, tokens.ToJsonString());
+        return tokens["refresh_token"]!.GetValue<string>();
     }
 
     // Names a Data Protection key nobody has, so the registry reads its keys again in case another instance made it.
@@ -551,7 +739,7 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
         await command.ExecuteNonQueryAsync();
     }
 
-    private Task StartAsync(string checks, IReadOnlyDictionary<string, string>? more = null)
+    private Task StartAsync(string checks, IReadOnlyDictionary<string, string>? more = null, bool forgetful = false)
     {
         _store.Forget();
         var settings = new Dictionary<string, string>(more ?? new Dictionary<string, string>())
@@ -566,6 +754,8 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
         {
             _store.Install(services);
             services.AddSingleton<TimeProvider>(_clock);
+            if (forgetful)
+                services.AddTransient<IStartupFilter, ForgetfulRouteFilter>();
         }, settings);
     }
 
@@ -607,6 +797,27 @@ public sealed class StartupOnFirstUseSteps(RegistryScenario scenario) : IAsyncDi
     {
         if (_relay is not null)
             await _relay.DisposeAsync();
+    }
+
+    /// <summary>A route somebody forgot to make ask for proof: it counts the accounts for anyone who asks.</summary>
+    /// <remarks>After the registry's own pipeline, where a request no route answered ends up, so it runs behind everything the registry puts in front of its routes.</remarks>
+    private sealed class ForgetfulRouteFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            next(app);
+            app.Run(async context =>
+            {
+                if (context.Request.Path != ForgetfulRoute)
+                {
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                    return;
+                }
+
+                var accounts = await context.RequestServices.GetRequiredService<RegistryDbContext>().Users.CountAsync(context.RequestAborted);
+                await context.Response.WriteAsync(accounts.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            });
+        };
     }
 
     private sealed class MovableClock : TimeProvider

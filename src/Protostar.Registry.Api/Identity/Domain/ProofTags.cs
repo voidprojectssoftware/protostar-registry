@@ -25,6 +25,10 @@ public sealed class ProofKind
     /// </remarks>
     public static readonly ProofKind Recovery = new("recovery", tagLength: 5);
 
+    /// <summary>An OpenIddict authorization code: a reference to a row, which <c>/connect/token</c> would otherwise look up whatever it is sent.</summary>
+    /// <remarks>Nobody types it; it goes from the browser's redirect to the client and back.</remarks>
+    public static readonly ProofKind AuthorizationCode = new("authorization-code", tagLength: 16);
+
     private ProofKind(string purpose, int tagLength) => (Purpose, TagLength) = (purpose, tagLength);
 
     /// <summary>The name the kind's key is derived with.</summary>

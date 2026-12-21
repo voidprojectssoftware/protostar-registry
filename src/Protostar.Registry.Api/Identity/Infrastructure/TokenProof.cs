@@ -1,3 +1,5 @@
+using System.Buffers.Text;
+using System.Text;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.Extensions.Options;
@@ -13,18 +15,28 @@ namespace Protostar.Registry.Api.Identity;
 /// <summary>Where OpenIddict's requests get their proof, on a registry with <c>SignIn__Key</c> (ADR 0017 section 8).</summary>
 /// <remarks>
 /// <para>
-/// A client's token is a JWT the registry signed: once its signature validates, in the server (<c>/connect/userinfo</c>) or in validation (the API,
-/// <c>/mcp</c>), the sign-in it came from may be looked up. A code or refresh token is also encrypted: <c>/connect/token</c> looks up the client
-/// before it reads either, so <see cref="Handler"/> decrypts it first and answers <c>invalid_grant</c> to one that does not decrypt.
+/// A client's access token is a JWT the registry signed: once its signature validates, in the server (<c>/connect/userinfo</c>) or in
+/// validation (the API, <c>/mcp</c>), the sign-in it came from may be looked up.
+/// </para>
+/// <para>
+/// <c>/connect/token</c> looks up the client before it reads the code or refresh token it was sent, so <see cref="Handler"/> reads that first.
+/// A refresh token is a JWT the registry signed and encrypted, and has to decrypt. An authorization code is not: OpenIddict makes it a reference
+/// to a row, which it would look up whatever it was sent. So the registry adds a tag to every code it makes (<see cref="ProofKind.AuthorizationCode"/>)
+/// and takes it off again before OpenIddict looks the code up. Either one that does not prove is answered <c>invalid_grant</c>.
 /// </para>
 /// <para>A browser at <c>/connect/authorize</c> without a sign-in is sent to sign in before the client is looked up (<see cref="UseSignInBeforeClientLookup"/>).</para>
 /// </remarks>
 public static class TokenProof
 {
+    // 16 bytes in base64url without padding.
+    private const int CodeTagLength = 22;
+
     /// <summary>Adds the handlers to OpenIddict's server and validation.</summary>
     public static void AddTokenProof(this OpenIddictBuilder openIddict) => openIddict
         .AddServer(server => server
             .AddEventHandler(Handler.Descriptor)
+            .AddEventHandler(TagCode.Descriptor)
+            .AddEventHandler(UntagCode.Descriptor)
             .AddEventHandler(OpenIddictServerHandlerDescriptor.CreateBuilder<OpenIddictServerEvents.ValidateTokenContext>()
                 .UseInlineHandler(_ =>
                 {
@@ -67,10 +79,22 @@ public static class TokenProof
     private static bool IsAuthorize(PathString path) =>
         path.StartsWithSegments("/connect/authorize", StringComparison.OrdinalIgnoreCase, out var rest) && (!rest.HasValue || rest == "/");
 
-    /// <summary>Opens the code or refresh token a token request brings before anything is looked up, and refuses one that does not open.</summary>
+    /// <summary>The reference OpenIddict made, when <paramref name="code"/> ends in a tag this registry made for it; otherwise <c>null</c>.</summary>
+    private static string? Untagged(string code, ProofTags tags)
+    {
+        if (code.Length <= CodeTagLength)
+            return null;
+        var reference = code[..^CodeTagLength];
+        var encoded = code.AsSpan(code.Length - CodeTagLength);
+        if (!Base64Url.IsValid(encoded, out var length) || length != ProofKind.AuthorizationCode.TagLength || !Ascii.IsValid(reference))
+            return null;
+        return tags.Proves(ProofKind.AuthorizationCode, Encoding.ASCII.GetBytes(reference), Base64Url.DecodeFromChars(encoded)) ? reference : null;
+    }
+
+    /// <summary>Checks the code or refresh token a token request brings before anything is looked up, and refuses one that does not prove.</summary>
     public sealed class Handler : IOpenIddictServerHandler<OpenIddictServerEvents.ValidateTokenRequestContext>
     {
-        /// <summary>First of the token request's checks: those after it look up the client.</summary>
+        /// <summary>First of the token request's checks: <c>ValidateAuthentication</c>, after it, looks up the client.</summary>
         public static OpenIddictServerHandlerDescriptor Descriptor { get; } =
             OpenIddictServerHandlerDescriptor.CreateBuilder<OpenIddictServerEvents.ValidateTokenRequestContext>()
                 .UseSingletonHandler<Handler>()
@@ -79,30 +103,29 @@ public static class TokenProof
                 .Build();
 
         private readonly IOptionsMonitor<OpenIddictServerOptions> _options;
+        private readonly ProofTags _tags;
 
-        public Handler(IOptionsMonitor<OpenIddictServerOptions> options) => _options = options;
+        public Handler(IOptionsMonitor<OpenIddictServerOptions> options, ProofTags tags) => (_options, _tags) = (options, tags);
 
         public async ValueTask HandleAsync(OpenIddictServerEvents.ValidateTokenRequestContext context)
         {
-            var (token, what) = context.Request.IsAuthorizationCodeGrantType() ? (context.Request.Code, "authorization code")
-                : context.Request.IsRefreshTokenGrantType() ? (context.Request.RefreshToken, "refresh token")
-                : (null, null);
             // A missing one is OpenIddict's to refuse, and it looks nothing up to do so.
-            if (string.IsNullOrEmpty(token))
-                return;
-
-            if (await OpensAsync(token))
+            if (context.Request.IsAuthorizationCodeGrantType() && context.Request.Code is { Length: > 0 } code)
             {
-                RequestProof.Establish();
-                return;
+                if (Untagged(code, _tags) is null)
+                    context.Reject(error: Errors.InvalidGrant, description: "The specified authorization code is invalid.");
             }
-
-            context.Reject(error: Errors.InvalidGrant, description: $"The specified {what} is invalid.");
+            else if (context.Request.IsRefreshTokenGrantType() && context.Request.RefreshToken is { Length: > 0 } refreshToken)
+            {
+                if (await OpensAsync(refreshToken))
+                    RequestProof.Establish();
+                else
+                    context.Reject(error: Errors.InvalidGrant, description: "The specified refresh token is invalid.");
+            }
         }
 
-        // This registry makes only self-contained codes and refresh tokens: a JWT signed with its signing key and encrypted with its
-        // encryption key. Nothing else is: an access token or an identity token is signed only. Whether it has expired or was used is
-        // OpenIddict's to say afterwards.
+        // A refresh token here is a JWT signed with the registry's signing key and encrypted with its encryption key; an access token or an
+        // identity token is signed only. Whether it has expired or was used is OpenIddict's to say afterwards.
         private async Task<bool> OpensAsync(string token)
         {
             var options = _options.CurrentValue;
@@ -118,6 +141,65 @@ public static class TokenProof
                 ValidateLifetime = false,
             });
             return result.IsValid;
+        }
+    }
+
+    /// <summary>Adds a tag to each authorization code OpenIddict makes, after it has stored the code under its reference.</summary>
+    public sealed class TagCode : IOpenIddictServerHandler<OpenIddictServerEvents.GenerateTokenContext>
+    {
+        public static OpenIddictServerHandlerDescriptor Descriptor { get; } =
+            OpenIddictServerHandlerDescriptor.CreateBuilder<OpenIddictServerEvents.GenerateTokenContext>()
+                .UseSingletonHandler<TagCode>()
+                .SetOrder(OpenIddictServerHandlers.Protection.AttachTokenPayload.Descriptor.Order + 1_000)
+                .SetType(OpenIddictServerHandlerType.Custom)
+                .Build();
+
+        private readonly ProofTags _tags;
+
+        public TagCode(ProofTags tags) => _tags = tags;
+
+        public ValueTask HandleAsync(OpenIddictServerEvents.GenerateTokenContext context)
+        {
+            if (context.TokenType == TokenTypeIdentifiers.Private.AuthorizationCode && context.IsReferenceToken && context.Token is { Length: > 0 } reference)
+                context.Token = reference + Base64Url.EncodeToString(_tags.Make(ProofKind.AuthorizationCode, Encoding.ASCII.GetBytes(reference)));
+            return default;
+        }
+    }
+
+    /// <summary>Takes the tag off an authorization code before OpenIddict looks it up by its reference, and refuses any other token that is not a JWT.</summary>
+    /// <remarks>
+    /// OpenIddict looks up a token that is not a JWT as a reference. This registry makes no reference tokens but codes, so anything else of that
+    /// shape, such as a made-up token at <c>/connect/userinfo</c>, is refused here without the lookup.
+    /// </remarks>
+    public sealed class UntagCode : IOpenIddictServerHandler<OpenIddictServerEvents.ValidateTokenContext>
+    {
+        public static OpenIddictServerHandlerDescriptor Descriptor { get; } =
+            OpenIddictServerHandlerDescriptor.CreateBuilder<OpenIddictServerEvents.ValidateTokenContext>()
+                .UseSingletonHandler<UntagCode>()
+                .SetOrder(OpenIddictServerHandlers.Protection.ValidateReferenceTokenIdentifier.Descriptor.Order - 500)
+                .SetType(OpenIddictServerHandlerType.Custom)
+                .Build();
+
+        private readonly ProofTags _tags;
+
+        public UntagCode(ProofTags tags) => _tags = tags;
+
+        public ValueTask HandleAsync(OpenIddictServerEvents.ValidateTokenContext context)
+        {
+            if (context.Token is not { } code)
+                return default;
+            if (context.ValidTokenTypes.Count != 1 || !context.ValidTokenTypes.Contains(TokenTypeIdentifiers.Private.AuthorizationCode))
+            {
+                if (!code.Contains('.'))
+                    context.Reject(error: Errors.InvalidToken, description: "The specified token is invalid.");
+                return default;
+            }
+
+            if (Untagged(code, _tags) is { } reference)
+                context.Token = reference;
+            else
+                context.Reject(error: Errors.InvalidGrant, description: "The specified authorization code is invalid.");
+            return default;
         }
     }
 }
