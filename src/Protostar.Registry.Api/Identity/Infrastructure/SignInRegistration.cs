@@ -26,7 +26,7 @@ public static class SignInRegistration
     public static IServiceCollection AddRegistrySignIn(
         this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
-        var settings = SignInSettings.From(configuration);
+        var settings = SignInSettings.From(configuration, environment.IsDevelopment());
         var providers = AuthProviders.For(settings, environment);
         services.AddSingleton(settings);
         services.AddSingleton(SignInKey.From(configuration)?.Tags ?? ProofTags.None);
@@ -36,6 +36,7 @@ public static class SignInRegistration
         services.AddSingleton<PasskeyCeremonies>();
         services.AddScoped<PasskeyService>();
         services.AddScoped<RecoveryService>();
+        services.AddScoped<PasswordService>();
         services.AddScoped<AccountWaysInService>();
         services.AddHostedService<SignInStartupLog>();
 
@@ -79,6 +80,9 @@ public static class SignInRegistration
 
         if (providers.OffersPasskeys)
             authentication.AddScheme<AuthenticationSchemeOptions, PasskeySignInHandler>(PasskeySignInHandler.SchemeName, null);
+
+        if (providers.OffersPassword)
+            authentication.AddScheme<AuthenticationSchemeOptions, PasswordSignInHandler>(PasswordSignInHandler.SchemeName, null);
 
         if (providers.OffersDevelopmentSignIn)
             authentication.AddScheme<AuthenticationSchemeOptions, DevelopmentSignInHandler>(DevelopmentSignInHandler.SchemeName, null);

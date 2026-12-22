@@ -5,10 +5,10 @@ using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Identity;
 
-/// <summary>Finds the registry account a sign-in is for, and makes one for a GitHub account that has none and may join, or for someone with an invite and a passkey.</summary>
+/// <summary>Finds the registry account a sign-in is for, and makes one for a GitHub account that has none and may join, or for someone with an invite and a passkey or a password.</summary>
 /// <remarks>
 /// The one place an account is made (ADR 0017 section 3). When joining needs an invite, someone without an account and without an invite that
-/// works gets a <see cref="JoinRefusal"/> and nothing is saved, whichever way their sign-in got here. Joining with a passkey always needs one.
+/// works gets a <see cref="JoinRefusal"/> and nothing is saved, whichever way their sign-in got here. Joining with a passkey or a password always needs one.
 /// </remarks>
 public sealed class AccountService
 {
@@ -57,7 +57,12 @@ public sealed class AccountService
         activity.Resource(ProtostarAttributes.ResourceKinds.Account);
         try
         {
-            var (result, created) = await JoinAsync();
+            var (result, created) = await JoinAsync(accountId, name, inviteCode, (user, now) =>
+            {
+                var first = Passkey.Of(user, passkey, begunAt, now);
+                _db.Passkeys.Add(first);
+                return (first.Id, null);
+            }, cancellationToken);
             Record(activity, result, created);
             return result;
         }
@@ -66,45 +71,78 @@ public sealed class AccountService
             ProtostarTelemetry.RecordFailure(activity, exception);
             throw;
         }
+    }
 
-        async Task<(AccountResult, bool)> JoinAsync()
+    /// <summary>Makes an account named <paramref name="name"/> with a password the registry makes, with an invite; or says why none was made, and then stores nothing (ADR 0017 section 2).</summary>
+    /// <param name="name">What its owner typed as its name, read here.</param>
+    /// <param name="inviteCode">The invite. It is used up in the same save that stores the account and its password, or none of them is stored.</param>
+    /// <param name="cancellationToken">Cancels the queries.</param>
+    /// <returns>The account with its password and its <see cref="RecoveryCode.SetSize"/> recovery codes, saved with it, to show once; or why none was made.</returns>
+    public async Task<AccountResult> JoinWithPasswordAsync(string? name, string? inviteCode, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AccountService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Account);
+        try
         {
-            if (InviteCode.Read(inviteCode, _tags)?.Hash is not { } hash || await _db.Invites.SingleOrDefaultAsync(i => i.Hash == hash, cancellationToken) is not { } invite)
-                return Refused(JoinRefusal.InviteUnknown);
-            var now = DateTimeOffset.UtcNow;
-            if (invite.RefusalAt(now) is { } refusal)
-                return Refused(refusal);
-            if (await IsTakenAsync(name, cancellationToken))
-                return Refused(JoinRefusal.NameTaken);
-
-            // One save, so one transaction: the account, its passkey, its recovery codes and the invite's used mark are all stored or none is.
-            var user = User.Named(accountId, name, now);
-            _db.Users.Add(user);
-            var first = Passkey.Of(user, passkey, begunAt, now);
-            _db.Passkeys.Add(first);
-            var codes = RecoveryCode.NewSet(user, now, _tags);
-            _db.RecoveryCodes.AddRange(codes.Select(c => c.Code));
-            invite.Use(user, now);
-            try
-            {
-                await _db.SaveChangesRacingAsync(cancellationToken);
-                return (new AccountResult(user, null, [.. codes.Select(c => c.Secret)], first.Id), true);
-            }
-            catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException || ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
-            {
-                _db.ChangeTracker.Clear();
-                if (ex is DbUpdateConcurrencyException)
+            // The invite first, which a made-up one fails without a query, then the name, which a bad one fails without a query.
+            var (result, created) = InviteCode.Read(inviteCode, _tags) is null ? (new AccountResult(null, JoinRefusal.InviteUnknown), false)
+                : AccountName.Read(name) is not { } chosen ? (new AccountResult(null, JoinRefusal.NameInvalid), false)
+                : await JoinAsync(Guid.NewGuid(), chosen, inviteCode!, (user, now) =>
                 {
-                    // Someone else used the invite first, or it was revoked just now.
-                    var after = await _db.Invites.AsNoTracking().SingleOrDefaultAsync(i => i.Id == invite.Id, cancellationToken);
-                    return Refused(after?.RefusalAt(DateTimeOffset.UtcNow) ?? JoinRefusal.InviteUsed);
-                }
+                    var (password, secret) = Password.For(user, now, _tags);
+                    _db.Passwords.Add(password);
+                    return (null, secret);
+                }, cancellationToken);
+            Record(activity, result, created);
+            return result;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
 
-                // Someone took the name at the same moment, or the passkey (or the whole answer, sent twice) is stored already.
-                return Refused(ex.InnerException is PostgresException { ConstraintName: var constraint } && constraint?.Contains(nameof(User.ChosenName), StringComparison.Ordinal) == true
-                    ? JoinRefusal.NameTaken
-                    : JoinRefusal.PasskeyKnown);
+    // Makes a built-in account with an invite: the account, its first way in (which addWayIn adds), its recovery codes and the invite's used
+    // mark in one save, or none of them.
+    private async Task<(AccountResult, bool)> JoinAsync(
+        Guid accountId, AccountName name, string inviteCode, Func<User, DateTimeOffset, (Guid? PasskeyId, GeneratedPassword? Password)> addWayIn,
+        CancellationToken cancellationToken)
+    {
+        if (InviteCode.Read(inviteCode, _tags)?.Hash is not { } hash || await _db.Invites.SingleOrDefaultAsync(i => i.Hash == hash, cancellationToken) is not { } invite)
+            return Refused(JoinRefusal.InviteUnknown);
+        var now = DateTimeOffset.UtcNow;
+        if (invite.RefusalAt(now) is { } refusal)
+            return Refused(refusal);
+        if (await IsTakenAsync(name, cancellationToken))
+            return Refused(JoinRefusal.NameTaken);
+
+        // One save, so one transaction: the account, its way in, its recovery codes and the invite's used mark are all stored or none is.
+        var user = User.Named(accountId, name, now);
+        _db.Users.Add(user);
+        var (passkeyId, password) = addWayIn(user, now);
+        var codes = RecoveryCode.NewSet(user, now, _tags);
+        _db.RecoveryCodes.AddRange(codes.Select(c => c.Code));
+        invite.Use(user, now);
+        try
+        {
+            await _db.SaveChangesRacingAsync(cancellationToken);
+            return (new AccountResult(user, null, [.. codes.Select(c => c.Secret)], passkeyId, password), true);
+        }
+        catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException || ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            _db.ChangeTracker.Clear();
+            if (ex is DbUpdateConcurrencyException)
+            {
+                // Someone else used the invite first, or it was revoked just now.
+                var after = await _db.Invites.AsNoTracking().SingleOrDefaultAsync(i => i.Id == invite.Id, cancellationToken);
+                return Refused(after?.RefusalAt(DateTimeOffset.UtcNow) ?? JoinRefusal.InviteUsed);
             }
+
+            // Someone took the name at the same moment, or the passkey (or the whole answer, sent twice) is stored already.
+            return Refused(ex.InnerException is PostgresException { ConstraintName: var constraint } && constraint?.Contains(nameof(User.ChosenName), StringComparison.Ordinal) == true
+                ? JoinRefusal.NameTaken
+                : JoinRefusal.PasskeyKnown);
         }
 
         static (AccountResult, bool) Refused(JoinRefusal refusal) => (new AccountResult(null, refusal), false);
@@ -334,7 +372,9 @@ public sealed class AccountService
 /// <param name="Refusal">Why no account was made for them, or <c>null</c>.</param>
 /// <param name="RecoveryCodes">The recovery codes of an account made just now with a passkey, to show once; otherwise <c>null</c>.</param>
 /// <param name="PasskeyId">The passkey an account was made with just now, or <c>null</c>.</param>
-public sealed record AccountResult(User? User, JoinRefusal? Refusal, IReadOnlyList<RecoverySecret>? RecoveryCodes = null, Guid? PasskeyId = null);
+/// <param name="Password">The password an account was made with just now, to show once; otherwise <c>null</c>.</param>
+public sealed record AccountResult(
+    User? User, JoinRefusal? Refusal, IReadOnlyList<RecoverySecret>? RecoveryCodes = null, Guid? PasskeyId = null, GeneratedPassword? Password = null);
 
 /// <summary>The account a browser is signed in to.</summary>
 /// <param name="Id">The account.</param>

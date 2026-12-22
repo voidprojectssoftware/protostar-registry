@@ -62,8 +62,9 @@ public static class JoinPages
         var invites = account.IsAdministrator
             ? $"<p>You are an administrator. <a href=\"{InvitePageEndpoints.Path}\">Invite someone</a>.</p>"
             : "";
-        var page = context.RequestServices.GetRequiredService<AuthProviders>().OffersRecovery
-            ? $"<p><a href=\"{AccountPageEndpoints.Path}\">Your passkeys and recovery codes</a></p>"
+        var providers = context.RequestServices.GetRequiredService<AuthProviders>();
+        var page = providers.OffersRecovery
+            ? $"<p><a href=\"{AccountPageEndpoints.Path}\">Your {RecoveryPages.WaysIn(providers)} and recovery codes</a></p>"
             : "";
         return Render(context, "You have an account", $"""
             <h1>You have an account</h1>

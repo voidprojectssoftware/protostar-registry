@@ -81,6 +81,42 @@ meant for a password manager). Nobody chooses one.
 - **Cost:** it cannot be memorised, and it is tedious to type on a phone. People sign in once per machine, so this is rare.
 - It is a plain form and works without JavaScript.
 
+**As built (registry#298).** What this section left open was decided as follows.
+
+- **The default by address.** With `SignIn__Providers` and `GitHub__ClientId` both unset, the registry offers `passkey` when
+  `PublicOrigin` (else `OpenIddict__Issuer`) is https with a host name, or is `localhost`, and `password` otherwise: no address, an IP
+  address, or plain http. It never offers the other one by default, and answers the other one's addresses with 404. Listing both
+  (`passkey,password`) is allowed, for a registry that wants a password beside passkeys; listing `password` needs no address at all. A production registry still refuses OAuth requests over plain http, so in practice the password is
+  for a registry at an https IP address.
+  A Development registry with neither setting stays as before (GitHub, open, beside the dev sign-in), so a local run and
+  the upgrade test sign in as `dev` without an invite; it offers a password when `SignIn__Providers` lists one.
+- **The format.** 16 random bytes in Crockford base32 (26 characters), shown in groups of four. With `SignIn__Key` a tag of 5 bytes
+  (`ProofKind.Password`, 8 characters) follows, so a made-up password is refused by `ProofTags.Proves` before any connection opens
+  (section 8). The tag is checked in constant time, both keys are tried, and a password made before a key was set still works after it
+  is removed (the length says whether one is there). Case, spaces and dashes do not matter.
+- **No salt.** A salt stops a table of hashes made in advance from matching many accounts' chosen passwords at once. Nobody can
+  make such a table for 2^128 random values, so a per-user salt adds nothing, and without one the password is found by its hash in one
+  indexed query, as access tokens are (ADR 0006). The hash is plain SHA-256 of the password in capitals without dashes, its tag included. The
+  lookup is an equality match on a unique index; a second comparison of the hash in code was not added, because what an attacker
+  times is a B-tree search over values they cannot choose.
+- **One per account.** `Passwords` has a unique `UserId`. Making a new one replaces the hash in place through `AccountWaysIn`, which
+  bumps `WaysInVersion`, so the old password stops working with the same save and two browsers cannot both replace it. A password
+  counts as a way in: the last passkey of an account with a password can be removed.
+- **Joining.** `/join` offers "a password", then the same name page as a passkey, then `AccountService.JoinWithPasswordAsync`, which
+  shares one save with the passkey join (account, way in, eight recovery codes, the invite used). The browser is not signed in yet:
+  the page that shows the password once (with the recovery codes) is itself a sign-in form, filled in with the new password. Pressing
+  its button signs in through `/login/password`, which is what makes a password manager offer to save it.
+- **Password managers.** The sign-in form has one field, `type="password"`, `autocomplete="current-password"`, and no user name.
+  The page that shows a new password also carries a hidden `autocomplete="username"` field with the account's name and the password
+  in an `autocomplete="new-password"` field, because Chrome and Safari save a credential from a form only when they can pair it with a
+  user name. The name in that hidden field is never read by the registry.
+- **Recovery.** A recovery code or link signs in to `/account`, which on a password registry says to make a new password there. It
+  needs a sign-in less than ten minutes old, as every change on that page does. Administrators still cannot reset another person;
+  `create-recovery-link` is the operator's.
+- **Not in any record.** The form field and the value object are the only places the password is held. `GeneratedPassword.ToString()`
+  does not return it, the logs name the account id and the refusal, and the spans carry `protostar.resource.kind=password`. The
+  acceptance test `Passwords.feature` reads every log record, console line, exported span and request address for it.
+
 ### 3. Accounts are made with an invite, and the first account is an invite too
 
 An invite is a random code (128 bits). It works once, can be revoked until it is used, and is stored as a hash. It
@@ -170,7 +206,8 @@ An administrator cannot read other people's data and cannot reset their sign-in.
   has finished.
 - **GitHub-only accounts** see on `/account` that recovery is GitHub's or the operator's. Adding a passkey there is allowed, after a
   recent sign-in; the account then has two ways in. Linking GitHub to a passkey account is left to a later story.
-- **The seam for a password** (section 2) is `AuthProviders.OffersRecovery`, true today when passkeys are offered.
+- **The seam for a password** (section 2) is `AuthProviders.OffersRecovery`, true when passkeys or a password are offered
+  (registry#298).
 
 ### 5. One account, several ways in
 

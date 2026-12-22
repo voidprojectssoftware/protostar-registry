@@ -69,4 +69,15 @@ internal static partial class IdentityLog
     /// <remarks>The id only: never the link, nor the name the operator typed.</remarks>
     [LoggerMessage(Level = LogLevel.Information, Message = "A recovery link was made for the account {AccountId}. Signed out everywhere: {SignedOutEverywhere}.")]
     public static partial void RecoveryLinkMade(this ILogger logger, Guid accountId, bool signedOutEverywhere);
+
+    /// <remarks>Not a fault: a password mistyped, made up, from another registry, or replaced by a newer one. Never the password.</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "A password signed nobody in: {Refusal}.")]
+    public static partial void PasswordSignInRefused(this ILogger logger, PasswordRefusal refusal);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "The account {AccountId} was signed in to with its password.")]
+    public static partial void SignedInWithPassword(this ILogger logger, Guid accountId);
+
+    /// <remarks>The id only. The password it replaced no longer signs in.</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "The account {AccountId} has a new password; the one it had no longer signs in.")]
+    public static partial void PasswordReplaced(this ILogger logger, Guid accountId);
 }

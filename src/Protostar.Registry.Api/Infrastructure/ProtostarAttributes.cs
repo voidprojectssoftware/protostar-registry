@@ -117,6 +117,7 @@ public static class ProtostarAttributes
         public const string Invite = "invite";
         public const string Passkey = "passkey";
         public const string RecoveryCode = "recovery-code";
+        public const string Password = "password";
         public const string ClientConsent = "client-consent";
         public const string SyncState = "sync-state";
         public const string Search = "search";

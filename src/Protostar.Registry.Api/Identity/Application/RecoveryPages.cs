@@ -33,7 +33,7 @@ public static class RecoveryPages
         var error = problem is null ? "" : $"<p class=\"error\" id=\"code-error\" role=\"alert\">{H(problem)}</p>";
         return Render(context, "Use a recovery code", $"""
             <h1>Use a recovery code</h1>
-            <p>Lost your passkeys? Each of the recovery codes you saved signs you in once.</p>
+            <p>Lost your {H(WaysIn(Providers(context)))}? Each of the recovery codes you saved signs you in once.</p>
             <form class="stacked" method="post" action="{RecoveryEndpoints.Path}">
               <input type="hidden" name="{JoinPages.ReturnUrlField}" value="{H(returnUrl)}">
               <input type="hidden" name="{FormCheck.Field}" value="{H(FormCheck.Issue(context))}">
@@ -44,7 +44,7 @@ public static class RecoveryPages
               <p class="help" id="code-help">With or without the dashes. A recovery link from the person who runs this registry fills this in, or paste it here.</p>
               <button type="submit" class="provider primary">Sign in</button>
             </form>
-            <p class="note">You then make a new passkey. Your old ones keep working until you remove them.</p>
+            <p class="note">{H(Then(Providers(context)))}</p>
             <p class="note">No codes left? The person who runs this registry can make you a recovery link. <a href="{H($"/login?returnUrl={Uri.EscapeDataString(returnUrl)}")}">Back to signing in</a></p>
             {Script}
             """, refusal is null ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest, centered: true);
@@ -68,7 +68,7 @@ public static class RecoveryPages
         return Render(context, "Save your recovery codes", $"""
             <h1>Save your recovery codes</h1>
             <p>{(joined ? "Your account is made, and you are signed in. " : "Your new codes replace the old ones, which no longer work. ")}If you lose your
-            passkeys, each of these {codes.Count} codes signs you in once, so you can make a new passkey.</p>
+            {H(WaysIn(Providers(context)))}, each of these {codes.Count} codes signs you in once, so you can {H(MakeNew(Providers(context)))}.</p>
             <p class="warn">They are shown only now. Keep them somewhere other than this device: in a password manager, or on paper.</p>
             <label for="codes">Your recovery codes</label>
             <textarea id="codes" class="codes" rows="{codes.Count}" cols="36" wrap="off" readonly spellcheck="false" autocomplete="off">{lines}</textarea>
@@ -78,6 +78,22 @@ public static class RecoveryPages
             {Script}
             """);
     }
+
+    /// <summary>What a person signs in with, in words: "passkeys", "password", or both.</summary>
+    public static string WaysIn(AuthProviders providers) => (providers.OffersPasskeys, providers.OffersPassword) switch
+    {
+        (true, true) => "passkeys or password",
+        (false, true) => "password",
+        _ => "passkeys",
+    };
+
+    private static string MakeNew(AuthProviders providers) => providers.OffersPasskeys ? "make a new passkey" : "get a new password";
+
+    private static string Then(AuthProviders providers) => providers.OffersPasskeys
+        ? "You then make a new passkey. Your old ones keep working until you remove them."
+        : "You then get a new password, and the one you lost stops working.";
+
+    private static AuthProviders Providers(HttpContext context) => context.RequestServices.GetRequiredService<AuthProviders>();
 
     private static string Explain(RecoveryRefusal refusal) => refusal switch
     {

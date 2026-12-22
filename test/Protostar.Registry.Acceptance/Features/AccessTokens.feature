@@ -148,6 +148,7 @@ Feature: A container signs in with an access token
       | GET    | /login/challenge                             | public    |
       | POST   | /login/passkey/options                       | public    |
       | POST   | /login/passkey                               | public    |
+      | POST   | /login/password                              | public    |
       | GET    | /recover                                     | public    |
       | POST   | /recover                                     | public    |
       | GET    | /account                                     | public    |
@@ -157,6 +158,7 @@ Feature: A container signs in with an access token
       | POST   | /account/passkeys/{id:guid}/remove           | public    |
       | POST   | /account/passkeys/remove-others              | public    |
       | POST   | /account/recovery-codes                      | public    |
+      | POST   | /account/password                            | public    |
       | GET    | /assets/pages.css                            | public    |
       | GET    | /assets/pages.js                             | public    |
       | GET    | /join                                        | public    |
@@ -165,6 +167,7 @@ Feature: A container signs in with an access token
       | POST   | /join/name                                   | public    |
       | POST   | /join/passkey/options                        | public    |
       | POST   | /join/passkey                                | public    |
+      | POST   | /join/password                               | public    |
       | GET    | /invites                                     | public    |
       | POST   | /invites                                     | public    |
       | POST   | /invites/{id:guid}/revoke                    | public    |

@@ -23,6 +23,16 @@ public sealed record PasskeySite(string RpId, string Origin)
     /// <exception cref="InvalidOperationException">It names none, or one a passkey cannot belong to. The message names the setting.</exception>
     public static PasskeySite From(IConfiguration configuration)
     {
+        var (site, problem) = Read(configuration);
+        return site ?? throw new InvalidOperationException(problem);
+    }
+
+    /// <summary>The site the configuration names, or <c>null</c> when it names none a passkey can belong to: no fixed address, an IP address, or plain HTTP.</summary>
+    /// <remarks>How a registry that lists no providers and has no GitHub app chooses between passkeys and a password (ADR 0017 section 1).</remarks>
+    public static PasskeySite? Where(IConfiguration configuration) => Read(configuration).Site;
+
+    private static (PasskeySite? Site, string? Problem) Read(IConfiguration configuration)
+    {
         var (origin, setting) = PublicOrigin.From(configuration) is { } configured
             ? (configured, PublicOrigin.Key)
             : Uri.TryCreate(configuration["OpenIddict:Issuer"], UriKind.Absolute, out var issuer)
@@ -30,17 +40,16 @@ public sealed record PasskeySite(string RpId, string Origin)
                 : (null, null);
 
         if (origin is null)
-            throw new InvalidOperationException(
+            return (null,
                 $"SignIn__Providers lists passkey, which needs the registry's fixed address: set {PublicOrigin.Key} to https and the registry's host name, {Example}. " +
                 "Passkeys belong to that host name.");
         if (origin.HostNameType != UriHostNameType.Dns)
-            throw new InvalidOperationException(
-                $"SignIn__Providers lists passkey, but {setting} has an IP address, and a passkey cannot belong to one. Give the registry a host name, {Example}.");
+            return (null, $"SignIn__Providers lists passkey, but {setting} has an IP address, and a passkey cannot belong to one. Give the registry a host name, {Example}.");
         var local = origin.IdnHost == "localhost" || origin.IdnHost.EndsWith(".localhost", StringComparison.Ordinal);
         if (origin.Scheme != Uri.UriSchemeHttps && !local)
-            throw new InvalidOperationException($"SignIn__Providers lists passkey, which needs https, but {setting} is {origin.Scheme}. Use https, {Example}.");
+            return (null, $"SignIn__Providers lists passkey, which needs https, but {setting} is {origin.Scheme}. Use https, {Example}.");
 
         var host = origin.IdnHost.ToLowerInvariant();
-        return new PasskeySite(host, $"{origin.Scheme}://{host}{(origin.IsDefaultPort ? "" : $":{origin.Port}")}");
+        return (new PasskeySite(host, $"{origin.Scheme}://{host}{(origin.IsDefaultPort ? "" : $":{origin.Port}")}"), null);
     }
 }
