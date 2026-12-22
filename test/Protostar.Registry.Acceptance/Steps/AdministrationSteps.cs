@@ -103,16 +103,21 @@ public sealed class AdministrationSteps(RegistryScenario scenario, ScenarioInfo 
         };
         _before = await scenario.TableRowCountsAsync();
 
+        // Every cell is tried, and every wrong answer reported together, so one missing check shows on each endpoint it leaves open.
+        var wrong = new List<string>();
         foreach (var row in table.Rows)
         {
             // Every refusal first, then the administrator, whose answer may change what the next row finds.
             foreach (var (caller, http) in callers)
-                await ExpectAsync(http, row["method"], row["route"], row[caller], $"{caller}: {row["method"]} {row["route"]}");
-            Assert.Equal(_before, await scenario.TableRowCountsAsync());
+                wrong.AddRange(await ExpectAsync(http, row["method"], row["route"], row[caller], $"{caller}: {row["method"]} {row["route"]}"));
+            if (await scenario.TableRowCountsAsync() != _before)
+                wrong.Add($"refused callers changed the registry: {row["method"]} {row["route"]}");
             _invite = await MakeInviteIdAsync();
-            await ExpectAsync(_admin["ada"], row["method"], row["route"], row["administrator"], $"administrator: {row["method"]} {row["route"]}");
+            wrong.AddRange(await ExpectAsync(_admin["ada"], row["method"], row["route"], row["administrator"], $"administrator: {row["method"]} {row["route"]}"));
             _before = await scenario.TableRowCountsAsync();
         }
+
+        Assert.True(wrong.Count == 0, $"{wrong.Count} wrong answers:\n" + string.Join("\n", wrong));
     }
 
     private string _before = "";
@@ -127,7 +132,8 @@ public sealed class AdministrationSteps(RegistryScenario scenario, ScenarioInfo 
         return (await made.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<Guid>();
     }
 
-    private async Task ExpectAsync(HttpClient http, string method, string route, string expected, string what)
+    // What was wrong with the answer, or nothing.
+    private async Task<IEnumerable<string>> ExpectAsync(HttpClient http, string method, string route, string expected, string what)
     {
         var path = route.Replace("{carol}", _ids["carol"].ToString()).Replace("{invite}", _invite.ToString());
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
@@ -136,20 +142,24 @@ public sealed class AdministrationSteps(RegistryScenario scenario, ScenarioInfo 
         var response = await http.SendAsync(request);
         var body = await response.Content.ReadAsStringAsync();
         var parts = expected.Split(' ');
-        Assert.True(int.Parse(parts[0]) == (int)response.StatusCode, $"{what} answered {(int)response.StatusCode}: {body}");
+        if (int.Parse(parts[0]) != (int)response.StatusCode)
+            return [$"{what} answered {(int)response.StatusCode}, not {expected}: {body[..Math.Min(body.Length, 120)]}"];
         if (parts.Length == 1)
-            return;
+            return [];
 
         var type = JsonNode.Parse(body)!["type"]!.GetValue<string>();
-        Assert.Equal((what, parts[1] switch
+        var problem = parts[1] switch
         {
             "scope" => AdministrationProblemTypes.AdminScopeRequired,
             "administrator" => AdministrationProblemTypes.NotAnAdministrator,
             _ => AccessTokenProblemTypes.SignInRequired,
-        }), (what, type));
-        if (parts[1] == "scope")
-            Assert.Equal($"Bearer error=\"insufficient_scope\", scope=\"{RegistryAuthorization.AdminScope}\"",
-                response.Headers.WwwAuthenticate.ToString()[..$"Bearer error=\"insufficient_scope\", scope=\"{RegistryAuthorization.AdminScope}\"".Length]);
+        };
+        if (type != problem)
+            return [$"{what} answered {type}, not {problem}"];
+        var challenge = $"Bearer error=\"insufficient_scope\", scope=\"{RegistryAuthorization.AdminScope}\"";
+        return parts[1] == "scope" && !response.Headers.WwwAuthenticate.ToString().StartsWith(challenge, StringComparison.Ordinal)
+            ? [$"{what} challenged {response.Headers.WwwAuthenticate}"]
+            : [];
     }
 
     // ── who am I ──────────────────────────────────────────────────────────────────
