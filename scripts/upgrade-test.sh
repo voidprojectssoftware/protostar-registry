@@ -40,11 +40,14 @@ psql_registry() { docker exec "$postgres" psql -qtA -v ON_ERROR_STOP=1 -U regist
 # Token keys from files, so an access token the old image issued is valid on the new one, as on a real server.
 bash "$here/generate-token-certificates.sh" --mode 644 "$work/token-certs" >/dev/null
 
+# A GitHub app's settings, as the AppHost gives: without them a registry from registry#298 on offers its built-in sign-in, by invite,
+# and the dev sign-in makes no account without one. Nothing here reaches GitHub.
 start_registry() { # <image> [<container> <port>]
   docker run -d --name "${2:-$registry}" --network "$network" -p "127.0.0.1:${3:-$port}:8080" \
     -e ASPNETCORE_ENVIRONMENT=Development \
     -e "ConnectionStrings__registrydb=Host=$postgres;Database=registry;Username=registry;Password=upgrade;GSS Encryption Mode=Disable" \
     -e "ObjectStore__ServiceUrl=http://$objectstore:9000" -e ObjectStore__AccessKey=upgrade-access -e ObjectStore__SecretKey=upgrade-secret \
+    -e GitHub__ClientId=upgrade-placeholder -e GitHub__ClientSecret=upgrade-placeholder \
     -e OpenIddict__SigningCertificate__Path=/token-certs/signing.pfx \
     -e OpenIddict__EncryptionCertificate__Path=/token-certs/encryption.pfx \
     --env-file "$work/token-certs/passwords.env" \
