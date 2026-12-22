@@ -60,7 +60,7 @@ public static class JoinPageEndpoints
         var form = context.Request.HasFormContentType ? await context.Request.ReadFormAsync(cancellationToken) : FormCollection.Empty;
         var (typed, returnUrl) = (form[JoinPages.CodeField].ToString(), GoOn(form[JoinPages.ReturnUrlField]));
         // No code at all, on a registry that has no account yet, is its first account, which needs none (ADR 0020). The save decides.
-        var first = accounts.MayJoinWithoutInvite(typed) && await accounts.AwaitsFirstAccountAsync(cancellationToken);
+        var first = string.IsNullOrWhiteSpace(typed) && await accounts.AwaitsFirstAccountAsync(cancellationToken);
         var (code, refusal) = first ? (null, null) : await invites.CheckAsync(typed, cancellationToken);
         if (code is null && !first)
             return JoinPages.Join(context, providers, returnUrl, typed, refusal);

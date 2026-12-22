@@ -201,7 +201,7 @@ public sealed class AccountService
 
     /// <summary>Whether a join that brings <paramref name="inviteCode"/> goes on as the registry's first account, without an invite, until the save decides.</summary>
     /// <remarks>Reads no database: only for no code at all, where the first account is an administrator's and the registry has no <c>SignIn__Key</c>.</remarks>
-    public bool MayJoinWithoutInvite(string? inviteCode) =>
+    internal bool MayJoinWithoutInvite(string? inviteCode) =>
         string.IsNullOrWhiteSpace(inviteCode) && _settings.FirstAccountIsAdministrator && !_tags.Required;
 
     /// <summary>Whether an account is called <paramref name="name"/>, in any case: one whose owner chose it, or one GitHub named so.</summary>
