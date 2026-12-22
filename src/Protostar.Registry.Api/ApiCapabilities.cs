@@ -522,6 +522,13 @@ internal static class ApiCapabilities
     /// </summary>
     public const string OtlpRelay = "otlp-relay";
 
+    /// <summary>
+    /// <c>/connect/userinfo</c> answers <c>is_administrator</c>, <c>true</c> or <c>false</c>: whether the signed-in account may invite others and
+    /// administer the registry. The registry's first account is an administrator's unless <c>SignIn__FirstAccountIsAdministrator</c> is
+    /// <c>false</c> (registry#321, ADR 0020), so a client that signs in to a new registry can say so.
+    /// </summary>
+    public const string UserInfoAdministrator = "userinfo-administrator";
+
     /// <summary>Every capability this build serves, in the order <c>/v1/meta</c> lists them.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -567,6 +574,7 @@ internal static class ApiCapabilities
         SecretPatterns,
         MemoryWrittenAt,
         OtlpRelay,
+        UserInfoAdministrator,
     ];
 
     /// <summary>The capabilities this registry serves as configured: <see cref="All"/>, without <see cref="OtlpRelay"/> when it relays no telemetry.</summary>

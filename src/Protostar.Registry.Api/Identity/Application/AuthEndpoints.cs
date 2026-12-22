@@ -368,6 +368,7 @@ public static class AuthEndpoints
             Name = user.Name,
             GitHubLogin = user.GitHubName,
             AvatarUrl = user.AvatarUrl,
+            IsAdministrator = user.IsAdministrator,
         });
     }
 

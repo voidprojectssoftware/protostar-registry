@@ -54,6 +54,14 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario) : IAsyncD
         ["PublicOrigin"] = "https://localhost",
     });
 
+    [Given("a new registry that offers passkeys, whose first account is its administrator's, whose GitHub is served here")]
+    public Task GivenANewRegistryWithPasskeys() => StartAsync(new Dictionary<string, string>
+    {
+        ["SignIn:Providers"] = "passkey,github",
+        ["PublicOrigin"] = "https://localhost",
+        [Api.Identity.SignInSettings.FirstAccountSetting] = RegistryFactory.Unset,
+    });
+
     [Given("a registry that offers passkeys and lets anyone join with GitHub, whose GitHub is served here")]
     public Task GivenARegistryWithPasskeysOpenToGitHub() => StartAsync(new Dictionary<string, string>
     {
@@ -198,6 +206,10 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario) : IAsyncD
         var (_, code) = await scope.ServiceProvider.GetRequiredService<Api.Identity.InviteService>().MakeForOperatorAsync(false, CancellationToken.None);
         await ShowAsync(Browser().PostAsync("/join", new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = code.Value, ["provider"] = "passkey" })));
     }
+
+    [When("a browser chooses to make the first account with a passkey")]
+    public Task WhenChoosesTheFirstAccount() =>
+        ShowAsync(Browser().PostAsync("/join", new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = "", ["provider"] = "passkey" })));
 
     [When("it calls itself {string}")]
     public Task WhenItCallsItself(string name)

@@ -186,6 +186,47 @@ public sealed class SignInSettingsTests
         Assert.True(settings.InviteOnly);
     }
 
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData(" ", true)]
+    [InlineData("true", true)]
+    [InlineData("True", true)]
+    [InlineData("false", false)]
+    [InlineData(" FALSE ", false)]
+    public void The_first_account_is_an_administrators_unless_the_setting_says_false(string? value, bool expected)
+    {
+        foreach (var providers in new[] { null, "passkey,github", "github" })
+        {
+            var configuration = Configuration(providers, publicOrigin: "https://registry.example.com");
+            configuration[SignInSettings.FirstAccountSetting] = value;
+
+            Assert.Equal(expected, SignInSettings.From(configuration).FirstAccountIsAdministrator);
+        }
+    }
+
+    [Theory]
+    [InlineData("yes")]
+    [InlineData("0")]
+    [InlineData("off")]
+    public void A_first_account_setting_that_is_neither_true_nor_false_stops_startup_naming_it(string value)
+    {
+        var configuration = Configuration(null);
+        configuration[SignInSettings.FirstAccountSetting] = value;
+
+        var refused = Assert.Throws<InvalidOperationException>(() => SignInSettings.From(configuration));
+        Assert.Contains("SignIn__FirstAccountIsAdministrator", refused.Message);
+    }
+
+    private static IConfigurationRoot Configuration(string? providers, string? publicOrigin = null) =>
+        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["SignIn:Providers"] = providers,
+            ["GitHub:ClientId"] = "id",
+            ["GitHub:ClientSecret"] = "secret",
+            ["PublicOrigin"] = publicOrigin,
+        }).Build();
+
     private static SignInSettings Read(
         string? providers, string? registration = null, string? id = "id", string? secret = "secret", string? publicOrigin = null, string? issuer = null) =>
         SignInSettings.From(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

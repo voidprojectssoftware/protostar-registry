@@ -25,6 +25,10 @@ internal sealed class SignInStartupLog : IHostedService
             _logger.SignInOfferedOpenToGitHub(offered, AccountCommands.CreateInvite);
         else
             _logger.SignInOffered(offered);
+        if (_settings.FirstAccountIsAdministrator && _tags.Required)
+            _logger.FirstAccountIsAdministratorWithKey(AccountCommands.CreateInvite);
+        else if (_settings.FirstAccountIsAdministrator)
+            _logger.FirstAccountIsAdministrator();
         // Development signs in without GitHub, so there it is a normal way to run.
         if (_settings.MissingGitHubSettings.Count > 0 && !_providers.OffersDevelopmentSignIn)
             _logger.NobodyCanSignIn(string.Join(" and ", _settings.MissingGitHubSettings));

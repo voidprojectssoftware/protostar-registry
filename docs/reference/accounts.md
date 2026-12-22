@@ -29,8 +29,13 @@ The numbers and rules behind signing in. [How sign-in works, and why](../explana
   do not matter when it is typed.
 - **Recovery codes:** eight, shown once when an account without GitHub is made. Each works once. A new set replaces the old.
 - **A change at `/account`** needs a sign-in less than ten minutes old. The last way in to an account cannot be removed.
-- **An administrator** can make, list and revoke invites at `/invites`, and nothing else. No account is one until `create-invite --admin` or
-  `make-admin` makes it one.
+- **An administrator** can make, list and revoke invites at `/invites`, and nothing else. The first account on a registry is one, made without an invite
+  (`SignIn__FirstAccountIsAdministrator`, on by default). Any other account is one only when `create-invite --admin` or `make-admin` makes it one.
+- **The first account:** while the registry has no account, its sign-in page links to `/join`, which makes the first account without an invite, with
+  any provider the registry offers. A GitHub sign-in makes it without that page too. If two people make the first account at the same moment, one
+  is the administrator, and the other is told that joining needs an invite now (or joins as an ordinary account where anyone may join). With
+  `SignIn__Key`, the registry looks nothing up for a request that carries nothing it made, so only GitHub makes the first account without an invite.
+- **`/connect/userinfo`** answers `is_administrator`, `true` or `false`, so a client can tell whoever signed in that they are the administrator.
 
 ## Invites and recovery links
 

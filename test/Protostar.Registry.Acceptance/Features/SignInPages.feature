@@ -59,6 +59,18 @@ Feature: Every page of a sign-in is safe to show, and a sign-in that GitHub did 
       Then it is shown a page with the status 403 and the heading "Only administrators can invite"
       And the page is as strict as every page of the registry
 
+    Scenario: The pages of the first account
+      Given a new registry that offers passkeys, whose first account is its administrator's, whose GitHub is served here
+      When a browser opens "/login?returnUrl=%2F%22%3E%3Cscript%3Ealert(1)%3C/script%3E"
+      Then it is shown a page with the status 200 and the heading "protostar"
+      And the page is as strict as every page of the registry
+      When a browser opens "/join?returnUrl=%2F%22%3E%3Cscript%3Ealert(1)%3C/script%3E"
+      Then it is shown a page with the status 200 and the heading "Make the first account"
+      And the page is as strict as every page of the registry
+      When a browser chooses to make the first account with a passkey
+      Then it is shown a page with the status 200 and the heading "Choose your name"
+      And the page is as strict as every page of the registry
+
     Scenario: The pages of passkeys
       Given a registry that offers passkeys and needs an invite, whose GitHub is served here
       When a browser opens "/login"

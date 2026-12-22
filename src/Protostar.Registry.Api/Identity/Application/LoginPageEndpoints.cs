@@ -18,13 +18,14 @@ public static class LoginPageEndpoints
     {
         var login = app.MapGroup("/login").WithTags(ApiTags.SignIn);
 
-        login.MapGet("", (
+        login.MapGet("", async (
             [Description("Where to continue after sign-in. Must be a path on this registry; anything else falls back to `/`.")] string? returnUrl,
-            HttpContext context, AuthProviders providers, SignInSettings settings) => Chooser(context, providers, settings, LocalReturnUrl(returnUrl)))
+            HttpContext context, AuthProviders providers, SignInSettings settings, AccountService accounts, CancellationToken cancellationToken) =>
+                Chooser(context, providers, settings, LocalReturnUrl(returnUrl), first: await accounts.AwaitsFirstAccountAsync(cancellationToken)))
             .WithName("ShowSignInChooser")
             .WithSummary("Show the sign-in chooser")
             .WithDescription("An HTML page with one button per identity provider. The authorize endpoint sends a browser " +
-                "here when it has no registry session.")
+                "here when it has no registry session. While the registry has no account and its first needs no invite, it links to making it.")
             .Produces<string>(StatusCodes.Status200OK, "text/html")
             .WithResponseDescription(StatusCodes.Status200OK, "The chooser page.");
 
@@ -82,7 +83,9 @@ public static class LoginPageEndpoints
     /// <param name="settings">The sign-in settings.</param>
     /// <param name="returnUrl">Where to go on afterwards, a path on this registry.</param>
     /// <param name="passwordProblem">Why the last password signed nobody in, said beside its field; or <c>null</c>.</param>
-    internal static IResult Chooser(HttpContext context, AuthProviders providers, SignInSettings settings, string returnUrl, string? passwordProblem = null)
+    /// <param name="first">Whether the registry has no account yet and its first needs no invite (ADR 0020).</param>
+    internal static IResult Chooser(
+        HttpContext context, AuthProviders providers, SignInSettings settings, string returnUrl, string? passwordProblem = null, bool first = false)
     {
         var buttons = new StringBuilder();
         foreach (var provider in providers.All)
@@ -113,8 +116,11 @@ public static class LoginPageEndpoints
             ? "<p class=\"note\">Development: add <code>&amp;user=NAME</code> to the dev link to sign in as another dev user.</p>"
             : "";
 
-        var invite = settings.InviteOnly || settings.Passkeys is not null || providers.OffersPassword
-            ? $"<p class=\"note\">New here? <a href=\"{H($"{JoinPageEndpoints.Path}?returnUrl={Uri.EscapeDataString(returnUrl)}")}\">Join with an invite</a>.</p>"
+        var join = H($"{JoinPageEndpoints.Path}?returnUrl={Uri.EscapeDataString(returnUrl)}");
+        var invite = first
+            ? $"<p class=\"note\">This registry has no accounts yet. <a href=\"{join}\">Make the first account</a>: it needs no invite, and is the administrator's.</p>"
+            : settings.InviteOnly || settings.Passkeys is not null || providers.OffersPassword
+            ? $"<p class=\"note\">New here? <a href=\"{join}\">Join with an invite</a>.</p>"
             : "";
 
         var choose = providers.All.Count == 1 && providers.OffersPassword ? "Sign in with the password this registry made for you." : "Choose how to sign in.";

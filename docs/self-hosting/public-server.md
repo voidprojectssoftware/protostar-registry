@@ -130,7 +130,11 @@ You should see `Healthy`, the version, and `"issuer": "https://registry.example.
 
 ## 8. Join and connect
 
-If people need an invite, make your own first, on the server, and open the link it prints:
+The first account on the registry needs no invite and is its administrator. **Sign in as soon as the registry answers**: until somebody does,
+whoever reaches its address first gets that account. `protostar auth login`, below, makes it: with GitHub as you come back from GitHub, otherwise with **Make the first account** on the sign-in page.
+
+If you would rather nobody could, set `SignIn__FirstAccountIsAdministrator=false` before the first start, and make an invite for yourself on the
+server instead, then open the link it prints:
 
 ```bash
 docker exec protostar-registry dotnet Protostar.Registry.Api.dll create-invite --admin

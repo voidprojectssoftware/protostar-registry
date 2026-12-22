@@ -101,6 +101,7 @@ public sealed class CapabilitySteps
             ["secret-patterns"] = UseSecretPatternsAsync,
             ["memory-written-at"] = UseMemoryWrittenAtAsync,
             ["otlp-relay"] = UseOtlpRelayAsync,
+            ["userinfo-administrator"] = UseUserInfoAdministratorAsync,
         };
     }
 
@@ -150,6 +151,10 @@ public sealed class CapabilitySteps
         _checks.TryGetValue(capability, out var check)
             ? check(_scenario.User(login))
             : throw new InvalidOperationException($"No check for the capability \"{capability}\": add one to CapabilitySteps.");
+
+    // Every scenario's registry starts with SignIn__FirstAccountIsAdministrator=false (RegistryFactory), so alice is not one.
+    private static async Task UseUserInfoAdministratorAsync(RegistryUser user) =>
+        Assert.False((await user.GetJsonAsync("/connect/userinfo"))["is_administrator"]!.GetValue<bool>());
 
     private static async Task UseOtlpRelayAsync(RegistryUser user)
     {

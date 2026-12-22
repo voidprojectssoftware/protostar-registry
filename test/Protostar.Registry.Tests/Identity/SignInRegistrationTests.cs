@@ -100,12 +100,15 @@ public sealed class SignInRegistrationTests
         Assert.DoesNotContain(schemes, s => s.Name == PasswordSignInHandler.SchemeName);
     }
 
+    private const string FirstAccountLine = "Information: While this registry has no account, the first to join needs no invite and becomes its administrator. " +
+        "Sign in to it now, with protostar auth login. SignIn__FirstAccountIsAdministrator=false turns this off.";
+
     [Theory]
-    [InlineData("Production", true, "Information: Sign-in offers github. Registration is open: any account these providers sign in may join.")]
+    [InlineData("Production", true, "Information: Sign-in offers github. Registration is open: any account these providers sign in may join.", FirstAccountLine)]
     [InlineData("Production", false, "Information: Sign-in offers password. Registration is invite: a new account needs an invite. " +
-        "Administrators make them at /invites. The command `create-invite --admin` makes one for the first administrator.")]
+        "Administrators make them at /invites. The command `create-invite --admin` makes one for the first administrator.", FirstAccountLine)]
     // Development without an app stays as before the built-in sign-in, so a local run signs in as dev without an invite.
-    [InlineData("Development", false, "Information: Sign-in offers github, dev. Registration is open: any account these providers sign in may join.")]
+    [InlineData("Development", false, "Information: Sign-in offers github, dev. Registration is open: any account these providers sign in may join.", FirstAccountLine)]
     public async Task Startup_says_what_is_offered_and_who_may_join(string environmentName, bool gitHubApp, params string[] expected)
     {
         var lines = new Lines();
@@ -129,8 +132,34 @@ public sealed class SignInRegistrationTests
         Assert.Equal(
         [
             "Information: Sign-in offers github. Registration is open: any account these providers sign in may join.",
+            FirstAccountLine,
             "Warning: Nobody can sign in: GitHub is the only sign-in this registry offers, and it needs GitHub__ClientSecret.",
         ], lines.Written);
+    }
+
+    [Fact]
+    public async Task Startup_says_nothing_about_the_first_account_when_it_is_an_ordinary_one()
+    {
+        var lines = new Lines();
+        using var services = Compose("Production", new() { ["SignIn:FirstAccountIsAdministrator"] = "false" }, lines);
+        foreach (var service in services.GetServices<IHostedService>().Where(s => s.GetType().Assembly == typeof(SignInRegistration).Assembly))
+            await service.StartAsync(CancellationToken.None);
+
+        Assert.DoesNotContain(lines.Written, line => line.Contains("first to join", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Startup_with_a_sign_in_key_says_that_only_GitHub_makes_the_first_account_without_an_invite()
+    {
+        var lines = new Lines();
+        using var services = Compose("Production", new() { ["SignIn:Key"] = Convert.ToBase64String(new byte[32]) }, lines);
+        foreach (var service in services.GetServices<IHostedService>().Where(s => s.GetType().Assembly == typeof(SignInRegistration).Assembly))
+            await service.StartAsync(CancellationToken.None);
+
+        Assert.Contains("Information: While this registry has no account, the first to join becomes its administrator. With SignIn__Key, only a GitHub " +
+            "sign-in makes it without an invite; a passkey or a password needs one from `create-invite --admin`. SignIn__FirstAccountIsAdministrator=false turns this off.",
+            lines.Written);
+        Assert.DoesNotContain(FirstAccountLine, lines.Written);
     }
 
     private sealed class Lines : ILoggerProvider, ILogger

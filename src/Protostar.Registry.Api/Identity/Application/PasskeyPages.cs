@@ -41,7 +41,7 @@ public static class PasskeyPages
 
     /// <summary>The second page of joining with a passkey: the invite works, so choose a name.</summary>
     /// <param name="context">The request.</param>
-    /// <param name="code">The invite's code.</param>
+    /// <param name="code">The invite's code, or empty for the registry's first account, which needs none.</param>
     /// <param name="returnUrl">Where to go on afterwards, a path on this registry.</param>
     /// <param name="typed">What the person typed before, to correct; <c>null</c> the first time.</param>
     /// <param name="problem">What is wrong with it, or <c>null</c>.</param>
@@ -53,7 +53,7 @@ public static class PasskeyPages
         var error = problem is null ? "" : $"<p class=\"error\" id=\"name-error\" role=\"alert\">{H(problem)}</p>";
         return Render(context, "Choose your name", $"""
             <h1>Choose your name</h1>
-            <p>Your invite works. Choose the name this registry knows you by. Administrators see it, and the protostar CLI shows it.</p>
+            <p>{(code.Length == 0 ? "Yours is this registry's first account, and its administrator's." : "Your invite works.")} Choose the name this registry knows you by. Administrators see it, and the protostar CLI shows it.</p>
             <form class="stacked" method="post" action="{H(action)}">
               <input type="hidden" name="{JoinPages.CodeField}" value="{H(code)}">
               <input type="hidden" name="{JoinPages.ReturnUrlField}" value="{H(returnUrl)}">

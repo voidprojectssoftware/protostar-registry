@@ -112,16 +112,23 @@ public sealed class PasskeyService
     }
 
     /// <summary>Checks the invite and the name of someone about to make a passkey, before their device makes one.</summary>
-    /// <returns>The two, or why they cannot join with them. Good now is not good later: the save decides.</returns>
+    /// <returns>
+    /// The two, or why they cannot join with them. Good now is not good later: the save decides. No invite and no refusal is the registry's first
+    /// account, which needs none (ADR 0020).
+    /// </returns>
     public async Task<(InviteCode? Invite, AccountName? Name, JoinRefusal? Refusal)> CheckJoinAsync(string? invite, string? name, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<PasskeyService>();
         activity.Resource(ProtostarAttributes.ResourceKinds.Account);
         try
         {
-            var (code, refusal) = await _invites.CheckAsync(invite, cancellationToken);
-            if (code is null)
-                return Refused(null, refusal!.Value);
+            InviteCode? code = null;
+            if (!(_accounts.MayJoinWithoutInvite(invite) && await _accounts.AwaitsFirstAccountAsync(cancellationToken)))
+            {
+                (code, var refusal) = await _invites.CheckAsync(invite, cancellationToken);
+                if (code is null)
+                    return Refused(null, refusal!.Value);
+            }
             if (AccountName.Read(name) is not { } chosen)
                 return Refused(code, JoinRefusal.NameInvalid);
             if (await _accounts.IsNameTakenAsync(chosen, cancellationToken))
@@ -150,7 +157,11 @@ public sealed class PasskeyService
         activity.Resource(ProtostarAttributes.ResourceKinds.Passkey);
         try
         {
-            JoinRefusal? refusal = InviteCode.Read(invite, _tags) is null ? JoinRefusal.InviteUnknown : AccountName.Read(name) is null ? JoinRefusal.NameInvalid : null;
+            // No invite at all goes on for the registry's first account, which the save decides.
+            var code = InviteCode.Read(invite, _tags);
+            JoinRefusal? refusal = code is null && !_accounts.MayJoinWithoutInvite(invite) ? JoinRefusal.InviteUnknown
+                : AccountName.Read(name) is null ? JoinRefusal.NameInvalid
+                : null;
             if (refusal is { } refused)
             {
                 activity.Refused(refused);
@@ -159,7 +170,7 @@ public sealed class PasskeyService
 
             // The account's id is chosen now, sealed into the state as the passkey's user handle, and is the id the account gets.
             var handle = PasskeyHandle.Of(Guid.NewGuid(), _tags);
-            var options = await _ceremonies.BeginJoinAsync(context, handle, AccountName.Read(name)!, InviteCode.Read(invite, _tags)!);
+            var options = await _ceremonies.BeginJoinAsync(context, handle, AccountName.Read(name)!, code);
             activity.Outcome(ProtostarOutcome.Ok);
             return (options, null);
         }

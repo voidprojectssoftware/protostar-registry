@@ -8,10 +8,15 @@ namespace Protostar.Registry.Api.Identity;
 /// <summary>Finds the registry account a sign-in is for, and makes one for a GitHub account that has none and may join, or for someone with an invite and a passkey or a password.</summary>
 /// <remarks>
 /// The one place an account is made (ADR 0017 section 3). When joining needs an invite, someone without an account and without an invite that
-/// works gets a <see cref="JoinRefusal"/> and nothing is saved, whichever way their sign-in got here. Joining with a passkey or a password always needs one.
+/// works gets a <see cref="JoinRefusal"/> and nothing is saved, whichever way their sign-in got here. Joining with a passkey or a password always needs one,
+/// except for the registry's first account (<see cref="FirstAccount"/>, ADR 0020).
 /// </remarks>
 public sealed class AccountService
 {
+    // The key of the transaction-level advisory lock every save that makes an account takes while the first account is an administrator's,
+    // so that "the registry has no account" is true for one of them only (ADR 0020). The bytes of "pst-1acc".
+    private const long FirstAccountLock = 0x7073_742D_3161_6363;
+
     private readonly RegistryDbContext _db;
     private readonly SignInSettings _settings;
     private readonly ProofTags _tags;
@@ -45,7 +50,10 @@ public sealed class AccountService
     /// <summary>Makes an account named <paramref name="name"/> with its first passkey, with an invite; or says why none was made, and then stores nothing.</summary>
     /// <param name="accountId">The id the passkey holds as its user handle, which the account gets.</param>
     /// <param name="name">The name its owner chose.</param>
-    /// <param name="inviteCode">The invite. It is used up in the same save that stores the account and the passkey, or none of the three is stored.</param>
+    /// <param name="inviteCode">
+    /// The invite. It is used up in the same save that stores the account and the passkey, or none of the three is stored. Empty for the registry's
+    /// first account, where that needs none (<see cref="MayJoinWithoutInvite"/>).
+    /// </param>
     /// <param name="passkey">The passkey the browser made, verified.</param>
     /// <param name="begunAt">When the ceremony that made it began.</param>
     /// <param name="cancellationToken">Cancels the queries.</param>
@@ -75,7 +83,10 @@ public sealed class AccountService
 
     /// <summary>Makes an account named <paramref name="name"/> with a password the registry makes, with an invite; or says why none was made, and then stores nothing (ADR 0017 section 2).</summary>
     /// <param name="name">What its owner typed as its name, read here.</param>
-    /// <param name="inviteCode">The invite. It is used up in the same save that stores the account and its password, or none of them is stored.</param>
+    /// <param name="inviteCode">
+    /// The invite. It is used up in the same save that stores the account and its password, or none of them is stored. Empty for the registry's
+    /// first account, where that needs none (<see cref="MayJoinWithoutInvite"/>).
+    /// </param>
     /// <param name="cancellationToken">Cancels the queries.</param>
     /// <returns>The account with its password and its <see cref="RecoveryCode.SetSize"/> recovery codes, saved with it, to show once; or why none was made.</returns>
     public async Task<AccountResult> JoinWithPasswordAsync(string? name, string? inviteCode, CancellationToken cancellationToken)
@@ -85,9 +96,9 @@ public sealed class AccountService
         try
         {
             // The invite first, which a made-up one fails without a query, then the name, which a bad one fails without a query.
-            var (result, created) = InviteCode.Read(inviteCode, _tags) is null ? (new AccountResult(null, JoinRefusal.InviteUnknown), false)
+            var (result, created) = !MayJoinWithoutInvite(inviteCode) && InviteCode.Read(inviteCode, _tags) is null ? (new AccountResult(null, JoinRefusal.InviteUnknown), false)
                 : AccountName.Read(name) is not { } chosen ? (new AccountResult(null, JoinRefusal.NameInvalid), false)
-                : await JoinAsync(Guid.NewGuid(), chosen, inviteCode!, (user, now) =>
+                : await JoinAsync(Guid.NewGuid(), chosen, inviteCode ?? "", (user, now) =>
                 {
                     var (password, secret) = Password.For(user, now, _tags);
                     _db.Passwords.Add(password);
@@ -103,17 +114,22 @@ public sealed class AccountService
         }
     }
 
-    // Makes a built-in account with an invite: the account, its first way in (which addWayIn adds), its recovery codes and the invite's used
-    // mark in one save, or none of them.
+    // Makes a built-in account with an invite, or as the registry's first account without one: the account, its first way in (which addWayIn
+    // adds), its recovery codes and the invite's used mark in one save, or none of them.
     private async Task<(AccountResult, bool)> JoinAsync(
         Guid accountId, AccountName name, string inviteCode, Func<User, DateTimeOffset, (Guid? PasskeyId, GeneratedPassword? Password)> addWayIn,
         CancellationToken cancellationToken)
     {
-        if (InviteCode.Read(inviteCode, _tags)?.Hash is not { } hash || await _db.Invites.SingleOrDefaultAsync(i => i.Hash == hash, cancellationToken) is not { } invite)
-            return Refused(JoinRefusal.InviteUnknown);
+        Invite? invite = null;
         var now = DateTimeOffset.UtcNow;
-        if (invite.RefusalAt(now) is { } refusal)
-            return Refused(refusal);
+        if (!MayJoinWithoutInvite(inviteCode))
+        {
+            if (InviteCode.Read(inviteCode, _tags)?.Hash is not { } hash || (invite = await _db.Invites.SingleOrDefaultAsync(i => i.Hash == hash, cancellationToken)) is null)
+                return Refused(JoinRefusal.InviteUnknown);
+            if (invite.RefusalAt(now) is { } refusal)
+                return Refused(refusal);
+        }
+
         if (await IsTakenAsync(name, cancellationToken))
             return Refused(JoinRefusal.NameTaken);
 
@@ -123,16 +139,22 @@ public sealed class AccountService
         var (passkeyId, password) = addWayIn(user, now);
         var codes = RecoveryCode.NewSet(user, now, _tags);
         _db.RecoveryCodes.AddRange(codes.Select(c => c.Code));
-        invite.Use(user, now);
+        invite?.Use(user, now);
         try
         {
-            await _db.SaveChangesRacingAsync(cancellationToken);
+            // Without an invite, only the first account: someone else may have made it since the page offered that.
+            if (await SaveNewAccountAsync(user, hasInvite: invite is not null, inviteOnly: true, cancellationToken) is { } refused)
+            {
+                _db.ChangeTracker.Clear();
+                return Refused(refused);
+            }
+
             return (new AccountResult(user, null, [.. codes.Select(c => c.Secret)], passkeyId, password), true);
         }
         catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException || ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
             _db.ChangeTracker.Clear();
-            if (ex is DbUpdateConcurrencyException)
+            if (ex is DbUpdateConcurrencyException && invite is not null)
             {
                 // Someone else used the invite first, or it was revoked just now.
                 var after = await _db.Invites.AsNoTracking().SingleOrDefaultAsync(i => i.Id == invite.Id, cancellationToken);
@@ -147,6 +169,40 @@ public sealed class AccountService
 
         static (AccountResult, bool) Refused(JoinRefusal refusal) => (new AccountResult(null, refusal), false);
     }
+
+    /// <summary>Whether the registry has no account yet and its first may join without an invite, for a page to offer that (ADR 0020).</summary>
+    /// <remarks>
+    /// Good now is not good later: the save that makes the account asks again. Always <c>false</c> with <c>SignIn__FirstAccountIsAdministrator=false</c>,
+    /// and with <c>SignIn__Key</c>, where a request that carries nothing the registry made looks nothing up (ADR 0017 section 8): there the first
+    /// account comes through GitHub, or with an invite.
+    /// </remarks>
+    public async Task<bool> AwaitsFirstAccountAsync(CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AccountService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Account);
+        try
+        {
+            if (!MayJoinWithoutInvite(""))
+            {
+                activity.Outcome(ProtostarOutcome.Skipped);
+                return false;
+            }
+
+            var awaits = !await _db.Users.AnyAsync(cancellationToken);
+            activity.Outcome(ProtostarOutcome.Ok);
+            return awaits;
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
+    /// <summary>Whether a join that brings <paramref name="inviteCode"/> goes on as the registry's first account, without an invite, until the save decides.</summary>
+    /// <remarks>Reads no database: only for no code at all, where the first account is an administrator's and the registry has no <c>SignIn__Key</c>.</remarks>
+    internal bool MayJoinWithoutInvite(string? inviteCode) =>
+        string.IsNullOrWhiteSpace(inviteCode) && _settings.FirstAccountIsAdministrator && !_tags.Required;
 
     /// <summary>Whether an account is called <paramref name="name"/>, in any case: one whose owner chose it, or one GitHub named so.</summary>
     public async Task<bool> IsNameTakenAsync(AccountName name, CancellationToken cancellationToken)
@@ -314,7 +370,7 @@ public sealed class AccountService
             if (invite.RefusalAt(DateTimeOffset.UtcNow) is { } refusal)
                 return await FindAsync() is { } justMade ? (justMade, false) : Refused(refusal);
         }
-        else if (_settings.InviteOnly)
+        else if (_settings.InviteOnly && !_settings.FirstAccountIsAdministrator)
         {
             return Refused(JoinRefusal.InviteRequired);
         }
@@ -326,7 +382,14 @@ public sealed class AccountService
         invite?.Use(user, now);
         try
         {
-            await _db.SaveChangesRacingAsync(cancellationToken);
+            // Without an invite where joining needs one, only the registry's first account.
+            if (await SaveNewAccountAsync(user, hasInvite: invite is not null, _settings.InviteOnly, cancellationToken) is { } refused)
+            {
+                _db.Entry(user).State = EntityState.Detached;
+                // The same GitHub account may have been made just now in another browser, as the first.
+                return await FindAsync() is { } made ? (made, false) : Refused(refused);
+            }
+
             return (new AccountResult(user, null), true);
         }
         catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException || ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
@@ -354,6 +417,31 @@ public sealed class AccountService
         }
 
         static (AccountResult, bool) Refused(JoinRefusal refusal) => (new AccountResult(null, refusal), false);
+    }
+
+    // Saves the account the unit of work makes, as the first account rule says (FirstAccount, ADR 0020); or saves nothing and says why not.
+    // With the rule on, in a transaction that first takes the first-account lock, so whether there is an account is asked of a database no other
+    // account can be added to until this one is saved or not. Without it, as every release before it saved.
+    private async Task<JoinRefusal?> SaveNewAccountAsync(User user, bool hasInvite, bool inviteOnly, CancellationToken cancellationToken)
+    {
+        if (!_settings.FirstAccountIsAdministrator)
+        {
+            await _db.SaveChangesRacingAsync(cancellationToken);
+            return null;
+        }
+
+        return await _db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
+            await _db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({FirstAccountLock})", cancellationToken);
+            var hasAccounts = await _db.Users.AnyAsync(cancellationToken);
+            if (FirstAccount.Admit(user, hasAccounts, hasInvite, inviteOnly) is { } refusal)
+                return (JoinRefusal?)refusal;
+
+            await _db.SaveChangesRacingAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return null;
+        });
     }
 
     private static void Record(Activity? activity, AccountResult result, bool created)

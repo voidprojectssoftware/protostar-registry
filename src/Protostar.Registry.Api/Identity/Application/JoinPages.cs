@@ -27,9 +27,15 @@ public static class JoinPages
     /// <param name="returnUrl">Where to go on afterwards, a path on this registry.</param>
     /// <param name="typed">What the person sent, to correct; <c>null</c> on the first visit.</param>
     /// <param name="refusal">Why that does not work, or <c>null</c>.</param>
-    public static IResult Join(HttpContext context, AuthProviders providers, string returnUrl, string? typed = null, JoinRefusal? refusal = null)
+    /// <param name="first">Whether the registry has no account yet and its first needs no invite: then the page makes that account (ADR 0020).</param>
+    public static IResult Join(
+        HttpContext context, AuthProviders providers, string returnUrl, string? typed = null, JoinRefusal? refusal = null, bool first = false)
     {
+        if (first)
+            return First(context, providers, returnUrl);
+
         var problem = refusal is null ? null
+            : refusal == JoinRefusal.InviteRequired ? "Another account was made first, a moment ago, so joining this registry needs an invite now. Paste its code."
             : string.IsNullOrWhiteSpace(typed) ? "Paste the code of your invite first."
             : Explain(refusal.Value);
         var error = problem is null ? "" : $"<p class=\"error\" id=\"code-error\" role=\"alert\">{H(problem)}</p>";
@@ -54,6 +60,18 @@ public static class JoinPages
             {Script}
             """, refusal is null ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest, centered: true);
     }
+
+    // The join page of a registry that has no account yet: the first needs no invite, and is its administrator's (ADR 0020). The form posts no code.
+    private static IResult First(HttpContext context, AuthProviders providers, string returnUrl) => Render(context, "Make the first account", $"""
+        <h1>Make the first account</h1>
+        <p>This registry has no accounts yet. The first account needs no invite, and is its administrator: it can invite everyone else.</p>
+        <form class="stacked" method="post" action="{JoinPageEndpoints.Path}">
+          <input type="hidden" name="{ReturnUrlField}" value="{H(returnUrl)}">
+          <input type="hidden" name="{CodeField}" value="">
+          {ProviderButtons(providers, "Make it with")}
+        </form>
+        <p class="note">If you did not set this registry up, tell whoever did: it is waiting for them.</p>
+        """, centered: true);
 
     /// <summary>The page after joining, when no app or terminal was waiting for the sign-in.</summary>
     public static IResult Joined(HttpContext context, BrowserAccount account)
