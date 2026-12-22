@@ -1,3 +1,4 @@
+@sign-in-key
 Feature: An administrator manages the registry from the CLI
   As the administrator of a registry
   I want to invite people, see the accounts, choose the administrators and let someone back in, from the CLI
