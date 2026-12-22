@@ -51,12 +51,27 @@ public sealed class SignInSettingsTests
     [InlineData("https://registry.example.com", null, "registry.example.com")]
     [InlineData("https://localhost:7443", null, "localhost")]
     [InlineData(null, "https://registry.example.com/", "registry.example.com")]
+    [InlineData("https://lan.example.com", null, "lan.example.com")]
     public void Unset_without_a_GitHub_app_offers_passkeys_where_they_work(string? publicOrigin, string? issuer, string rpId)
     {
         var settings = Read(null, "open", id: null, secret: null, publicOrigin: publicOrigin, issuer: issuer);
 
         Assert.Equal(["passkey"], settings.Providers);
         Assert.Equal(rpId, settings.Passkeys!.RpId);
+        Assert.True(settings.InviteOnly);
+    }
+
+    [Theory]
+    [InlineData("https://registry.lan")]
+    [InlineData("https://homeserver:7443")]
+    [InlineData("https://Registry.Home.Arpa")]
+    [InlineData("https://nas.local")]
+    public void Unset_without_a_GitHub_app_offers_both_at_a_name_only_a_private_network_knows(string publicOrigin)
+    {
+        var settings = Read(null, id: null, secret: null, publicOrigin: publicOrigin);
+
+        Assert.Equal(["passkey", "password"], settings.Providers);
+        Assert.NotNull(settings.Passkeys);
         Assert.True(settings.InviteOnly);
     }
 
