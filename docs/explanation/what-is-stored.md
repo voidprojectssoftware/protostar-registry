@@ -20,12 +20,18 @@ In short:
 |---|---|
 | **Sessions:** everything you typed, the agent's answers, and what its tools read and printed | The original bytes, compressed, in the object store or folder |
 | **About each session:** title, first prompt, working folder, git branch, the file it came from, the skills and agents used | As it was, in Postgres. A secret in a title or first prompt is there unhidden |
-| **About each project:** folder paths, the first commit's id, and the addresses of its git remotes | As git has them, in Postgres. **A password or token written into a remote's address is stored too** |
+| **About each project:** folder paths, the first commit's id, and the addresses of its git remotes | In Postgres. A remote's address is kept without its user part, so a password or token written into it (`https://user:token@host/owner/repo`) is not stored, as below |
 | **Skills, agents and memory files,** with every earlier version | The original bytes, in Postgres |
 | **Snapshots and configurations** of the agent's settings | In Postgres, with secrets left out, as below |
 | **About each machine:** its name and operating system | As it was, in Postgres |
 
 Sessions go with `protostar sessions push`, and after each turn once the hooks are installed. Skills, agents and memory go with `protostar sync` and the commands for each. What is known about a session, a project and a machine goes with them.
+
+A git remote's address can carry a user name and a password or token. Nothing needs them: projects are matched by the address
+without its user part. So the CLI drops the user part before it sends an address, the registry drops it again before storing, for
+an older CLI that still sends it, and upgrading the registry drops it from every address stored before (registry#312). `https://alice:token@github.com/owner/repo` is kept as `https://github.com/owner/repo`,
+`ssh://git@github.com/owner/repo` as `ssh://github.com/owner/repo`, and `git@github.com:owner/repo` as `github.com:owner/repo`. Each
+still matches the same project as before. A copy made before the upgrade, such as a database backup, still holds what was stored then.
 
 The search index is a second copy of the text of sessions and memory, in Postgres. Secrets the registry recognises are taken out of that copy before it is stored.
 

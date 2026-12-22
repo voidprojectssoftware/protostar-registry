@@ -7,13 +7,13 @@ namespace Protostar.Registry.Api.Projects;
 /// <remarks>
 /// <para>
 /// Only the client can run git in the checkout, so it gathers these and the registry decides what they mean
-/// (ADR 0002). They are kept as sent, so the mapping to projects can be recomputed when the rules change
-/// without asking the client again.
+/// (ADR 0002). They are kept as sent, less the user part of each remote's URL, so the mapping to projects can be
+/// recomputed when the rules change without asking the client again.
 /// </para>
 /// <para>
 /// <see cref="RootCommit"/> is the first-parent root commit of the default branch; a client sends none for a
 /// shallow clone, where git reports the shallow boundary as the root. <see cref="Remotes"/> are raw URLs; the
-/// registry normalises them (<see cref="RemoteUrl"/>).
+/// registry normalises them (<see cref="RemoteUrl"/>), and stores them without their user part (<see cref="ToJson"/>).
 /// </para>
 /// </remarks>
 public sealed partial record ProjectFacts
@@ -80,8 +80,16 @@ public sealed partial record ProjectFacts
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    /// <summary>The facts as stored beside a transcript.</summary>
-    public string ToJson() => JsonSerializer.Serialize(this, Json);
+    /// <summary>The facts as stored beside a transcript, with no remote's user part (<see cref="WithoutRemoteUserInfo"/>).</summary>
+    public string ToJson() => JsonSerializer.Serialize(WithoutRemoteUserInfo(), Json);
+
+    /// <summary>These facts with the user part, and so any password or token, dropped from every remote's URL (registry#312).</summary>
+    /// <remarks>
+    /// A CLI from before protostar-cli dropped it sends each remote as git has it. Nothing needs the user part: projects are
+    /// matched by <see cref="RemoteUrl.Normalise"/>, which ignores it, so the facts resolve to the same project with or without it.
+    /// </remarks>
+    public ProjectFacts WithoutRemoteUserInfo() =>
+        Remotes is null ? this : this with { Remotes = [.. Remotes.Select(r => r?.Url is { } url ? r with { Url = RemoteUrl.WithoutUserInfo(url) } : r!)] };
 
     /// <summary>Reads facts stored by <see cref="ToJson"/>.</summary>
     public static ProjectFacts FromJson(string json) => JsonSerializer.Deserialize<ProjectFacts>(json, Json)!;
