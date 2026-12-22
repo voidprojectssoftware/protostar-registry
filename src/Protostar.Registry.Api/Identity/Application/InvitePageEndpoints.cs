@@ -93,7 +93,7 @@ public static class InvitePageEndpoints
         if (!account.IsAdministrator)
             return InvitePages.NotAnAdministrator(context);
 
-        var revoked = await invites.RevokeAsync(CallerOf(account), id, cancellationToken);
+        var revoked = await invites.RevokeAsync(CallerOf(account), id, cancellationToken) == InviteRevocation.Revoked;
         return Results.Redirect($"{Path}?revoked={(revoked ? "true" : "false")}");
     }
 

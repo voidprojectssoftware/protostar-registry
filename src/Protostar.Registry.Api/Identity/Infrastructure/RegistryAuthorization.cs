@@ -22,6 +22,14 @@ public static class RegistryAuthorization
     /// <summary>The scope of a read-only access token, and of a browser sign-in for <c>/mcp</c> that asked only to read.</summary>
     public const string ReadScope = "registry:read";
 
+    /// <summary>The scope a token needs to administer the registry, besides its account being an administrator's (ADR 0021).</summary>
+    /// <remarks>Only the CLI's client may ask for it, and only an administrator's account is given it. No access token carries it.</remarks>
+    public const string AdminScope = "registry:admin";
+
+    /// <summary>The policy of the administrator's endpoints: a signed-in client's token with <see cref="AdminScope"/>, never an access token.</summary>
+    /// <remarks>Whether the account is an administrator's is asked by the service, on every call, so taking it away applies at once.</remarks>
+    public const string AdministratorPolicy = "registry-administrator";
+
     /// <summary>The scheme both policies use: it hands a bearer value to the one handler that understands it.</summary>
     private const string BearerScheme = "RegistryBearer";
 
@@ -49,7 +57,12 @@ public static class RegistryAuthorization
                 .AddAuthenticationSchemes(BearerScheme)
                 .RequireAuthenticatedUser()
                 .RequireAssertion(context => context.User.HasScope(FullScope) && !context.User.HasClaim(c => c.Type == AccessTokenHandler.TokenIdClaim)));
+            options.AddPolicy(AdministratorPolicy, policy => policy
+                .AddAuthenticationSchemes(BearerScheme)
+                .RequireAuthenticatedUser()
+                .RequireAssertion(context => context.User.HasScope(AdminScope) && !context.User.HasClaim(c => c.Type == AccessTokenHandler.TokenIdClaim)));
         });
+        services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, AdministratorScopeRefusal>();
         return services;
     }
 

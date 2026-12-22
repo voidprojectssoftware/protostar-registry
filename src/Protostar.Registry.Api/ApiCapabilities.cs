@@ -511,6 +511,16 @@ internal static class ApiCapabilities
     public const string MemoryWrittenAt = "memory-written-at";
 
     /// <summary>
+    /// The administrator's API (ADR 0021): <c>GET /v1/account</c> says who the token acts as and <c>isAdministrator</c>, for any token.
+    /// <c>/v1/invites</c> (list, make with <c>forAdministrator</c>, revoke), <c>/v1/accounts</c> (list), <c>/v1/accounts/{id}/administrator</c>
+    /// (<c>PUT</c> makes one, <c>DELETE</c> removes one, never the last: <c>409 last-administrator</c>) and
+    /// <c>POST /v1/accounts/{id}/recovery-link</c> need the CLI's sign-in with the <c>registry:admin</c> scope, which only an administrator's
+    /// account is given. Without the scope: <c>403 admin-scope-required</c> with <c>WWW-Authenticate: Bearer error="insufficient_scope"</c>;
+    /// an account that is not an administrator's: <c>403 not-an-administrator</c>.
+    /// </summary>
+    public const string Administration = "administration";
+
+    /// <summary>
     /// The OTLP relay (registry#175): <c>POST /v1/telemetry/v1/traces</c> and <c>/v1/telemetry/v1/logs</c> take an OTLP/HTTP export request
     /// (<c>application/x-protobuf</c> or <c>application/json</c>, optionally gzip) from any signed-in caller, read-only access tokens included,
     /// answer <c>202</c> once it is queued, and forward it to the registry's own collector with <c>protostar.owner.id</c> and
@@ -573,6 +583,7 @@ internal static class ApiCapabilities
         VersionEvents, McpMachine, NameLookupProjectRule,
         SecretPatterns,
         MemoryWrittenAt,
+        Administration,
         OtlpRelay,
         UserInfoAdministrator,
     ];

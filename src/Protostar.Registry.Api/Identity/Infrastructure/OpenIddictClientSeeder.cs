@@ -34,11 +34,12 @@ public sealed class OpenIddictClientSeeder : IHostedService
         await SeedAsync(scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>(), cancellationToken);
     }
 
-    /// <summary>Seeds the clients that are absent: one read each, and nothing written once they are there.</summary>
+    /// <summary>Seeds the clients that are absent, and gives a seeded one a permission it lacks: one read each, and nothing written once they are as they should be.</summary>
+    /// <remarks>A registry from before ADR 0021 has <c>protostar-cli</c> without <see cref="RegistryAuthorization.AdminScope"/>; its next start adds it.</remarks>
     /// <remarks>Also run by <see cref="Infrastructure.StartupGate"/>, in place of the hosted service, when the startup checks wait for the first use.</remarks>
     internal static async Task SeedAsync(IOpenIddictApplicationManager manager, CancellationToken cancellationToken)
     {
-        await SeedAsync(manager, LoopbackClient(CliClientId, "protostar CLI", RegistryAuthorization.FullScope), cancellationToken);
+        await SeedAsync(manager, LoopbackClient(CliClientId, "protostar CLI", RegistryAuthorization.FullScope, RegistryAuthorization.AdminScope), cancellationToken);
         await SeedAsync(manager,
             LoopbackClient(McpClientId, "MCP client (Claude Code and others)", RegistryAuthorization.FullScope, RegistryAuthorization.ReadScope),
             cancellationToken);
@@ -48,8 +49,27 @@ public sealed class OpenIddictClientSeeder : IHostedService
 
     private static async Task SeedAsync(IOpenIddictApplicationManager manager, OpenIddictApplicationDescriptor client, CancellationToken cancellationToken)
     {
-        if (await manager.FindByClientIdAsync(client.ClientId!, cancellationToken) is null)
+        if (await manager.FindByClientIdAsync(client.ClientId!, cancellationToken) is not { } existing)
+        {
             await manager.CreateAsync(client, cancellationToken);
+            return;
+        }
+
+        var seeded = new OpenIddictApplicationDescriptor();
+        await manager.PopulateAsync(seeded, existing, cancellationToken);
+        var missing = client.Permissions.Except(seeded.Permissions, StringComparer.Ordinal).ToList();
+        if (missing.Count == 0)
+            return;
+
+        seeded.Permissions.UnionWith(missing);
+        try
+        {
+            await manager.UpdateAsync(existing, seeded, cancellationToken);
+        }
+        catch (OpenIddictExceptions.ConcurrencyException)
+        {
+            // Another instance, starting at the same moment, changed it first, with the same permissions.
+        }
     }
 
     private static OpenIddictApplicationDescriptor LoopbackClient(string clientId, string displayName, params string[] registryScopes)

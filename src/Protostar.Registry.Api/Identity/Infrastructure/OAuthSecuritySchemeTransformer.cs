@@ -27,6 +27,8 @@ internal sealed class OAuthSecuritySchemeTransformer : IOpenApiDocumentTransform
         ["profile"] = "Read your name and login.",
         ["email"] = "Read your email address.",
         ["registry"] = "Call the registry API (push and read your skills).",
+        [RegistryAuthorization.ReadScope] = "Read through the registry's MCP endpoint, and nothing else.",
+        [RegistryAuthorization.AdminScope] = "Administer the registry: invites, accounts, administrators and recovery links. Only the CLI may ask, and only an administrator is given it.",
         ["offline_access"] = "Receive a refresh token so the session survives the access token's expiry.",
     };
 

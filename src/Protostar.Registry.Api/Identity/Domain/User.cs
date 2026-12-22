@@ -39,8 +39,11 @@ public sealed class User
 
     public DateTimeOffset CreatedAt { get; private set; }
 
-    /// <summary>Whether the person may invite others. It gives no access to anyone's data or sign-in.</summary>
-    /// <remarks>False for every account from before invites, until the operator's <c>make-admin</c> changes it (ADR 0017 section 3).</remarks>
+    /// <summary>Whether the person administers the registry: invites others, makes and removes administrators, and makes recovery links for accounts.</summary>
+    /// <remarks>
+    /// False for every account from before invites, until the operator's <c>make-admin</c> changes it (ADR 0017 section 3). It gives no access
+    /// to anyone's data, but a recovery link gets into any account, so an administrator is trusted as the operator is (ADR 0021).
+    /// </remarks>
     public bool IsAdministrator { get; private set; }
 
     /// <summary>The time before which the account's browser sign-ins no longer count, or <c>null</c> while every one does (ADR 0017 section 4).</summary>
@@ -85,8 +88,21 @@ public sealed class User
     /// <summary>Marks a change to the account's ways in, which is saved only if nobody else changed them since it was read (<see cref="WaysInVersion"/>).</summary>
     internal void ChangeWaysIn() => WaysInVersion = Guid.NewGuid();
 
-    /// <summary>Lets the person invite others.</summary>
+    /// <summary>Lets the person administer the registry: invite others, and manage accounts (ADR 0021).</summary>
     public void MakeAdministrator() => IsAdministrator = true;
+
+    /// <summary>Takes administering away from the account, unless it is the last administrator's.</summary>
+    /// <param name="administrators">How many accounts are administrators' now, this one included when it is one.</param>
+    /// <returns>Whether the account is not an administrator's now; <c>false</c>, and nothing changed, when it was the last one (ADR 0021).</returns>
+    /// <remarks>The count has to hold until the change is saved, or two administrators removing each other at once could leave none.</remarks>
+    public bool RemoveAdministrator(int administrators)
+    {
+        if (IsAdministrator && administrators <= 1)
+            return false;
+
+        IsAdministrator = false;
+        return true;
+    }
 
     /// <summary>Takes the names and avatar GitHub has now, on a sign-in with the account's own GitHub account.</summary>
     /// <exception cref="InvalidOperationException"><paramref name="profile"/> is another GitHub account's.</exception>
