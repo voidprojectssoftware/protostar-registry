@@ -158,6 +158,34 @@ public sealed class SignInSettingsTests
         Assert.Contains("SignIn__Providers", Assert.Throws<InvalidOperationException>(() => SignInSettings.From(configuration)).Message);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("https://192.168.1.50")]
+    [InlineData("https://registry.example.com")]
+    public void In_Development_without_the_setting_or_a_GitHub_app_it_stays_GitHub_and_open_so_the_dev_sign_in_needs_no_invite(string? publicOrigin)
+    {
+        var settings = SignInSettings.From(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["PublicOrigin"] = publicOrigin,
+        }).Build(), development: true);
+
+        Assert.Equal([SignInSettings.GitHub], settings.Providers);
+        Assert.False(settings.InviteOnly);
+        Assert.Null(settings.Passkeys);
+    }
+
+    [Fact]
+    public void In_Development_a_listed_password_is_offered()
+    {
+        var settings = SignInSettings.From(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["SignIn:Providers"] = "password",
+        }).Build(), development: true);
+
+        Assert.Equal([SignInSettings.Password], settings.Providers);
+        Assert.True(settings.InviteOnly);
+    }
+
     private static SignInSettings Read(
         string? providers, string? registration = null, string? id = "id", string? secret = "secret", string? publicOrigin = null, string? issuer = null) =>
         SignInSettings.From(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

@@ -88,6 +88,8 @@ meant for a password manager). Nobody chooses one.
   address, or plain http. It never offers the other one by default, and answers the other one's addresses with 404. Listing both
   (`passkey,password`) is allowed, for a registry that wants a password beside passkeys; listing `password` needs no address at all. A production registry still refuses OAuth requests over plain http, so in practice the password is
   for a registry at an https IP address.
+  A Development registry with neither setting stays as before (GitHub, open, beside the dev sign-in), so a local run and
+  the upgrade test sign in as `dev` without an invite; it offers a password when `SignIn__Providers` lists one.
 - **The format.** 16 random bytes in Crockford base32 (26 characters), shown in groups of four. With `SignIn__Key` a tag of 5 bytes
   (`ProofKind.Password`, 8 characters) follows, so a made-up password is refused by `ProofTags.Proves` before any connection opens
   (section 8). The tag is checked in constant time, both keys are tried, and a password made before a key was set still works after it

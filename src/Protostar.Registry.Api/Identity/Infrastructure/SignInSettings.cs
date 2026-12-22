@@ -36,8 +36,13 @@ public sealed record SignInSettings(IReadOnlyList<string> Providers, IReadOnlyLi
     private static readonly string[] Available = [Passkey, Password, GitHub];
 
     /// <summary>Reads the settings.</summary>
+    /// <param name="configuration">The registry's settings.</param>
+    /// <param name="development">
+    /// Whether the registry runs in Development. There, with neither <c>SignIn__Providers</c> nor a GitHub app, it stays as it was before the
+    /// built-in sign-in: GitHub, open, beside the dev sign-in, so a local run signs in as <c>dev</c> without an invite.
+    /// </param>
     /// <exception cref="InvalidOperationException">A value is unknown, contradicts another, or asks for what this release does not have. The message names the setting.</exception>
-    public static SignInSettings From(IConfiguration configuration)
+    public static SignInSettings From(IConfiguration configuration, bool development = false)
     {
         string[] missing =
         [
@@ -55,7 +60,7 @@ public sealed record SignInSettings(IReadOnlyList<string> Providers, IReadOnlyLi
 
         if (string.IsNullOrWhiteSpace(section.Value))
         {
-            if (!string.IsNullOrWhiteSpace(configuration["GitHub:ClientId"]))
+            if (development || !string.IsNullOrWhiteSpace(configuration["GitHub:ClientId"]))
                 return new SignInSettings([GitHub], missing, InviteOnly: registration == InviteRegistration);
 
             // Neither the setting nor a GitHub app: the built-in sign-in, which always needs an invite.

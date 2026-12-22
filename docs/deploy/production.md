@@ -286,7 +286,8 @@ add passkeys at `/account`; without the setting, the new address chooses passkey
 **As built (registry#298).** The address decides only when neither `SignIn__Providers` nor `GitHub__ClientId` is set: a host name over
 https, or `localhost`, gives passkeys, anything else (an IP address, or no address) a password, and the way not chosen answers `404`. A password is 26 characters
 (34 with `SignIn__Key`, whose last 8 characters are its tag), shown in groups of four; case, spaces and dashes do not matter when it is typed.
-One account has one password; a new one replaces it. The setup link in the log that ADR 0017 section 3 describes is not built yet:
+One account has one password; a new one replaces it. A registry in `Development` with neither setting stays as before (GitHub and the dev sign-in, open);
+list `password` to try it locally. The setup link in the log that ADR 0017 section 3 describes is not built yet:
 `create-invite --admin` makes the first administrator, as above.
 
 ### Passkeys

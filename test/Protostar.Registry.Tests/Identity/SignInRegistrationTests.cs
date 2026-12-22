@@ -104,8 +104,8 @@ public sealed class SignInRegistrationTests
     [InlineData("Production", true, "Information: Sign-in offers github. Registration is open: any account these providers sign in may join.")]
     [InlineData("Production", false, "Information: Sign-in offers password. Registration is invite: a new account needs an invite. " +
         "Administrators make them at /invites. The command `create-invite --admin` makes one for the first administrator.")]
-    [InlineData("Development", false, "Information: Sign-in offers password, dev. Registration is invite: a new account needs an invite. " +
-        "Administrators make them at /invites. The command `create-invite --admin` makes one for the first administrator.")]
+    // Development without an app stays as before the built-in sign-in, so a local run signs in as dev without an invite.
+    [InlineData("Development", false, "Information: Sign-in offers github, dev. Registration is open: any account these providers sign in may join.")]
     public async Task Startup_says_what_is_offered_and_who_may_join(string environmentName, bool gitHubApp, params string[] expected)
     {
         var lines = new Lines();

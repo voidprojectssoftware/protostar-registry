@@ -26,7 +26,7 @@ public static class SignInRegistration
     public static IServiceCollection AddRegistrySignIn(
         this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
-        var settings = SignInSettings.From(configuration);
+        var settings = SignInSettings.From(configuration, environment.IsDevelopment());
         var providers = AuthProviders.For(settings, environment);
         services.AddSingleton(settings);
         services.AddSingleton(SignInKey.From(configuration)?.Tags ?? ProofTags.None);
