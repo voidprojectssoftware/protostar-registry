@@ -4,14 +4,14 @@ using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Identity;
 
-/// <summary>The account page's changes: a signed-in browser's passkeys and recovery codes (ADR 0017 sections 4 and 5).</summary>
+/// <summary>The account page's changes: a signed-in browser's passkeys, password and recovery codes (ADR 0017 sections 2, 4 and 5).</summary>
 /// <remarks>
 /// <para>
 /// Every change asks for a browser whose sign-in counts (<see cref="User.CountsSignInAt"/>) and is recent (<see cref="RecentSignIn"/>), and keeps
 /// to <see cref="AccountWaysIn"/>'s rules. Two changes at the same moment cannot together break them: the second save finds the account's ways in
 /// changed (<see cref="User.WaysInVersion"/>) and stores nothing.
 /// </para>
-/// <para>No span or log line has a passkey's name, a credential id, a public key or a recovery code: ids and counts only.</para>
+/// <para>No span or log line has a passkey's name, a credential id, a public key, a password or a recovery code: ids and counts only.</para>
 /// </remarks>
 public sealed class AccountWaysInService
 {
@@ -20,10 +20,15 @@ public sealed class AccountWaysInService
     private readonly ProofTags _tags;
     private readonly TimeProvider _time;
     private readonly bool _gitHubSignsIn;
+    private readonly bool _passwordSignsIn;
+    private readonly ILogger<AccountWaysInService> _logger;
 
-    public AccountWaysInService(RegistryDbContext db, PasskeyCeremonies ceremonies, ProofTags tags, AuthProviders providers, IServiceProvider services)
+    public AccountWaysInService(
+        RegistryDbContext db, PasskeyCeremonies ceremonies, ProofTags tags, AuthProviders providers, IServiceProvider services, ILogger<AccountWaysInService> logger)
     {
         _gitHubSignsIn = providers.OffersGitHub;
+        _passwordSignsIn = providers.OffersPassword;
+        _logger = logger;
         _db = db;
         _ceremonies = ceremonies;
         _tags = tags;
@@ -53,7 +58,7 @@ public sealed class AccountWaysInService
             return new AccountView(
                 account.Id, account.Login, account.GitHubName, passkeys, waysIn.CanAdd,
                 codes.Count(c => c.UsedAt is null), codes.Count == 0 ? null : codes.Max(c => c.CreatedAt),
-                RecentSignIn.IsRecent(signedInAt, _time.GetUtcNow()));
+                RecentSignIn.IsRecent(signedInAt, _time.GetUtcNow()), waysIn.PasswordMadeAt);
         }
         catch (Exception exception)
         {
@@ -222,6 +227,38 @@ public sealed class AccountWaysInService
         }
     }
 
+    /// <summary>Gives the account a new password, which replaces the one it had in the same save; or says why not.</summary>
+    /// <returns>The new password, to show once, and the name of the account, for a password manager to save it under; or the refusal.</returns>
+    /// <remarks>After a recovery code this is how someone on a registry without passkeys gets back in: the password they lost stops working.</remarks>
+    public async Task<(GeneratedPassword? Password, string? Login, WaysInRefusal? Refusal)> ReplacePasswordAsync(BrowserSignIn browser, CancellationToken cancellationToken)
+    {
+        using var activity = ProtostarTelemetry.StartService<AccountWaysInService>();
+        activity.Resource(ProtostarAttributes.ResourceKinds.Password);
+        try
+        {
+            if (!_passwordSignsIn)
+                return (null, null, Refused(activity, WaysInRefusal.NotOffered));
+            var (loaded, refusal) = await LoadForChangeAsync(browser, cancellationToken);
+            if (loaded is not var (account, waysIn))
+                return (null, null, Refused(activity, refusal!.Value));
+            activity.Owner(account.Id);
+
+            var password = waysIn.ReplacePassword(_time.GetUtcNow(), _tags, out var added);
+            if (added is not null)
+                _db.Passwords.Add(added);
+            if (await SaveAsync(cancellationToken) is { } lost)
+                return (null, null, Refused(activity, lost));
+            _logger.PasswordReplaced(account.Id);
+            activity.Outcome(ProtostarOutcome.Created);
+            return (password, account.Login, null);
+        }
+        catch (Exception exception)
+        {
+            ProtostarTelemetry.RecordFailure(activity, exception);
+            throw;
+        }
+    }
+
     /// <summary>Gives the account a new set of recovery codes, which replaces the set it had; or says why not.</summary>
     /// <returns>The new codes, to show once, or the refusal.</returns>
     public async Task<(IReadOnlyList<RecoverySecret>? Codes, WaysInRefusal? Refusal)> ReplaceRecoveryCodesAsync(BrowserSignIn browser, CancellationToken cancellationToken)
@@ -276,7 +313,8 @@ public sealed class AccountWaysInService
         if (accounts is null || await accounts.SingleOrDefaultAsync(cancellationToken) is not { } account || !account.CountsSignInAt(browser.SignedInAt))
             return null;
         var passkeys = await _db.Passkeys.Where(p => p.UserId == account.Id).ToListAsync(cancellationToken);
-        return (account, new AccountWaysIn(account, passkeys, _gitHubSignsIn));
+        var password = _passwordSignsIn ? await _db.Passwords.SingleOrDefaultAsync(p => p.UserId == account.Id, cancellationToken) : null;
+        return (account, new AccountWaysIn(account, passkeys, _gitHubSignsIn, password));
     }
 
     // The save of a change to the ways in, or Changed when another tab or browser changed them since they were read.
@@ -316,9 +354,10 @@ public sealed class AccountWaysInService
 /// <param name="RecoveryCodesLeft">How many of its recovery codes have not been used.</param>
 /// <param name="RecoveryCodesMadeAt">When its set of codes was made, or <c>null</c> when it has none.</param>
 /// <param name="SignedInRecently">Whether the browser may change anything without signing in again.</param>
+/// <param name="PasswordMadeAt">When its password was made, or <c>null</c> when it has none, or the registry offers no password.</param>
 public sealed record AccountView(
     Guid Id, string Login, string? GitHubLogin, IReadOnlyList<PasskeyView> Passkeys, bool CanAddPasskey, int RecoveryCodesLeft,
-    DateTimeOffset? RecoveryCodesMadeAt, bool SignedInRecently);
+    DateTimeOffset? RecoveryCodesMadeAt, bool SignedInRecently, DateTimeOffset? PasswordMadeAt = null);
 
 /// <summary>One passkey, as the account page shows it.</summary>
 /// <param name="Id">The passkey.</param>

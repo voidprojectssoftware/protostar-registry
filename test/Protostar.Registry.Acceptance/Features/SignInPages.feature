@@ -108,6 +108,36 @@ Feature: Every page of a sign-in is safe to show, and a sign-in that GitHub did 
       Then it is shown a page with the status 400 and the heading "Start again"
       And the page is as strict as every page of the registry
 
+    Scenario: The pages of a password
+      Given a registry that offers a password and needs an invite, whose GitHub is served here
+      When a browser opens "/login"
+      Then it is shown a page with the status 200 and the heading "protostar"
+      And the page is as strict as every page of the registry
+      When it gives the sign-in page "<script>alert(1)</script>" as a password
+      Then it is shown a page with the status 400 and the heading "protostar"
+      And the page is as strict as every page of the registry
+      When a browser chooses to join with a password and an invite
+      Then it is shown a page with the status 200 and the heading "Choose your name"
+      And the page is as strict as every page of the registry
+      When it calls itself "<script>alert(1)</script>", to join with a password
+      Then it is shown a page with the status 400 and the heading "Choose your name"
+      And the page is as strict as every page of the registry
+      When it calls itself "alice", to join with a password
+      Then it is shown a page with the status 200 and the heading "Save your password"
+      And the page is as strict as every page of the registry
+      When it signs in with the form on that page
+      Then it is shown a page with the status 200 and the heading "You have an account"
+      And the page is as strict as every page of the registry
+      When a browser opens "/account"
+      Then it is shown a page with the status 200 and the heading "Your account"
+      And the page is as strict as every page of the registry
+      When she makes a new password
+      Then it is shown a page with the status 200 and the heading "Save your password"
+      And the page is as strict as every page of the registry
+      When a browser opens "/recover"
+      Then it is shown a page with the status 200 and the heading "Use a recovery code"
+      And the page is as strict as every page of the registry
+
     Scenario: A request that OpenIddict refuses is plain text under the same policy
       Given a registry whose GitHub is served here
       When a browser opens "/connect/authorize?client_id=<script>alert(1)</script>&response_type=code"

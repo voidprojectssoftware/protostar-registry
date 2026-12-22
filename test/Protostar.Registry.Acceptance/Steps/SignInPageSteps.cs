@@ -243,6 +243,53 @@ public sealed partial class SignInPageSteps(RegistryScenario scenario) : IAsyncD
 
     private Dictionary<string, string> _form = [];
 
+    // ── a password ────────────────────────────────────────────────────────────────
+
+    [Given("a registry that offers a password and needs an invite, whose GitHub is served here")]
+    public Task GivenARegistryWithAPassword() => StartAsync(new Dictionary<string, string> { ["SignIn:Providers"] = "password" });
+
+    [When("it gives the sign-in page {string} as a password")]
+    public Task WhenItGivesAPassword(string password)
+    {
+        var form = Fields();
+        form["password"] = password;
+        return ShowAsync(Browser().PostAsync("/login/password", new FormUrlEncodedContent(form)));
+    }
+
+    [When("a browser chooses to join with a password and an invite")]
+    public async Task WhenChoosesPassword()
+    {
+        await using var scope = scenario.Factory.Services.CreateAsyncScope();
+        var (_, code) = await scope.ServiceProvider.GetRequiredService<Api.Identity.InviteService>().MakeForOperatorAsync(false, CancellationToken.None);
+        await ShowAsync(Browser().PostAsync("/join", new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = code.Value, ["provider"] = "password" })));
+    }
+
+    [When("it calls itself {string}, to join with a password")]
+    public Task WhenItCallsItselfForAPassword(string name)
+    {
+        var form = Fields();
+        form["name"] = name;
+        return ShowAsync(Browser().PostAsync("/join/password", new FormUrlEncodedContent(form)));
+    }
+
+    // As a person who saved the password presses the page's button: the form as the page filled it in, followed to where it goes.
+    [When("it signs in with the form on that page")]
+    public async Task WhenItSignsInFromThePage()
+    {
+        var form = Fields();
+        form["password"] = WebUtility.HtmlDecode(Regex.Match(_page, "id=\"password-shown\" class=\"secret\" value=\"([^\"]*)\"").Groups[1].Value);
+        var signedIn = await Browser().PostAsync("/login/password", new FormUrlEncodedContent(form));
+        Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        await ShowAsync(Browser().GetAsync(signedIn.Headers.Location));
+    }
+
+    [When("she makes a new password")]
+    public async Task WhenSheMakesAPassword()
+    {
+        var token = Fields()["__RequestVerificationToken"];
+        await ShowAsync(Browser().PostAsync("/account/password", new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token })));
+    }
+
     // ── getting back in ───────────────────────────────────────────────────────────
 
     // The page offers new codes to an account that has passkeys; this one signed in with GitHub, so the form is posted as the page's would be.

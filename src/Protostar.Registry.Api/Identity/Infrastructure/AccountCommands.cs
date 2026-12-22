@@ -59,8 +59,8 @@ public static class AccountCommands
             return Usage(messages, usage);
         if (!services.GetRequiredService<AuthProviders>().OffersRecovery)
         {
-            await messages.WriteLineAsync("Nothing was changed. This registry does not offer passkeys (SignIn__Providers), so a recovery link would sign in to " +
-                "nothing that lasts. An account that signs in with GitHub gets back in with GitHub's own account recovery.");
+            await messages.WriteLineAsync("Nothing was changed. This registry does not offer passkeys or a password (SignIn__Providers), so a recovery link would " +
+                "sign in to nothing that lasts. An account that signs in with GitHub gets back in with GitHub's own account recovery.");
             return 1;
         }
 
@@ -86,7 +86,7 @@ public static class AccountCommands
             "so give it to the person only. Any recovery link made for the account before stopped working. " +
             (origin is null
                 ? $"The registry's address is not configured ({PublicOrigin.Key}), so this is only the code: open {RecoveryEndpoints.Path} on the registry and paste it, or give the address with --url."
-                : "Open the link in a browser: it asks for a new passkey."));
+                : "Open the link in a browser: it asks for a new passkey or password."));
         if (made.SignedOut is { } ended)
             await messages.WriteLineAsync(
                 $"Signed out everywhere: every browser of the account signs in again, and {ended.AccessTokens} access token(s), {ended.ClientSignIns} client sign-in(s) " +

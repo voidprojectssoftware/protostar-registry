@@ -12,6 +12,7 @@ namespace Protostar.Registry.Api.Identity;
 /// address) the script says beside the button; what goes wrong at the registry comes back as one of these pages.
 /// </para>
 /// <para>Nothing typed is in an address: the invite and the name travel in forms, then in the ceremony's sealed state.</para>
+/// <para>The name page (<see cref="ChooseName"/>) serves joining with a password too.</para>
 /// </remarks>
 public static class PasskeyPages
 {
@@ -44,13 +45,16 @@ public static class PasskeyPages
     /// <param name="returnUrl">Where to go on afterwards, a path on this registry.</param>
     /// <param name="typed">What the person typed before, to correct; <c>null</c> the first time.</param>
     /// <param name="problem">What is wrong with it, or <c>null</c>.</param>
-    public static IResult ChooseName(HttpContext context, string code, string returnUrl, string? typed = null, string? problem = null)
+    /// <param name="action">Where the form goes: the passkey's next page, or <see cref="PasswordEndpoints.JoinPath"/>, which makes the account and its password.</param>
+    public static IResult ChooseName(
+        HttpContext context, string code, string returnUrl, string? typed = null, string? problem = null, string action = PasskeyEndpoints.NamePath)
     {
+        var password = action == PasswordEndpoints.JoinPath;
         var error = problem is null ? "" : $"<p class=\"error\" id=\"name-error\" role=\"alert\">{H(problem)}</p>";
         return Render(context, "Choose your name", $"""
             <h1>Choose your name</h1>
             <p>Your invite works. Choose the name this registry knows you by. Administrators see it, and the protostar CLI shows it.</p>
-            <form class="stacked" method="post" action="{PasskeyEndpoints.NamePath}">
+            <form class="stacked" method="post" action="{H(action)}">
               <input type="hidden" name="{JoinPages.CodeField}" value="{H(code)}">
               <input type="hidden" name="{JoinPages.ReturnUrlField}" value="{H(returnUrl)}">
               <label for="name">Name</label>
@@ -58,7 +62,8 @@ public static class PasskeyPages
                 autocapitalize="none" spellcheck="false" aria-describedby="name-help{(problem is null ? "" : " name-error")}"{(problem is null ? "" : " aria-invalid=\"true\"")}>
               {error}
               <p class="help" id="name-help">{H(AccountName.Rules)} It cannot be changed later.</p>
-              <button type="submit" class="provider">Continue</button>
+              {(password ? "<p class=\"help\">This registry then makes your password and shows it to you once, for your password manager.</p>" : "")}
+              <button type="submit" class="provider">{(password ? "Make my account" : "Continue")}</button>
             </form>
             <p class="note">This makes a new account. Already have one here? <a href="{H($"/login?returnUrl={Uri.EscapeDataString(returnUrl)}")}">Sign in</a> instead.</p>
             """, problem is null ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest, centered: true);

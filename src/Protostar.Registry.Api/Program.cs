@@ -524,6 +524,7 @@ app.MapAuthEndpoints();
 app.MapLoginEndpoints();
 app.MapJoinPageEndpoints();
 app.MapPasskeyEndpoints();
+app.MapPasswordEndpoints();
 app.MapRecoveryEndpoints();
 app.MapAccountPageEndpoints();
 app.MapInvitePageEndpoints();

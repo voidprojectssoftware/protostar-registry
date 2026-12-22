@@ -1,10 +1,11 @@
 namespace Protostar.Registry.Api.Identity;
 
-/// <summary>The ways into one account, and the rules for changing them: at most 20 passkeys, and never none at all (ADR 0017 sections 4 and 5).</summary>
+/// <summary>The ways into one account, and the rules for changing them: at most 20 passkeys, and never none at all (ADR 0017 sections 2, 4 and 5).</summary>
 /// <remarks>
 /// <para>
-/// A way in is a passkey, or the GitHub account the account belongs to. Recovery codes are a way back, not a way in: they sign in to a page
-/// that asks for a passkey, so they do not let the last passkey go.
+/// A way in is a passkey, the password the registry made for the account, or the GitHub account the account belongs to, each only while the
+/// registry offers it. Recovery codes are a way back, not a way in: they sign in to a page that asks for a new passkey or password, so they
+/// do not let the last passkey go.
 /// </para>
 /// <para>
 /// Every change marks the account (<see cref="User.ChangeWaysIn"/>), whose <see cref="User.WaysInVersion"/> is a concurrency token. Two tabs
@@ -20,17 +21,22 @@ public sealed class AccountWaysIn
     private readonly User _account;
     private readonly List<Passkey> _passkeys;
     private readonly bool _gitHubSignsIn;
+    private Password? _password;
 
     /// <param name="account">The account.</param>
     /// <param name="passkeys">All of its passkeys, as read with it.</param>
     /// <param name="gitHubSignsIn">Whether the registry offers GitHub. Without it, an account's GitHub account is no way in.</param>
-    public AccountWaysIn(User account, IEnumerable<Passkey> passkeys, bool gitHubSignsIn = true)
+    /// <param name="password">Its password, as read with it; <c>null</c> when it has none, or the registry does not offer passwords.</param>
+    public AccountWaysIn(User account, IEnumerable<Passkey> passkeys, bool gitHubSignsIn = true, Password? password = null)
     {
         _account = account;
         _passkeys = [.. passkeys];
         _gitHubSignsIn = gitHubSignsIn;
+        _password = password;
         if (_passkeys.Any(p => p.UserId != account.Id))
             throw new ArgumentException("A passkey of another account was given.", nameof(passkeys));
+        if (password is not null && password.UserId != account.Id)
+            throw new ArgumentException("The password of another account was given.", nameof(password));
     }
 
     /// <summary>The account's passkeys, oldest first.</summary>
@@ -39,11 +45,17 @@ public sealed class AccountWaysIn
     /// <summary>Whether the account can be signed in to with GitHub: it belongs to a GitHub account, and the registry offers GitHub.</summary>
     public bool HasGitHub => _gitHubSignsIn && _account.GitHubId is not null;
 
+    /// <summary>Whether the account has a password that signs in to it.</summary>
+    public bool HasPassword => _password is not null;
+
+    /// <summary>When the account's password was made, or <c>null</c> when it has none.</summary>
+    public DateTimeOffset? PasswordMadeAt => _password?.CreatedAt;
+
     /// <summary>Whether another passkey may be added.</summary>
     public bool CanAdd => _passkeys.Count < MaxPasskeys;
 
     /// <summary>Whether <paramref name="passkey"/> is the account's last way in, and so cannot be removed.</summary>
-    public bool IsLastWayIn(Passkey passkey) => !HasGitHub && _passkeys.Count == 1 && _passkeys[0].Id == passkey.Id;
+    public bool IsLastWayIn(Passkey passkey) => !HasGitHub && !HasPassword && _passkeys.Count == 1 && _passkeys[0].Id == passkey.Id;
 
     /// <summary>Takes a new passkey into the account; or why not, and then nothing changed.</summary>
     public WaysInRefusal? Add(Passkey passkey)
@@ -85,13 +97,31 @@ public sealed class AccountWaysIn
         removed = [];
         if (going.Count == 0)
             return WaysInRefusal.NothingToRemove;
-        if (going.Count == _passkeys.Count && !HasGitHub)
+        if (going.Count == _passkeys.Count && !HasGitHub && !HasPassword)
             return WaysInRefusal.LastWayIn;
 
         _passkeys.RemoveAll(going.Contains);
         _account.ChangeWaysIn();
         removed = going;
         return null;
+    }
+
+    /// <summary>Gives the account a new password, which replaces the one it had, and returns it to show once.</summary>
+    /// <param name="now">When it is made.</param>
+    /// <param name="tags">What to tag it with.</param>
+    /// <param name="added">A password to store, when the account had none; otherwise <c>null</c>, and the one it had is changed in place.</param>
+    public GeneratedPassword ReplacePassword(DateTimeOffset now, ProofTags tags, out Password? added)
+    {
+        _account.ChangeWaysIn();
+        if (_password is { } known)
+        {
+            added = null;
+            return known.Renew(now, tags);
+        }
+
+        (added, var secret) = Password.For(_account, now, tags);
+        _password = added;
+        return secret;
     }
 
     /// <summary>Gives the account a new set of recovery codes. The set it replaces is deleted in the same save.</summary>
@@ -137,4 +167,7 @@ public enum WaysInRefusal
 
     /// <summary>The new passkey is one the registry has already.</summary>
     PasskeyKnown,
+
+    /// <summary>The registry does not offer that way in.</summary>
+    NotOffered,
 }
