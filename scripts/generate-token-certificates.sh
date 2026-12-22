@@ -57,8 +57,9 @@ make() {
     -subj "/CN=protostar-registry token ${name}" \
     -addext "keyUsage=critical,${usage}" \
     -keyout "$work/$name.key" -out "$work/$name.crt" 2>/dev/null
-  openssl pkcs12 -export -inkey "$work/$name.key" -in "$work/$name.crt" \
-    -passout "pass:${password}" -out "$out/$name.pfx"
+  # From the environment, not an argument: other users of the machine can read a process's arguments.
+  PFX_PASSWORD="$password" openssl pkcs12 -export -inkey "$work/$name.key" -in "$work/$name.crt" \
+    -passout env:PFX_PASSWORD -out "$out/$name.pfx"
 }
 
 signing_password="$(openssl rand -hex 24)"

@@ -1,0 +1,47 @@
+# Copy this file to terraform.tfvars and replace every REPLACE.
+
+region = "us-east-1"
+
+# The name people will open, such as registry.example.com. Choose it for good: passkeys belong to the host name, so after a
+# rename nobody's passkey works.
+host_name = "REPLACE.example.com"
+
+# An issued certificate for that name in AWS Certificate Manager, in the region above.
+certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/REPLACE"
+
+vpc_id = "vpc-REPLACE"
+
+# Two or more subnets in different availability zones for the load balancer. Private ones are fine while internal is true.
+load_balancer_subnet_ids = ["subnet-REPLACE", "subnet-REPLACE"]
+
+# Two or more private subnets in different availability zones for the registry and its database. They need a route out through a
+# NAT gateway or similar, to pull the image and to reach AWS. They may be the same subnets as above.
+private_subnet_ids = ["subnet-REPLACE", "subnet-REPLACE"]
+
+# true: only reachable from networks connected to the VPC, such as a VPN. false: the load balancer is on the internet.
+internal = true
+
+# The IPv4 ranges that may open the registry: your office, VPN and VPC. ["0.0.0.0/0"] is everybody who can reach the load balancer.
+allowed_cidrs = ["10.0.0.0/8"]
+
+# The rest is optional.
+
+# tags = { team = "platform" }
+
+# Your own KMS key for the database, the bucket and the secret. Choose before the first run: a database cannot change its key.
+# kms_key_arn = "arn:aws:kms:us-east-1:111122223333:key/..."
+
+# If your account requires a permissions boundary on new roles.
+# permissions_boundary_arn = "arn:aws:iam::111122223333:policy/..."
+
+# The prefix of every name. Change it to run a second registry in one account.
+# name = "protostar-registry"
+
+# A copy of the image in your own ECR, or a version other than the one this module was released with.
+# image = "111122223333.dkr.ecr.us-east-1.amazonaws.com/protostar-registry:vX.Y.Z"
+
+# GitHub sign-in beside passkeys. README.md says what the secret holds.
+# github_secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:..."
+
+# task_count              = 1
+# database_instance_class = "db.t4g.small"

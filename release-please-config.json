@@ -5,7 +5,8 @@
   "packages": {
     ".": {
       "release-type": "simple",
-      "package-name": "protostar-registry"
+      "package-name": "protostar-registry",
+      "extra-files": ["deploy/aws/module/variables.tf"]
     }
   }
 }

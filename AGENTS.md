@@ -14,6 +14,8 @@ Aspire.
 - `src/Protostar.Registry.Api/` — the API.
 - `src/Protostar.Registry.AppHost/` — Aspire orchestrator (Postgres + the API, and the documentation site when a protostar-docs checkout is beside this one).
 - `src/Protostar.Registry.ServiceDefaults/` — shared Aspire OTel / health / resilience defaults.
+- `deploy/aws/`: a Terraform module and setup command for a company's own AWS account (ADR 0018). `deploy/aws/README.md` says how
+  it is tested; CI's `deploy-aws` job runs that.
 - `test/Protostar.Registry.Tests/` — unit tests asserting domain behavior in isolation (value objects, policies, aggregate behavior); no host, no database.
 - `test/Protostar.Registry.Acceptance/` — BDD acceptance scenarios (Reqnroll) against the real API over a real Postgres and object store in Docker.
 

@@ -44,6 +44,11 @@ RUN mkdir -p /home/app/.aspnet/DataProtection-Keys /var/lib/protostar-registry/b
 
 COPY --from=build /app ./
 
+# The authorities behind Amazon RDS certificates, which no public trust store has. A database on RDS is then verified with
+# "SSL Mode=VerifyFull;Root Certificate=/etc/ssl/rds/global-bundle.pem" (deploy/aws). It is Amazon's global-bundle.pem kept
+# in the repository, not downloaded here: Amazon changes the file in place, so a pinned download would one day fail every build.
+COPY deploy/aws/rds-global-bundle.pem /etc/ssl/rds/global-bundle.pem
+
 # Plain HTTP on 8080 inside the container; TLS terminates at the reverse proxy in front of it.
 ENV ASPNETCORE_HTTP_PORTS=8080 \
     ASPNETCORE_ENVIRONMENT=Production
