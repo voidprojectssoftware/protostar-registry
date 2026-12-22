@@ -1,0 +1,16 @@
+# For a server that already has a reverse proxy with a certificate for the registry's name. Save it beside compose.yaml as
+# compose.override.yaml, which Compose reads by itself. Caddy does not start then, and ports 80 and 443 stay free.
+#
+# Point the proxy, for the name in REGISTRY_HOST, at http://127.0.0.1:8080. It needs no special headers.
+
+services:
+  registry:
+    ports:
+      # This machine only. For a proxy on another machine, put this machine's address on your network here, such as
+      # 192.168.1.50:8080:8080, and let your firewall admit only the proxy: this port is plain HTTP.
+      # For a proxy in a container, leave the ports out, put it on this project's network, and point it at http://registry:8080.
+      - "127.0.0.1:8080:8080"
+
+  caddy:
+    # A profile nobody turns on.
+    profiles: ["not-used"]

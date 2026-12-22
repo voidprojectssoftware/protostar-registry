@@ -48,6 +48,10 @@ if (command is not null)
 if (args is ["migrate" or AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink or CertificateFingerprint.Command, ..])
     builder.Services.Configure<ConsoleLoggerOptions>(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 
+// A person reads what these print, a line or two, so EF Core's line for every statement stays out of their way.
+if (args is [AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink or CertificateFingerprint.Command, ..])
+    builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning);
+
 // Postgres + EF Core. Aspire injects the "registrydb" connection string. UseOpenIddict() adds
 // OpenIddict's tables (applications, authorizations, scopes, tokens) to the same context.
 // LogHandledFailuresAtDebug keeps failures EF and the services recover from (insert races, the migrations

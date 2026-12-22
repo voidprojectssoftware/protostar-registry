@@ -138,7 +138,8 @@ internal static partial class ComposeFile
             {
                 service.Ports = [$"{Port}:{Port}", "80:80"];
                 service.AddConfig(new ConfigReference { Source = "caddyfile", Target = "/etc/caddy/Caddyfile" });
-                service.DependsOn = new() { ["registry"] = new() { Condition = "service_started" } };
+                // Healthy, so that Caddy does not ask an authority for a certificate while the registry refuses the address in .env.
+                service.DependsOn = new() { ["registry"] = new() { Condition = "service_healthy" } };
             });
 
 #pragma warning disable ASPIREPIPELINES001, ASPIREPIPELINES004 // The pipeline API is marked experimental. An Aspire upgrade that changes it fails here, in the build.

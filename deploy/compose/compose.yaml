@@ -63,7 +63,7 @@ services:
       - caddy:/data
     depends_on:
       registry:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
     configs:
       - source: caddyfile
