@@ -60,7 +60,8 @@ public sealed partial class AccessTokenSteps
         var created = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
         var token = created["accessToken"]!;
         var value = created["value"]!.GetValue<string>();
-        Assert.Matches("^protostar_pat_[A-Za-z0-9]{43}$", value);
+        // With a sign-in key (RegistryFactory.WithSignInKey) it ends in a tag: 89 characters in all.
+        Assert.Matches(RegistryFactory.WithSignInKey ? "^protostar_pat_[A-Za-z0-9]{75}$" : "^protostar_pat_[A-Za-z0-9]{43}$", value);
         _tokens.TryGetValue(name, out _replaced);
         _tokens[name] = new Token(
             token["id"]!.GetValue<Guid>(), value, token["machineId"]!.GetValue<Guid>(), token["expiresAt"]!.GetValue<DateTimeOffset>(),

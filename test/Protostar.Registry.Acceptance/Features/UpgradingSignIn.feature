@@ -1,3 +1,4 @@
+@sign-in-key
 Feature: A registry that signs people in with GitHub is upgraded with no step
   As someone who runs a registry, and as someone who uses it
   I want an upgrade to leave every account, sign-in and token as it was

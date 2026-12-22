@@ -91,4 +91,9 @@ internal static partial class InfrastructureLog
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Work} stopped and deletes nothing more: the object store's marker no longer holds the id this database recorded. " +
         "Another registry was given the store, or it was emptied or unmounted. Stop this instance; its next start says what is wrong.")]
     public static partial void StoppedByForeignStore(this ILogger logger, string work);
+
+    /// <remarks>The route's pattern, as it is mapped: never the request's path, which holds what the caller typed.</remarks>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A request to {Route} would have opened a database connection without proof, and was answered 401. A route that " +
+        "queries must first check a cookie, token or code the registry made (ADR 0017 section 8).")]
+    public static partial void ProofRequired(this ILogger logger, string route);
 }

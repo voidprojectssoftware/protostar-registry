@@ -1,3 +1,4 @@
+@sign-in-key
 Feature: Someone with an invite joins with a passkey, and only that passkey signs in to the account
   As someone who runs a registry for people I choose
   I want the people I invite to join with a passkey, and sign in with it

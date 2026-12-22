@@ -1,3 +1,4 @@
+@sign-in-key
 Feature: Someone who lost their passkeys gets back in, and nobody gets into another person's account that way
   As someone who signs in to a registry with passkeys
   I want recovery codes, an account page for my passkeys, and an operator who can let me back in
