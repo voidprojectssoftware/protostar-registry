@@ -1,0 +1,94 @@
+# A protostar registry on your own server: the registry, its database, and Caddy for HTTPS.
+#
+# Put two values in a file named .env beside this one:
+#   REGISTRY_HOST=registry.example.com    the name or IP address people will use, without https://
+#   POSTGRES_PASSWORD=...                 letters and digits, for example from: openssl rand -hex 24
+# Then start it, and print the link that makes the first administrator's account:
+#   docker compose up -d --wait
+#   docker compose run --rm registry create-invite --admin
+#
+# Also read from .env, when the defaults do not fit:
+#   HTTPS_PORT=7443                       another port than 443
+#   CERTIFICATE=internal                  for a name that only your network knows, such as registry.lan
+#
+# Put your own changes in compose.override.yaml, which Compose reads by itself, and leave this file as it is.
+# Every setting: https://docs.voidprojects.ai/registry/reference/settings. Generated from src/Protostar.Registry.AppHost.
+
+services:
+  registry:
+    image: ghcr.io/voidprojectssoftware/protostar-registry:v0.23.0 # x-release-please-version
+    environment:
+      # The address the registry names itself by. It also decides how people sign in: a passkey, or a password for an IP address.
+      PublicOrigin: https://${REGISTRY_HOST:?set it in .env}:${HTTPS_PORT:-443}
+      ConnectionStrings__registrydb: Host=postgres;Database=registry;Username=registry;Password=${POSTGRES_PASSWORD:?set it in .env};GSS Encryption Mode=Disable
+      # Session content is files in the volume below, not in an object store.
+      ObjectStore__Provider: filesystem
+      ObjectStore__Root: /var/lib/protostar-registry/blobs
+      # The registry makes the keys it signs with here, on its first start. Without them everybody signs in again.
+      OpenIddict__KeysFolder: /var/lib/protostar-registry/keys
+    volumes:
+      - registry:/var/lib/protostar-registry
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  postgres:
+    image: postgres:18
+    environment:
+      # Used when the volume is new. Changing them later changes nothing in the database.
+      POSTGRES_USER: registry
+      POSTGRES_DB: registry
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes:
+      - postgres:/var/lib/postgresql
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "localhost", "-U", "registry", "-d", "registry"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 30s
+
+  caddy:
+    image: caddy:2.11.9
+    ports:
+      - ${HTTPS_PORT:-443}:${HTTPS_PORT:-443}
+      # Port 80 is for getting a certificate, and sends http to https.
+      - "80:80"
+    volumes:
+      - caddy:/data
+    depends_on:
+      registry:
+        condition: service_healthy
+    restart: unless-stopped
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+
+# Everything that has to be kept: registry (session content and keys), postgres, and caddy (certificates).
+volumes:
+  registry:
+  postgres:
+  caddy:
+
+configs:
+  caddyfile:
+    content: |
+      {
+        # A client that connects to an IP address does not say which name it wants.
+        default_sni ${REGISTRY_HOST}
+      }
+
+      https://${REGISTRY_HOST}:${HTTPS_PORT:-443} {
+        tls ${CERTIFICATE:-} {
+          # The key's fingerprint stays the same when the certificate is renewed.
+          reuse_private_keys
+        }
+        reverse_proxy registry:8080
+      }

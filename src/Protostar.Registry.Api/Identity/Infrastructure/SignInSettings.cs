@@ -5,8 +5,9 @@ namespace Protostar.Registry.Api.Identity;
 /// <para>
 /// With <c>SignIn__Providers</c> unset and <c>GitHub__ClientId</c> set, the registry offers GitHub and any GitHub account may join, as every
 /// release before it did. With both unset it offers the built-in sign-in, chosen by its address: a passkey where one can work (an https host
-/// name, <see cref="PasskeySite"/>), otherwise a password the registry makes (plain HTTP, an IP address, or no fixed address at all). So a
-/// registry never offers passkeys where they cannot work, and never a password where they can, unless its operator lists one.
+/// name, <see cref="PasskeySite"/>), otherwise a password the registry makes (plain HTTP, an IP address, or no fixed address at all). A name
+/// that only a private network knows gets both, because a browser refuses passkeys there until the machine trusts the certificate, which
+/// cannot be seen from here (ADR 0019).
 /// </para>
 /// <para>
 /// Once <c>SignIn__Providers</c> is set, joining with GitHub needs an invite unless <c>GitHub__Registration</c> says <c>open</c>. Joining with a
@@ -85,9 +86,12 @@ public sealed record SignInSettings(IReadOnlyList<string> Providers, IReadOnlyLi
                 return new SignInSettings([GitHub], missing, InviteOnly: registration == InviteRegistration);
 
             // Neither the setting nor a GitHub app: the built-in sign-in, which always needs an invite.
-            return PasskeySite.Where(configuration) is { } site
-                ? new SignInSettings([Passkey], [], InviteOnly: true, site)
-                : new SignInSettings([Password], [], InviteOnly: true);
+            return PasskeySite.Where(configuration) switch
+            {
+                null => new SignInSettings([Password], [], InviteOnly: true),
+                { IsPrivateName: true } site => new SignInSettings([Passkey, Password], [], InviteOnly: true, site),
+                { } site => new SignInSettings([Passkey], [], InviteOnly: true, site),
+            };
         }
 
         var listed = section.Value.Split(',', StringSplitOptions.TrimEntries).Select(name => name.ToLowerInvariant()).ToList();

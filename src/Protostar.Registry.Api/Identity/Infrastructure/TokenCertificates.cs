@@ -17,8 +17,9 @@ namespace Protostar.Registry.Api.Identity;
 /// <c>OpenIddict:EncryptionCertificate:Path</c> and <c>:Password</c>. Instead of <c>:Path</c>, a certificate
 /// may be given as <c>:Base64</c>, the PFX file's bytes in base64, for hosts with no volume to mount (AWS
 /// Lambda reads it from Secrets Manager, ADR 0015). Each certificate takes one or the other, never both.
-/// When neither certificate is set, Development uses OpenIddict's per-machine development certificates and
-/// every other environment refuses to start; there is no silent fallback to development keys. Configured
+/// When neither certificate is set, <c>OpenIddict:KeysFolder</c> names a folder where the registry keeps keys it makes
+/// itself (<see cref="TokenKeysFolder"/>). Without that either, Development uses OpenIddict's per-machine development
+/// certificates and every other environment refuses to start; there is no silent fallback to development keys. Configured
 /// certificates win in every environment.
 /// </para>
 /// <para>
@@ -30,24 +31,34 @@ public sealed record TokenCertificates(X509Certificate2 Signing, X509Certificate
     public const string SigningSection = "OpenIddict:SigningCertificate";
     public const string EncryptionSection = "OpenIddict:EncryptionCertificate";
 
+    /// <summary>Whether this start made the keys, in the folder <c>OpenIddict:KeysFolder</c> names.</summary>
+    public bool Made { get; init; }
+
     /// <summary>Loads both certificates, or returns <see langword="null"/> when Development should use the development certificates.</summary>
+    /// <param name="configuration">The registry's settings.</param>
+    /// <param name="environment">The environment it runs in.</param>
+    /// <param name="giveUpLostKeys">Whether to make new keys in an empty folder although that signs people out (<see cref="TokenKeysFolder.MakeCommand"/>).</param>
     /// <exception cref="InvalidOperationException">
-    /// Outside Development with no certificates configured, when only one is configured, or when a file is missing,
+    /// Outside Development with no certificates or folder configured, when only one is configured, or when a file is missing,
     /// unreadable, the wrong password, or has no private key. The message names the setting to fix.
     /// </exception>
-    public static TokenCertificates? Load(IConfiguration configuration, IHostEnvironment environment)
+    public static TokenCertificates? Load(IConfiguration configuration, IHostEnvironment environment, bool giveUpLostKeys = false)
     {
         var signing = configuration.GetSection(SigningSection);
         var encryption = configuration.GetSection(EncryptionSection);
 
         if (!IsConfigured(signing) && !IsConfigured(encryption))
         {
+            if (configuration[TokenKeysFolder.Setting] is { } folder && !string.IsNullOrWhiteSpace(folder))
+                return TokenKeysFolder.LoadOrMake(folder, () => !giveUpLostKeys && TokenKeysFolder.DatabaseHasAccounts(configuration));
+
             if (environment.IsDevelopment())
                 return null;
 
             throw new InvalidOperationException(
                 $"Token signing and encryption certificates are required in the {environment.EnvironmentName} environment, " +
-                "and none are configured. Set OpenIddict__SigningCertificate__Path and OpenIddict__EncryptionCertificate__Path " +
+                "and none are configured. Set OpenIddict__KeysFolder to a folder that is kept, and the registry makes them there. " +
+                "Or set OpenIddict__SigningCertificate__Path and OpenIddict__EncryptionCertificate__Path " +
                 "to two PFX files (with OpenIddict__SigningCertificate__Password and OpenIddict__EncryptionCertificate__Password), " +
                 "or give each PFX file in base64 as OpenIddict__SigningCertificate__Base64 and OpenIddict__EncryptionCertificate__Base64. " +
                 "scripts/generate-token-certificates.sh creates them; see docs/self-hosting/operations/token-keys.md. " +

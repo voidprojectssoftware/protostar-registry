@@ -20,6 +20,17 @@ string[] appHostArgs = apiPort == DefaultApiPort ? args :
 
 var builder = DistributedApplication.CreateBuilder(appHostArgs);
 
+// The Postgres that both this stack and a server's Compose file run.
+const string PostgresTag = "18";
+
+// `aspire publish` writes the Compose file for a registry on somebody's own server. Nothing below is part of that.
+if (builder.ExecutionContext.IsPublishMode)
+{
+    builder.AddComposeFile(PostgresTag);
+    builder.Build().Run();
+    return;
+}
+
 // GitHub OAuth app credentials. Defaults live in appsettings.json ("placeholder") so the stack
 // boots out of the box; real values come from user-secrets (Parameters:GitHubClientId/Secret) and
 // override them. Only the real values make the GitHub login leg work end to end.
@@ -27,7 +38,7 @@ var gitHubClientId = builder.AddParameter("GitHubClientId");
 var gitHubClientSecret = builder.AddParameter("GitHubClientSecret", secret: true);
 
 // Postgres with a persistent data volume so users survive container restarts in dev.
-var postgres = builder.AddPostgres("postgres").WithDataVolume().WithImageTag("18");
+var postgres = builder.AddPostgres("postgres").WithDataVolume().WithImageTag(PostgresTag);
 var registrydb = postgres.AddDatabase("registrydb");
 
 // S3-compatible object store for transcript content (gigabytes per user, far too much for database rows).

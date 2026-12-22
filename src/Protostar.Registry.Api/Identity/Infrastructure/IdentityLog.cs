@@ -8,6 +8,10 @@ internal static partial class IdentityLog
     [LoggerMessage(Level = LogLevel.Information, Message = "Fetching the client metadata document {ClientId} failed.")]
     public static partial void ClientMetadataDocumentNotFetched(this ILogger logger, Exception exception, Uri clientId);
 
+    /// <remarks>Without the folder's path, which is a local one.</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Made the registry's token keys, in the folder OpenIddict__KeysFolder names. Keep it: without them everybody signs in again.")]
+    public static partial void TokenKeysMade(this ILogger logger);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Sign-in offers {Providers}. Registration is open: any account these providers sign in may join.")]
     public static partial void SignInOffered(this ILogger logger, string providers);
 

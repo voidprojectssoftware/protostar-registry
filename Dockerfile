@@ -38,9 +38,11 @@ WORKDIR /app
 # so no volume is needed for them. The directory under the user's home is still made, owned by the app user, only so
 # a volume that older instructions mount there keeps working; nothing writes to it. The blob folder is made owned by
 # the app user too, for the filesystem object store (ObjectStore__Provider=filesystem, ADR 0013), so a volume mounted
-# there is writable. It is the only RUN in a target platform's stage, so it is the one step a cross-platform build runs under QEMU.
-RUN mkdir -p /home/app/.aspnet/DataProtection-Keys /var/lib/protostar-registry/blobs \
- && chown -R app:app /home/app/.aspnet /var/lib/protostar-registry
+# there is writable. So is the folder for the token keys the registry makes itself (OpenIddict__KeysFolder, ADR 0019), which only that
+# user can enter; a new volume takes its owner and mode. It is the only RUN in a target platform's stage, so it is the one step a cross-platform build runs under QEMU.
+RUN mkdir -p /home/app/.aspnet/DataProtection-Keys /var/lib/protostar-registry/blobs /var/lib/protostar-registry/keys \
+ && chown -R app:app /home/app/.aspnet /var/lib/protostar-registry \
+ && chmod 700 /var/lib/protostar-registry/keys
 
 COPY --from=build /app ./
 

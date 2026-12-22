@@ -13,7 +13,7 @@ Sizes are bytes. Unless an entry says otherwise, a value the registry cannot use
 
 ## Host
 
-- **`ASPNETCORE_ENVIRONMENT`**, default `Production` in the image<br/>Anything but `Development` requires the [token certificates](#token-certificates) and never offers the dev sign-in.
+- **`ASPNETCORE_ENVIRONMENT`**, default `Production` in the image<br/>Anything but `Development` requires the [token keys](#token-certificates) and never offers the dev sign-in.
 - **`ASPNETCORE_HTTP_PORTS`**, default `8080` in the image<br/>The plain HTTP port inside the container.
 - **`ASPNETCORE_HTTPS_PORTS`**, unset by default<br/>An HTTPS port inside the container, for a registry that serves HTTPS itself. Needs a certificate, below.
 - **`ASPNETCORE_Kestrel__Certificates__Default__Path`**, unset by default<br/>The PFX file with the HTTPS certificate.
@@ -75,9 +75,12 @@ When `SignIn__Providers` is unset:
 |---|---|---|
 | set | any | GitHub, open to any GitHub account unless `GitHub__Registration` is `invite` |
 | unset | `https` with a host name, or `localhost` | A passkey, by invite |
+| unset | `https` with a name only a private network knows | A passkey or a password the registry makes, by invite |
 | unset | an IP address, plain `http`, or none configured | A password the registry makes, by invite |
 
-The address is `PublicOrigin`, else `OpenIddict__Issuer`. With `GitHub__ClientId` set and its secret missing, the registry starts, nobody can
+The address is `PublicOrigin`, else `OpenIddict__Issuer`. A name only a private network knows has no dot, or ends in `.local`, `.internal`, `.home.arpa`, `.lan`,
+`.home`, `.localdomain`, `.intranet`, `.corp` or `.private`. No public authority certifies one, and a browser makes no passkey there until the machine trusts the
+certificate. With `GitHub__ClientId` set and its secret missing, the registry starts, nobody can
 sign in, and a warning in the log says so. When `SignIn__Providers` lists `github`, a missing id or secret stops startup, and
 so does `passkey` without an `https` host name. In `Development` with `SignIn__Providers` unset, the registry offers GitHub and the local dev user.
 
@@ -86,17 +89,22 @@ One line in the log at startup says what is offered and who may join. For what e
 
 ## Token certificates
 
-Two PFX files: one signs access and identity tokens, the other encrypts authorization codes and refresh tokens. Both are required outside `Development`.
+Two certificates: one signs access and identity tokens, the other encrypts authorization codes and refresh tokens. Outside `Development` the registry needs both. It
+makes them itself in a folder, or takes the two you give it. The two you give win over the folder.
 
-- **`OpenIddict__SigningCertificate__Path`**, required, or its `__Base64`<br/>The signing PFX file, such as `/token-certs/signing.pfx`.
+- **`OpenIddict__KeysFolder`**, unset by default<br/>A folder where the registry keeps the certificates it makes, as `current/signing.pfx` and `current/encryption.pfx`. The first start makes them. Only the registry's user can read them, and they have no password, so a copy of the folder is a copy of the keys. Keep it: without it everybody signs in again. The image makes `/var/lib/protostar-registry/keys` writable by its user.
+- **`OpenIddict__SigningCertificate__Path`**, required without a folder, or its `__Base64`<br/>The signing PFX file, such as `/token-certs/signing.pfx`.
 - **`OpenIddict__SigningCertificate__Password`**, unset by default<br/>Its password.
 - **`OpenIddict__SigningCertificate__Base64`**, unset by default<br/>The PFX file's bytes in base64, instead of `__Path`.
-- **`OpenIddict__EncryptionCertificate__Path`**, required, or its `__Base64`<br/>The encryption PFX file, such as `/token-certs/encryption.pfx`.
+- **`OpenIddict__EncryptionCertificate__Path`**, required without a folder, or its `__Base64`<br/>The encryption PFX file, such as `/token-certs/encryption.pfx`.
 - **`OpenIddict__EncryptionCertificate__Password`**, unset by default<br/>Its password.
 - **`OpenIddict__EncryptionCertificate__Base64`**, unset by default<br/>The PFX file's bytes in base64, instead of `__Path`.
 
 A missing file, a wrong password, a certificate without its private key, or both `__Path` and `__Base64` for one certificate stops
 startup. A base64 value is never written to a message or a log.
+
+With `OpenIddict__KeysFolder`, an empty folder beside a database that has accounts stops startup too, because new keys would sign everybody out: the volume is not mounted, or the
+keys are lost. Restore the folder from a backup. If there is none, the command `make-token-keys` makes new ones. Several instances that start together on one folder use one set.
 
 ## MCP and the clients that connect to it
 

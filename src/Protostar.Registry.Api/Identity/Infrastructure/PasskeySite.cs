@@ -17,7 +17,14 @@ namespace Protostar.Registry.Api.Identity;
 /// <param name="Origin">The origin a browser reports from the registry's pages, such as <c>https://registry.example.com</c>.</param>
 public sealed record PasskeySite(string RpId, string Origin)
 {
+    // Names no public authority certifies: reserved for private use, or what home routers and offices use without that.
+    private static readonly string[] PrivateSuffixes = [".local", ".internal", ".home.arpa", ".lan", ".home", ".localdomain", ".intranet", ".corp", ".private"];
+
     private const string Example = "such as https://registry.example.com";
+
+    /// <summary>Whether the name belongs to a private network, such as <c>registry.lan</c> or <c>homeserver</c>, so that no public authority certifies it. Not <c>localhost</c>.</summary>
+    public bool IsPrivateName =>
+        !IsLocalhost(RpId) && (!RpId.Contains('.') || PrivateSuffixes.Any(suffix => RpId.EndsWith(suffix, StringComparison.Ordinal)));
 
     /// <summary>The site the configuration names.</summary>
     /// <exception cref="InvalidOperationException">It names none, or one a passkey cannot belong to. The message names the setting.</exception>
@@ -45,11 +52,12 @@ public sealed record PasskeySite(string RpId, string Origin)
                 "Passkeys belong to that host name.");
         if (origin.HostNameType != UriHostNameType.Dns)
             return (null, $"SignIn__Providers lists passkey, but {setting} has an IP address, and a passkey cannot belong to one. Give the registry a host name, {Example}.");
-        var local = origin.IdnHost == "localhost" || origin.IdnHost.EndsWith(".localhost", StringComparison.Ordinal);
-        if (origin.Scheme != Uri.UriSchemeHttps && !local)
+        if (origin.Scheme != Uri.UriSchemeHttps && !IsLocalhost(origin.IdnHost))
             return (null, $"SignIn__Providers lists passkey, which needs https, but {setting} is {origin.Scheme}. Use https, {Example}.");
 
         var host = origin.IdnHost.ToLowerInvariant();
         return (new PasskeySite(host, $"{origin.Scheme}://{host}{(origin.IsDefaultPort ? "" : $":{origin.Port}")}"), null);
     }
+
+    private static bool IsLocalhost(string host) => host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal);
 }
