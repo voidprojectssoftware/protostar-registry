@@ -1,0 +1,6 @@
+.terraform/
+terraform.tfvars
+*.tfstate
+*.tfstate.*
+# The example's lock file is kept, so everybody gets the same provider. The module's is made by its tests.
+module/.terraform.lock.hcl

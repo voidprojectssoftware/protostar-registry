@@ -63,6 +63,7 @@ complete path with commands to paste:
 | Try it on my machine, nothing else | [Try it on your machine](docs/self-hosting/try-it-locally.md) |
 | My own server on my home network | [A server on your home network](docs/self-hosting/home-server.md) |
 | Reachable from anywhere (public hostname, TLS, reverse proxy) | [Reachable from anywhere](docs/self-hosting/public-server.md) |
+| For my company, in its AWS account | [A registry in your own AWS account](deploy/aws/README.md) |
 | Develop on the registry | [Develop on the registry](docs/self-hosting/develop.md) |
 
 Then [Upgrade, back up and restore](docs/self-hosting/maintain.md). Every registry outside development needs a
