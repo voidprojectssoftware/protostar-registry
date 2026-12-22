@@ -297,7 +297,7 @@ builder.Services.AddScoped<TelemetryRelayService>();
 builder.Services.AddHostedService<TelemetryRelayForwarder>();
 
 // Upload limits (registry#254): the largest request bodies the upload routes take, served in /v1/meta's limits. Today's bounds by
-// default; a deployment behind a smaller front door (AWS Lambda) lowers them (docs/deploy/production.md).
+// default; a deployment behind a smaller front door (AWS Lambda) lowers them (docs/reference/settings.md).
 builder.Services.AddOptions<UploadLimitOptions>()
     .Bind(builder.Configuration.GetSection(UploadLimitOptions.Section))
     .Validate(o => o.Problem() is null, "UploadLimits: every limit must be positive, and TranscriptChunkBytes at most 16 MiB.")
@@ -484,7 +484,7 @@ app.UseUploadLimits();
 // database-free test host. It runs
 // before app.Run starts the hosted services (the client seeders, the orphan sweep), so they always see the
 // current schema. EF Core takes a database lock for the duration, so two instances starting together do not
-// both migrate; the registry runs as one instance anyway (docs/deploy/production.md). A database a newer build
+// both migrate; the registry runs as one instance anyway (docs/explanation/keeping-data-safe.md). A database a newer build
 // migrated is refused, untouched, with a non-zero exit (SchemaMigration). With Startup:Checks=first-use, StartupGate
 // runs this and the next check instead, before the first connection and the first call to the store.
 if (!checksOnFirstUse && !app.Environment.IsEnvironment("Testing") && !await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))

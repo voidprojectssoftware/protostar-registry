@@ -12,7 +12,7 @@ namespace Protostar.Registry.Api.Infrastructure;
 /// <para>
 /// Each defaults to the bound the registry always had, so a registry that sets none behaves as before. A deployment behind a
 /// smaller front door lowers them: AWS Lambda takes at most 6 MB a buffered request, and a binary body arrives base64-encoded,
-/// so about 4.5 MB of raw bytes fit (ADR 0015, <c>docs/deploy/production.md</c>). The served ones are advertised in
+/// so about 4.5 MB of raw bytes fit (ADR 0015, <c>docs/explanation/lambda-settings.md</c>). The served ones are advertised in
 /// <c>/v1/meta</c>'s <c>limits</c>, so a client sizes its requests to fit.
 /// </para>
 /// <para>

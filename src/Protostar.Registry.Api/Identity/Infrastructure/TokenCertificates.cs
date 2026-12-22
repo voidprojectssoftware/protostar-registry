@@ -50,7 +50,7 @@ public sealed record TokenCertificates(X509Certificate2 Signing, X509Certificate
                 "and none are configured. Set OpenIddict__SigningCertificate__Path and OpenIddict__EncryptionCertificate__Path " +
                 "to two PFX files (with OpenIddict__SigningCertificate__Password and OpenIddict__EncryptionCertificate__Password), " +
                 "or give each PFX file in base64 as OpenIddict__SigningCertificate__Base64 and OpenIddict__EncryptionCertificate__Base64. " +
-                "scripts/generate-token-certificates.sh creates them; see docs/deploy/production.md. " +
+                "scripts/generate-token-certificates.sh creates them; see docs/self-hosting/operations/token-keys.md. " +
                 "The development certificates are used only in Development.");
         }
 
