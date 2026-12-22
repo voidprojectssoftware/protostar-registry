@@ -21,9 +21,9 @@ user so their synced skills are tagged to them.
 - **.NET Aspire** orchestrates local dev (`src/Protostar.Registry.AppHost`): it brings up
   Postgres and the API together with a dashboard, OpenTelemetry, health checks, and
   resilience defaults (`src/Protostar.Registry.ServiceDefaults`).
-- **Auth = OpenIddict, federated to GitHub.** OpenIddict is the registry's own OAuth2/OIDC
+- **Auth = OpenIddict.** OpenIddict is the registry's own OAuth2/OIDC
   authorization server: it owns the `User` records and mints the tokens the CLI stores.
-  The actual login step is delegated to GitHub, so the registry never handles passwords.
+  People sign in with a passkey, a password the registry makes, or GitHub ([why](docs/explanation/sign-in.md)).
   The CLI authenticates with the Authorization Code flow + PKCE over a loopback redirect
   (RFC 8252).
 
@@ -31,7 +31,7 @@ user so their synced skills are tagged to them.
 
 | Endpoint | Purpose |
 |---|---|
-| `/connect/authorize` | OAuth2 authorization (challenges GitHub if the user isn't signed in) |
+| `/connect/authorize` | OAuth2 authorization (sends the user to sign in if they are not) |
 | `/connect/token` | Exchange an authorization code (or refresh token) for tokens |
 | `/connect/userinfo` | The identified user behind an access token |
 | `/connect/logout` | End the session |
@@ -51,27 +51,23 @@ with an upgrade hint on mismatch. A breaking wire change bumps the API major (a 
 group); the registry supports the current and previous major during a transition window.
 Within a major, `/v1/meta` also lists `capabilities`, names for the features this build serves, so a newer
 CLI can ask for a registry upgrade instead of failing on a 404 (see
-[docs/api/capabilities.md](docs/api/capabilities.md)).
+[docs/reference/capabilities.md](docs/reference/capabilities.md)).
 
 ## Run your own registry
 
-**[docs/self-hosting](docs/self-hosting/index.md)** starts with "pick your situation" and gives each a short,
-complete path with commands to paste:
-
-| Situation | Guide |
+| I want to... | Go to |
 |---|---|
-| Try it on my machine, nothing else | [Try it on your machine](docs/self-hosting/try-it-locally.md) |
-| My own server on my home network | [A server on your home network](docs/self-hosting/home-server.md) |
-| Reachable from anywhere (public hostname, TLS, reverse proxy) | [Reachable from anywhere](docs/self-hosting/public-server.md) |
-| Develop on the registry | [Develop on the registry](docs/self-hosting/develop.md) |
-
-Then [Upgrade, back up and restore](docs/self-hosting/maintain.md). Every registry outside development needs a
-GitHub OAuth app for sign-in; the guide says which callback URL each path uses.
+| Try it on my own computer | [Your first registry](docs/try-it-locally.md) |
+| Run one I keep | [Choose how to run it](docs/self-hosting/index.md) |
+| Upgrade mine | [How to upgrade a registry](docs/self-hosting/maintain.md) |
+| Know what a setting does | [Settings](docs/reference/settings.md) |
+| Know what is stored, and who can read it | [What is stored, and who can read it](docs/explanation/what-is-stored.md) |
+| Change its code | [Develop on the registry](docs/self-hosting/develop.md) |
 
 ## Local development
 
-For the full setup — the GitHub OAuth app, running under Aspire, and signing in with the CLI — see
-**[docs/getting-started.md](docs/getting-started.md)**. The short version:
+[Develop on the registry](docs/self-hosting/develop.md) starts it with a sign-in that needs nothing, and
+[docs/process/getting-started.md](docs/process/getting-started.md) adds GitHub sign-in and the database tools. The short version:
 
 Requires the .NET 10 SDK and a container runtime (Docker/Podman) for Postgres.
 
@@ -114,7 +110,7 @@ Same model as the CLI repo, but the artifact is a **container image** rather tha
   ignores it and the channels never collide.
 
 To run the image (environment variables, keys, reverse proxy, a reference Compose file), see
-**[docs/deploy/production.md](docs/deploy/production.md)**.
+[Choose how to run it](docs/self-hosting/index.md).
 
 While pre-1.0, `bump-minor-pre-major` keeps breaking changes in the `0.x` range; cutting
 `1.0.0` will be a deliberate choice.

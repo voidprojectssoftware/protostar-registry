@@ -1,12 +1,14 @@
 ---
-sidebar_position: 6
-title: Run it in a container
+sidebar_position: 2
+title: How to give an agent in a container your setup
+sidebar_label: In a container or CI job
+slug: /self-hosting/containers
 ---
 
-# Run it in a container
+# How to give an agent in a container your setup
 
-Give an agent in a container your skills, agents and memory. The container has no browser to sign in with, so it
-uses an **access token** you create once on a machine that is already signed in.
+Bring your skills, agents and memory into a container or a CI job. It has no browser to sign in with, so it
+uses an **access token** that you make once on a machine that is signed in.
 
 You need a registry that lists `access-tokens` at `/v1/meta`, and the `protostar` CLI signed in to it.
 
@@ -39,7 +41,7 @@ Add Claude Code to the image too. It does not have to run first: protostar 0.5.0
 set to the folder to use, and creates that folder. With neither, and no `~/.claude`, `protostar sync` exits `1` and says
 what to do. Versions before 0.5.0 bring nothing and still exit `0`: add `mkdir -p /root/.claude` to the image for those.
 
-Never put the token in the image: anyone who can pull the image could read it.
+Never put the token in the image: anyone who can pull the image could read it. Whoever has the token can read [everything its owner has stored](../explanation/what-is-stored.md).
 
 ## 3. Run it
 
@@ -61,7 +63,7 @@ protostar sync
 That installs your skills and agents, and the memory of the project you are in. Run `protostar sync` again after the
 work to send changes back. To have them sent as the agent works, run `protostar install-hooks` first.
 
-**A registry with a certificate you made** ([home server](./home-server.md)): the container has to trust it too. Put
+**A registry with a certificate you made** ([home server](../self-hosting/home-server.md)): the container has to trust it too. Put
 `protostar-registry.crt` in a folder of its own, and add:
 
 ```bash
