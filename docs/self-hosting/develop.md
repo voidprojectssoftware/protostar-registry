@@ -76,6 +76,39 @@ spans and the API's `POST /v1/skills/`, `SkillPushService.Push` and database spa
 - Leave the variables out of shells where you do not want the CLI to send: the CLI sends whenever
   `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
+## See the documentation as you write it
+
+The AppHost also serves this documentation site, with the pages in your checkout's `docs/` read in place. Save a
+Markdown file and the page in the browser changes; nothing needs a restart. In a git worktree you see that
+worktree's pages.
+
+The site is its own repository and needs **Node.js 20 or newer**. Clone it beside this one, then start the AppHost:
+
+```bash
+git clone https://github.com/voidprojectssoftware/protostar-docs.git ../protostar-docs
+dotnet run --project src/Protostar.Registry.AppHost
+```
+
+The first start installs the site's packages, so it takes longer. When the site is ready, the AppHost prints its
+addresses:
+
+```text
+  Documentation: http://localhost:7480/registry   (from another machine: http://192.168.1.20:7480/registry)
+```
+
+The dashboard has the same links on the `docs` resource, and its console log shows a page that does not compile.
+
+- **The CLI's pages** come from a `protostar-cli` checkout beside `protostar-docs`, live too. Without one they are
+  fetched from GitHub when the site starts.
+- **A checkout somewhere else:** set `PROTOSTAR_DOCS_DIR` to the path of your `protostar-docs`.
+- **A second stack** (`PROTOSTAR_API_PORT`) serves its own docs on a free port, which it prints. Both can use the same
+  `protostar-docs` checkout.
+- **Other machines on your network can open the site.** The API and the dashboard stay on this machine only.
+- **Without the checkout or Node.js** everything else starts as usual, and the AppHost prints how to get the docs.
+
+The live site keeps running past a broken link. Before you open a pull request, run `npm run build` in `protostar-docs`,
+which fails on one. It reads the `protostar-registry` and `protostar-cli` checkouts beside it, not a worktree.
+
 ## Tests
 
 ```bash

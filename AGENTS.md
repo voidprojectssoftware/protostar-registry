@@ -12,7 +12,7 @@ via EF Core, with OpenIddict (federated to GitHub) as its OAuth2/OIDC server, or
 Aspire.
 
 - `src/Protostar.Registry.Api/` — the API.
-- `src/Protostar.Registry.AppHost/` — Aspire orchestrator (Postgres + the API).
+- `src/Protostar.Registry.AppHost/` — Aspire orchestrator (Postgres + the API, and the documentation site when a protostar-docs checkout is beside this one).
 - `src/Protostar.Registry.ServiceDefaults/` — shared Aspire OTel / health / resilience defaults.
 - `test/Protostar.Registry.Tests/` — unit tests asserting domain behavior in isolation (value objects, policies, aggregate behavior); no host, no database.
 - `test/Protostar.Registry.Acceptance/` — BDD acceptance scenarios (Reqnroll) against the real API over a real Postgres and object store in Docker.
