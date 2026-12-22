@@ -12,6 +12,10 @@ Feature: The registry makes its own token keys and never replaces them by itself
     When it restarts on the same folder of token keys
     Then alice's token from before still works
 
+  Scenario: A database that does not exist yet is a new registry's
+    When a registry that keeps its token keys in a new folder starts on a database that does not exist
+    Then it has made its token keys and the database
+
   Scenario: Two instances that start together use one set of keys
     Given a registry that keeps its token keys in a new folder
     And alice has signed in to it

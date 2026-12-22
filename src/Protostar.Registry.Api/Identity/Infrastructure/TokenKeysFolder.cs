@@ -54,7 +54,7 @@ public static class TokenKeysFolder
         return new TokenCertificates(Load(Path.Combine(current, SigningFile)), Load(Path.Combine(current, EncryptionFile))) { Made = made };
     }
 
-    /// <summary>Whether the registry's database has any account. A database without the registry's tables has none.</summary>
+    /// <summary>Whether the registry's database has any account. A database without the registry's tables has none, and neither has one that does not exist yet.</summary>
     /// <exception cref="InvalidOperationException">The database cannot be asked, so it is not known whether new keys would sign people out.</exception>
     public static bool DatabaseHasAccounts(IConfiguration configuration)
     {
@@ -64,6 +64,11 @@ public static class TokenKeysFolder
             var settings = new NpgsqlConnectionStringBuilder(configuration.GetConnectionString("registrydb")) { Pooling = false };
             using var context = new RegistryDbContext(new DbContextOptionsBuilder<RegistryDbContext>().UseNpgsql(settings.ConnectionString).Options);
             return context.Database.SqlQuery<bool>($"""SELECT to_regclass('"Users"') IS NOT NULL AS "Value" """).Single() && context.Users.Any();
+        }
+        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.InvalidCatalogName)
+        {
+            // The database itself does not exist yet, for example because Postgres was stopped in its own first start. The migrations make it.
+            return false;
         }
         catch (Exception e) when (e is NpgsqlException or ArgumentException or InvalidOperationException)
         {

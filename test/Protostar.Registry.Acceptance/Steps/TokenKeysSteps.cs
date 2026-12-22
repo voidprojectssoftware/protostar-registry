@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using Npgsql;
 using Protostar.Registry.Acceptance.Support;
 using Protostar.Registry.Api.Identity;
 using Reqnroll;
@@ -26,6 +27,29 @@ public sealed class TokenKeysSteps : IDisposable
 
     [Given("a registry that keeps its token keys in a new folder")]
     public Task GivenARegistry() => _scenario.StartAsync(settings: On(Kept));
+
+    [When("a registry that keeps its token keys in a new folder starts on a database that does not exist")]
+    public async Task WhenItStartsWithoutADatabase()
+    {
+        // As after a Postgres container that was stopped in its first start, before it made the database it was asked for.
+        await _scenario.CreateDatabaseAsync();
+        await using (var admin = new NpgsqlConnection(RegistryInfrastructure.AdminConnectionString))
+        {
+            await admin.OpenAsync();
+            await using var drop = new NpgsqlCommand($"DROP DATABASE \"{_scenario.Database}\" WITH (FORCE)", admin);
+            await drop.ExecuteNonQueryAsync();
+        }
+
+        var ran = await _scenario.RunCommandAsync("migrate", On(Kept));
+        Assert.True(ran.ExitCode == 0, ran.Output);
+    }
+
+    [Then("it has made its token keys and the database")]
+    public async Task ThenItMadeBoth()
+    {
+        Assert.True(File.Exists(Path.Combine(Kept, "current", "signing.pfx")));
+        Assert.Equal("0", Assert.Single(await _scenario.QueryAsync("""SELECT count(*)::text FROM "Users" """))[0]);
+    }
 
     [Given("alice has signed in to it")]
     public async Task GivenAliceHasSignedIn() => _token = await _scenario.IssueTokenAsync("alice", "protostar-cli", "openid profile registry");
