@@ -33,6 +33,25 @@ Feature: The registry builds its schema on an empty database
       And the registry logged no errors while starting
       And the registry reports itself healthy
 
+  Rule: copies of the registry that start together migrate once, and all of them serve (registry#317)
+
+    A deployment of several copies (two tasks of a service, Kubernetes replicas) starts them at the same moment. One
+    migrates; the others wait for it, find nothing left to apply, and start. Only one copy applies each migration.
+
+    Scenario: Four registries started together on an empty database all start
+      Given an empty database
+      When 4 registries start against it together
+      Then every one of them started
+      And every migration the registry ships is applied, by exactly one of them
+      And none of them logged an error while starting
+
+    Scenario: Four registries started together on a database behind this build all start
+      Given a database migrated only to this build's first migration
+      When 4 registries start against it together
+      Then every one of them started
+      And every migration after the first is applied, by exactly one of them
+      And none of them logged an error while starting
+
   Rule: Database:Migrate chooses whether the registry migrates on start (registry#141)
 
     apply (the default) migrates as above. validate starts only when nothing is pending, for a deployment that
