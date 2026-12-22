@@ -53,6 +53,9 @@ Applies pending migrations, also when there are none, and exits with 0. `--scrip
 up to date to standard output, from the last migration it has. The script checks for each migration first, so running it twice is safe. Log lines
 go to standard error. Exits with 1 on a database a newer release migrated.
 
+Without `--script` it holds the same lock as a registry starting with `Database__Migrate=apply`, so it waits for one that is migrating, and one that
+starts meanwhile waits for it.
+
 ### create-invite
 
 ```

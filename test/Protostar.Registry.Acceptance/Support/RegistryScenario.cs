@@ -200,7 +200,8 @@ public sealed class RegistryScenario
     /// <summary>Starts <paramref name="count"/> registries over this scenario's database and object store at the same moment, as a deployment of several copies does.</summary>
     /// <remarks>
     /// Each host is built first, then all of them are released together to run Program, which prepares the schema before it
-    /// serves. A start that throws is returned, not thrown, so a scenario can say which copies failed and why.
+    /// serves. A start that throws is returned, not thrown, so a scenario can say which copies failed and why. The bucket is made
+    /// first (<see cref="ScenarioObjectStore.CreateBucketAsync"/>), as these scenarios are about the database.
     /// </remarks>
     /// <param name="count">How many registries to start.</param>
     /// <param name="settings">Settings to add or override on every one of them; <c>null</c> for none.</param>
@@ -209,6 +210,7 @@ public sealed class RegistryScenario
     {
         if (!_databaseCreated)
             await CreateDatabaseAsync();
+        await _objectStore.CreateBucketAsync();
         _settings = settings ?? new Dictionary<string, string>();
         var factories = Enumerable.Range(0, count).Select(_ => new RegistryFactory(Database, _objectStore, null, settings)).ToList();
         _together.AddRange(factories);

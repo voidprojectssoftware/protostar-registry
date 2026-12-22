@@ -45,7 +45,10 @@ Paths are under `src/Protostar.Registry.Api/` unless they say otherwise.
 | Compaction dedupe map | `Sessions/Application/TranscriptCompactor.cs:266` | Off with compaction (above). |
 
 No lock in the code assumes one instance for correctness: the orphan sweep is safe to overlap (ADR 0013), migrations take
-EF Core's lock, and the write paths rely on Postgres constraints.
+a lock in the database, and the write paths rely on Postgres constraints. *Corrected 2026-12-22 (registry#317):* this said
+EF Core's lock. On Postgres that lock ends with each migration's commit, so copies starting together both migrated and one
+crashed on "already exists". The registry now holds its own advisory lock (`pg_advisory_xact_lock`, in a transaction on a
+connection of its own) from the newer-schema check until the last migration has committed (`Infrastructure/MigrationLock.cs`).
 
 ### Keys
 
@@ -62,8 +65,9 @@ EF Core's lock, and the write paths rely on Postgres constraints.
 
 ### Startup work
 
-- Schema step before serving (`Program.cs:386`), default `apply`. With many instances starting together it is safe (EF
-  Core's lock) but slow, and a cold start must never run a migration. Lambda runs `Database:Migrate=validate`; the
+- Schema step before serving (`Program.cs:386`), default `apply`. With many instances starting together it is safe (the
+  registry's migration lock; EF Core's, as first written here, was not: registry#317) but slow, and a cold start must never
+  run a migration. Lambda runs `Database:Migrate=validate`; the
   deploy runs `migrate` once, before the new image takes traffic.
 - `ObjectStoreFolderCheck` (`Program.cs:391`) does nothing for `s3`. *Update (registry#274):* it is now
   `ObjectStoreOwnership` and checks the bucket too, with one small `GetObject` on a cold start (ADR 0016).

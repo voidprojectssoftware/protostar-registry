@@ -80,7 +80,7 @@ public static class SchemaMigration
         if (mode == MigrationMode.Apply)
         {
             // The check and the migration under one lock, so a copy that waited sees what the one before it did (MigrationLock).
-            await using var migrationLock = await MigrationLock.AcquireAsync(database, logger, cancellationToken);
+            await using var migrationLock = await MigrationLock.AcquireAsync(scope, logger, cancellationToken);
             if (!await RefuseNewerSchemaAsync(database, logger, cancellationToken))
                 return false;
             await database.MigrateAsync(cancellationToken);
@@ -129,7 +129,7 @@ public static class SchemaMigration
         await using var scope = services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<RegistryDbContext>().Database;
         var logger = Logger(scope.ServiceProvider);
-        await using var migrationLock = await MigrationLock.AcquireAsync(database, logger, cancellationToken);
+        await using var migrationLock = await MigrationLock.AcquireAsync(scope.ServiceProvider, logger, cancellationToken);
         if (!await RefuseNewerSchemaAsync(database, logger, cancellationToken))
             return 1;
 
