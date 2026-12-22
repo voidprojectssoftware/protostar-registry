@@ -37,4 +37,35 @@ public sealed class UserTests
         Assert.Throws<InvalidOperationException>(() => user.RefreshFromGitHub(Alice with { Id = "1" }));
         Assert.Equal("alice", user.Login);
     }
+
+    [Fact]
+    public void An_administrator_stops_being_one_while_another_is_left()
+    {
+        var user = User.FromGitHub(Alice, DateTimeOffset.UtcNow);
+        user.MakeAdministrator();
+
+        Assert.True(user.RemoveAdministrator(administrators: 2));
+        Assert.False(user.IsAdministrator);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public void The_last_administrator_stays_one(int administrators)
+    {
+        var user = User.FromGitHub(Alice, DateTimeOffset.UtcNow);
+        user.MakeAdministrator();
+
+        Assert.False(user.RemoveAdministrator(administrators));
+        Assert.True(user.IsAdministrator);
+    }
+
+    [Fact]
+    public void Removing_administering_from_an_account_that_has_none_changes_nothing_and_is_done()
+    {
+        var user = User.FromGitHub(Alice, DateTimeOffset.UtcNow);
+
+        Assert.True(user.RemoveAdministrator(administrators: 1));
+        Assert.False(user.IsAdministrator);
+    }
 }

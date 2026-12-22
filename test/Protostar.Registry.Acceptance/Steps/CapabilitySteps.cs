@@ -100,6 +100,7 @@ public sealed class CapabilitySteps
             ["name-lookup-project-rule"] = UseNameLookupProjectRuleAsync,
             ["secret-patterns"] = UseSecretPatternsAsync,
             ["memory-written-at"] = UseMemoryWrittenAtAsync,
+            ["administration"] = UseAdministrationAsync,
             ["otlp-relay"] = UseOtlpRelayAsync,
             ["userinfo-administrator"] = UseUserInfoAdministratorAsync,
         };
@@ -923,6 +924,17 @@ public sealed class CapabilitySteps
 
     // An MCP client with no token signs in with the browser as protostar-mcp and reads a session; its token is for /mcp only.
     // The registry offers sign-in by metadata document, and a signed-in user can list approved clients (none yet) and open the page.
+    // Who am I answers any sign-in; administering refuses one without registry:admin, saying which scope to ask for.
+    private static async Task UseAdministrationAsync(RegistryUser user)
+    {
+        Assert.False((await user.GetJsonAsync("/v1/account"))["isAdministrator"]!.GetValue<bool>());
+        var refused = await user.Http.GetAsync("/v1/invites");
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Contains("scope=\"registry:admin\"", refused.Headers.WwwAuthenticate.ToString());
+        Assert.Equal("https://protostar.dev/problems/admin-scope-required",
+            (await refused.Content.ReadFromJsonAsync<JsonObject>())!["type"]!.GetValue<string>());
+    }
+
     private async Task UseClientConsentsAsync(RegistryUser user)
     {
         using var anonymous = _scenario.CreateAnonymousClient();

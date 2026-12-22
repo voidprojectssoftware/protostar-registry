@@ -85,6 +85,7 @@ Feature: The registry says which features it serves
       | name-lookup-project-rule |
       | secret-patterns          |
       | memory-written-at        |
+      | administration           |
       | otlp-relay               |
       | userinfo-administrator   |
     And every capability the meta lists has a check of its feature
@@ -166,5 +167,6 @@ Feature: The registry says which features it serves
       | name-lookup-project-rule |
       | secret-patterns          |
       | memory-written-at        |
+      | administration           |
       | otlp-relay               |
       | userinfo-administrator   |

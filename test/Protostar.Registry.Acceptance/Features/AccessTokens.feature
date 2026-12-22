@@ -26,7 +26,8 @@ Feature: A container signs in with an access token
     And alice creating a token named "../up" for 1 days is refused with 400
 
   # The classification of every endpoint the registry maps. A new endpoint fails this scenario until it is added here:
-  # read (changes nothing, read-only tokens may call it), write, signed-in (no access token may), or public (no
+  # read (changes nothing, read-only tokens may call it), write, signed-in (no access token may), admin (only a signed-in client with
+  # registry:admin, from an administrator's account: Administration.feature), or public (no
   # credential is looked at, or the OAuth protocol's own). /mcp is "tools": every access token is let in, and each tool it
   # serves is classified read or write in McpEndpoint.feature, where a read-only token is refused every write tool.
   Scenario: A read-only token is refused by every endpoint that is not marked as readable
@@ -40,6 +41,14 @@ Feature: A container signs in with an access token
       | GET    | /v1/client-consents                          | signed-in |
       | DELETE | /v1/client-consents/{id}                     | signed-in |
       | GET    | /v1/access-tokens/current                    | read      |
+      | GET    | /v1/account                                  | read      |
+      | GET    | /v1/accounts                                 | admin     |
+      | PUT    | /v1/accounts/{id:guid}/administrator         | admin     |
+      | DELETE | /v1/accounts/{id:guid}/administrator         | admin     |
+      | POST   | /v1/accounts/{id:guid}/recovery-link         | admin     |
+      | GET    | /v1/invites                                  | admin     |
+      | POST   | /v1/invites                                  | admin     |
+      | DELETE | /v1/invites/{id:guid}                        | admin     |
       | GET    | /v1/agents                                   | read      |
       | POST   | /v1/agents                                   | write     |
       | DELETE | /v1/agents/{name}                            | write     |
@@ -179,6 +188,8 @@ Feature: A container signs in with an access token
     And alice's token "ci" is let in by every "write" endpoint
     And alice's token "ci" is refused as a token by every "signed-in" endpoint
     And alice's token "viewer" is refused by every "signed-in" endpoint
+    And alice's token "ci" is refused as a token by every "admin" endpoint
+    And alice's token "viewer" is refused by every "admin" endpoint
 
   Scenario: The sign-in endpoints do not take an access token
     Given alice has created the access token "ci"
