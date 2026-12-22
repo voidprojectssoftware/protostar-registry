@@ -61,7 +61,7 @@ public sealed class TelemetrySteps
 
     private static Dictionary<string, string> ExportingSettings() => new()
     {
-        // The standard variables, as a deployment sets them (docs/deploy/production.md), here through configuration.
+        // The standard variables, as a deployment sets them (docs/reference/settings.md), here through configuration.
         ["OTEL_EXPORTER_OTLP_ENDPOINT"] = RegistryInfrastructure.CollectorUrl,
         ["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf",
         // With an instance id of the host's own, so the scenario reads only the spans this host exported (CollectedTelemetry).
@@ -221,7 +221,7 @@ public sealed class TelemetrySteps
         Assert.All(collected.Trace(Caller.TraceId), s =>
         {
             Assert.Equal(service, s.Resource.GetValueOrDefault("service.name"));
-            // From OTEL_RESOURCE_ATTRIBUTES, as docs/deploy/production.md sets it.
+            // From OTEL_RESOURCE_ATTRIBUTES, as docs/reference/settings.md sets it.
             Assert.Equal(environment, s.Resource.GetValueOrDefault("deployment.environment.name"));
         });
     }

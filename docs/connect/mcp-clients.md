@@ -1,9 +1,11 @@
 ---
-sidebar_position: 7
-title: Connect an MCP client
+sidebar_position: 1
+title: How to connect Claude or another MCP client
+sidebar_label: Claude and other MCP clients
+slug: /self-hosting/mcp-clients
 ---
 
-# Connect an MCP client
+# How to connect Claude or another MCP client
 
 The registry serves MCP at `/mcp`, so an agent can search and read your sessions, memory and agents without the
 `protostar` CLI on its machine. Claude Code connects to it in one of two ways:
@@ -74,7 +76,7 @@ No sign-in follows: the header is the credential. A read-only token is refused e
 ## claude.ai, and other clients the registry did not create
 
 claude.ai (on the web, Desktop and mobile) can add your registry as a **custom connector**. You need a registry that lists
-`client-consents` at `/v1/meta`, reachable from the public internet on port 443 ([Reachable from anywhere](./public-server.md)):
+`client-consents` at `/v1/meta`, reachable from the public internet on port 443 ([How to run a registry on a public address](../self-hosting/public-server.md)):
 claude.ai signs in from Anthropic's servers.
 
 1. In claude.ai, open **Customize**, then **Connectors**, **Add**, **Add custom connector**, and enter `https://REGISTRY/mcp`.
@@ -110,6 +112,6 @@ clients you did not create, set `ClientMetadataDocuments__Enabled=false`.
 | `invalid_target` in the browser | The client asked for a token for another address | Check the URL you added ends in `/mcp` and is the registry's own address |
 | `401` with `invalid_token` | A token from `protostar auth login`, or one for another registry | Sign in with `--client-id protostar-mcp` as above, or use an access token |
 | `403` with `insufficient_scope` | A read-only sign-in called a tool that writes | Sign in with the `registry` scope as above |
-| `403` with `foreign-origin` | A browser page on another site called `/mcp` | Add its origin to `Mcp__AllowedOrigins` if you mean to allow it |
+| `403` with `foreign-origin` | A browser page on another site called `/mcp` | If you mean to allow it, set `Mcp__AllowedOrigins__0` to its origin, such as `https://app.example.com`, and `__1` for a second |
 | `invalid_client` in the browser | The client's metadata document could not be fetched or is not valid; the page says why | Check the registry can reach the client's address on the internet |
 | `Start again` after Approve | The consent page came from an earlier sign-in, or another browser | Start the connection again from the client |

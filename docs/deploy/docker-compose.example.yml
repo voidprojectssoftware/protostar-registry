@@ -1,6 +1,6 @@
 # Reference deployment of the protostar registry: the API image, Postgres 18 and RustFS 1.0.5 (the same
 # versions the Aspire AppHost runs). Adapt it; do not run it unread. Every variable is described in
-# docs/deploy/production.md.
+# docs/reference/settings.md.
 #
 # It expects, next to it:
 #   .env           the ${...} values below (compose reads it automatically; keep it out of git)
@@ -40,7 +40,7 @@ services:
       OpenIddict__EncryptionCertificate__Password: ${TOKEN_ENCRYPTION_PASSWORD:?set TOKEN_ENCRYPTION_PASSWORD}
       ForwardedHeaders__KnownProxies: ${KNOWN_PROXIES:-}
       ForwardedHeaders__KnownNetworks: ${KNOWN_NETWORKS:-}
-      # Telemetry (production.md, "Telemetry"): unset OTEL_EXPORTER_OTLP_ENDPOINT sends nothing. For a collector on
+      # Telemetry (docs/reference/settings.md, "Telemetry"): unset OTEL_EXPORTER_OTLP_ENDPOINT sends nothing. For a collector on
       # port 4318, set OTEL_ENDPOINT in .env. OTEL_LOGS_EXPORTER=none when an agent already ships `docker logs`;
       # OTEL_METRICS_EXPORTER=none for a collector that takes traces only (Tempo's own receiver).
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_ENDPOINT:-}

@@ -1,0 +1,45 @@
+---
+sidebar_position: 2
+title: How to invite people
+sidebar_label: Invite people
+---
+
+# How to invite people
+
+An invite is a link that makes one account, once. You need one for the first person on a new registry, and then for everybody else.
+
+## Make the first administrator
+
+On a new registry, run this on the server, in your own terminal:
+
+```bash
+docker exec protostar-registry dotnet Protostar.Registry.Api.dll create-invite --admin
+```
+
+Open the link it prints and make your account. The link works for 24 hours.
+
+- **If it prints a code and no link,** the registry has no `PublicOrigin`. Paste the code at `/join` on your registry, or add `--url https://registry.example.com`.
+- **If you want the link in a script,** `link=$(docker exec ... create-invite)` works: only the link goes to standard output. Do not do this in a CI job, whose log others can read.
+
+If people have accounts already, make one of them an administrator, by name or account id:
+
+```bash
+docker exec protostar-registry dotnet Protostar.Registry.Api.dll make-admin octocat
+```
+
+If two accounts have that name, it changes nothing and lists their ids. Run it again with the right one.
+
+## Invite somebody
+
+1. Sign in to your registry in a browser and open `/invites`.
+2. Make an invite. If the person should be able to invite others, make it an administrator's.
+3. Send them the link however you like. It works once, for 7 days.
+
+They open it, choose how to sign in, and are in. If their browser runs no JavaScript, they paste the link on the page.
+
+## Take an invite back
+
+Revoke it at `/invites`. An invite that was used stays in the list with who used it.
+
+An administrator [can do nothing else](../../explanation/what-is-stored.md#who-can-read-what): not read other people's data, and not reset their sign-in. For someone who is locked out, see
+[How to get somebody back into their account](./recover-an-account.md).

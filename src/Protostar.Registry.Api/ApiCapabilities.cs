@@ -10,7 +10,7 @@ namespace Protostar.Registry.Api;
 /// <para>
 /// The rule (AGENTS.md): a name is added in the same change that ships its feature, and is never removed or renamed
 /// within v1. Names are stable, lowercase kebab-case. Each name's summary is what a client may rely on when the name
-/// is present. <c>docs/api/capabilities.md</c> lists them for readers who do not read C#.
+/// is present. <c>docs/reference/capabilities.md</c> lists them for readers who do not read C#.
 /// </para>
 /// </remarks>
 internal static class ApiCapabilities

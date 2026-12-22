@@ -175,7 +175,7 @@ jobs:
           timeout 2400 deploy/aws/test/e2e.sh protostar-registry:ci-aws
 
   # Runs the arm64 image built above on a real arm64 machine, as the trial stack in
-  # docs/self-hosting/try-it-locally.md does (Postgres, RustFS, the registry in Development mode), and checks
+  # docs/try-it-locally.md does (Postgres, RustFS, the registry in Development mode), and checks
   # that it is healthy and reports the version build-test stamped into it.
   image-arm64:
     needs: build-test

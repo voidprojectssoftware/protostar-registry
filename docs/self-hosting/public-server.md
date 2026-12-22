@@ -1,38 +1,35 @@
 ---
 sidebar_position: 3
-title: Reachable from anywhere
+title: How to run a registry on a public address
+sidebar_label: On a public address
 ---
 
-# Reachable from anywhere
+# How to run a registry on a public address
 
-Run a registry at a public hostname, such as `https://registry.example.com`, so the CLI can reach it from
-any network. A reverse proxy you already run (Nginx Proxy Manager, Caddy, Traefik, nginx) holds the TLS
-certificate and forwards to the registry, which serves plain HTTP behind it.
+This gives you a registry at an address such as `https://registry.example.com`, behind a reverse proxy you already run: Nginx Proxy Manager,
+Caddy, Traefik or nginx. The proxy holds the TLS certificate. The registry serves plain HTTP to it.
 
 ```
-CLI and browser --https--> reverse proxy (TLS) --http--> protostar-registry:8080 --> protostar-postgres
-                                                                                 \-> protostar-objectstore
+CLI and browser --https--> reverse proxy --http--> protostar-registry:8080 --> protostar-postgres
+                                                                          \-> protostar-objectstore
 ```
 
-This page is [A server on your home network](./home-server.md) with three changes: no certificate of your own
-(the proxy has one), the registry told which proxy to believe, and the public hostname in place of the
-server's address. Read that page first; the steps below say where they differ.
+Some steps are the same as [on a home network](./home-server.md), and link there.
 
 ## Before you start
 
-Everything [the home server needs](./home-server.md#before-you-start), plus:
+You need:
 
-- **A hostname** whose DNS points at your reverse proxy, for example `registry.example.com`.
-- **A reverse proxy with a valid TLS certificate** for that hostname (for example from Let's Encrypt), that
-  sends `X-Forwarded-Proto`, `X-Forwarded-For` and the original `Host` (or `X-Forwarded-Host`). Nginx Proxy
-  Manager and Caddy do this by default.
-- **The proxy's IP address as the registry sees it.** The registry only believes forwarded headers from this
-  address, so nobody else can pretend a request arrived over HTTPS. Step 1 shows you which address it is.
+- A Linux machine with Docker Engine, `openssl` and `curl`.
+- A host name whose DNS points at your proxy. **Choose one you will keep:** passkeys stop working when it changes.
+- A certificate for that name on the proxy, for example from Let's Encrypt.
+- A proxy that sends `X-Forwarded-Proto` and `X-Forwarded-For`, passes on the original `Host` or sends `X-Forwarded-Host`, and does not rewrite `Location` headers.
+  Nginx Proxy Manager and Caddy do this without being told.
 
-## 1. Folder, network and settings
+## 1. Find out which address the proxy has
 
-Make the folder and the Docker network first, because for a proxy on this same machine the network decides
-the address the registry sees:
+The registry believes forwarded headers only from an address you give it, so that nobody else can pretend to be the proxy. Make the folder and the
+network first, because the network decides that address when the proxy is on this machine:
 
 ```bash
 mkdir -p ~/protostar-registry && cd ~/protostar-registry
@@ -40,48 +37,38 @@ docker network create protostar
 docker network inspect protostar -f 'Gateway: {{(index .IPAM.Config 0).Gateway}}'
 ```
 
-Now pick `KNOWN_PROXY`:
-
-- **Proxy on another machine:** that machine's IP address on your network. You will point the proxy at
-  `http://<this machine's address>:<PORT>`.
-- **Proxy on this machine** (installed directly, or a container with host networking): the `Gateway` address
-  just printed. You will point the proxy at `http://127.0.0.1:<PORT>`. (If it forwards to this machine's
-  network address instead, the registry sees that address, so use that.)
-
-Then write the settings, as in [home server step 1](./home-server.md#1-make-a-folder-and-write-down-the-address)
-but with these values:
+- **If the proxy is on another machine,** `KNOWN_PROXY` below is that machine's IP address. The proxy will forward to `http://<this machine>:<PORT>`.
+- **If the proxy is on this machine,** installed directly or in a container with host networking, `KNOWN_PROXY` is the gateway address just printed. The proxy will forward to
+  `http://127.0.0.1:<PORT>`. If it forwards to this machine's network address instead, the registry sees that one, so use it.
 
 ```bash
 cat > settings.sh <<'EOF'
-PUBLIC_HOST=registry.example.com   # the public hostname
-KNOWN_PROXY=172.18.0.1             # the proxy's IP address as the registry sees it (see above)
+PUBLIC_HOST=registry.example.com   # the public host name
+KNOWN_PROXY=172.18.0.1             # the proxy's address, as above
 PORT=8080                          # the port the proxy forwards to on this machine
-TAG=v0.3.0                         # the registry release to run
+TAG=v0.23.0                        # the registry release to run
 EOF
 . ./settings.sh
 ```
 
-## 2. GitHub OAuth app
+## 2. Choose how people sign in
 
-As in [home server step 2](./home-server.md#2-create-a-github-oauth-app), with the callback URL
-`https://<public hostname>/signin-github` (no port):
+**With a passkey,** from v0.21.0 on. It needs no other service, and people join with an invite from you:
 
 ```bash
-echo "https://$PUBLIC_HOST/signin-github"
+SIGN_IN_SETTINGS="SignIn__Providers=passkey"
 ```
 
-## 3. No TLS certificate
+**Or with GitHub.** Make an OAuth app as in [step 2 for a home network](./home-server.md#2-choose-how-people-sign-in), with the callback
+`https://registry.example.com/signin-github` and no port, and run the last block there.
 
-Skip [home server step 3](./home-server.md#3-make-a-tls-certificate): the proxy holds the certificate.
+To offer both, see [How to choose how people sign in](./people/choose-sign-in.md).
 
-## 4. Token keys
+## 3. Make the token keys
 
-Exactly as [home server step 4](./home-server.md#4-make-the-token-keys).
+As in [step 4 for a home network](./home-server.md#4-make-the-token-keys).
 
-## 5. Settings file
-
-As [home server step 5](./home-server.md#5-write-the-settings-file), but without the HTTPS lines and with the
-proxy and the public origin:
+## 4. Write the settings file
 
 ```bash
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
@@ -98,9 +85,8 @@ ConnectionStrings__registrydb=Host=protostar-postgres;Database=registry;Username
 ObjectStore__ServiceUrl=http://protostar-objectstore:9000
 ObjectStore__AccessKey=$OBJECTSTORE_ACCESS_KEY
 ObjectStore__SecretKey=$OBJECTSTORE_SECRET_KEY
-GitHub__ClientId=$GITHUB_CLIENT_ID
-GitHub__ClientSecret=$GITHUB_CLIENT_SECRET
-OpenIddict__Issuer=https://$PUBLIC_HOST
+$SIGN_IN_SETTINGS
+PublicOrigin=https://$PUBLIC_HOST
 OpenIddict__SigningCertificate__Path=/token-certs/signing.pfx
 OpenIddict__EncryptionCertificate__Path=/token-certs/encryption.pfx
 ForwardedHeaders__KnownProxies=$KNOWN_PROXY
@@ -108,11 +94,9 @@ EOF
 )
 ```
 
-## 6. Start the registry
+## 5. Start the registry
 
-Postgres and the object store as in [home server step 6](./home-server.md#6-start-the-registry), leaving out its
-first line (`docker network create protostar`, done in step 1). Then the registry, which serves plain HTTP on
-8080:
+Start Postgres and the object store as in [step 6 for a home network](./home-server.md#6-start-the-registry), without its first line, since the network exists. Then:
 
 ```bash
 cd ~/protostar-registry && . ./settings.sh
@@ -124,18 +108,17 @@ docker run -d --name protostar-registry --network protostar --restart unless-sto
   ghcr.io/voidprojectssoftware/protostar-registry:$TAG
 ```
 
-With a **proxy on this machine**, publish the port on loopback only, `-p 127.0.0.1:$PORT:8080`, so the
-registry's plain-HTTP port is not reachable from your network and everything goes through the proxy. With a
-proxy on another machine it has to be reachable, so keep `-p $PORT:8080` and, if you can, let your firewall
-admit only the proxy to that port.
+Keep the plain HTTP port away from everybody but the proxy:
 
-## 7. Point the proxy at it
+- **If the proxy is on this machine,** publish the port on loopback only: `-p 127.0.0.1:$PORT:8080`.
+- **If it is on another machine,** let your firewall admit only the proxy to the port. If you cannot, [give the proxy a secret](./operations/origin-secret.md).
 
-In your proxy, add a host for `<public hostname>` with its TLS certificate, forwarding to the address from
-step 1 (`http://127.0.0.1:<PORT>` for a proxy on this machine). In Nginx Proxy Manager that is a Proxy Host with scheme `http`, the
-machine's address and port, and the certificate on the SSL tab. The proxy must not rewrite `Location` headers.
+## 6. Point the proxy at it
 
-## 8. Check it from outside
+Add a host for the public name, with its certificate, forwarding to the address from step 1. In Nginx Proxy Manager that is a Proxy Host with scheme
+`http`, the machine's address and port, and the certificate on the SSL tab.
+
+## 7. Check it from outside
 
 ```bash
 curl -s https://registry.example.com/health; echo
@@ -143,14 +126,17 @@ curl -s https://registry.example.com/v1/meta; echo
 curl -s https://registry.example.com/.well-known/openid-configuration | grep -o '"issuer": *"[^"]*"'
 ```
 
-You should see `Healthy`, the version, and `"issuer": "https://registry.example.com/"`. If the discovery
-document answers `400` with `This server only accepts HTTPS requests`, or shows `http://` addresses, the
-registry is not believing the proxy: `KNOWN_PROXY` is not the address the connection comes from. See
-[Behind the reverse proxy](../deploy/production.md#behind-the-reverse-proxy).
+You should see `Healthy`, the version, and `"issuer": "https://registry.example.com/"`.
 
-## 9. Connect a machine
+## 8. Join and connect
 
-No certificate to trust: the proxy's certificate is a real one. On each machine:
+If people need an invite, make your own first, on the server, and open the link it prints:
+
+```bash
+docker exec protostar-registry dotnet Protostar.Registry.Api.dll create-invite --admin
+```
+
+Then, on each machine:
 
 ```bash
 protostar auth login --registry https://registry.example.com
@@ -158,16 +144,21 @@ protostar sessions push
 protostar setup
 ```
 
-Anyone with a GitHub account can sign in to a public registry and keep their own sessions there; they cannot
-see yours.
+To be sure that sign-ins last, restart the registry and run `protostar auth status`. You should still be signed in.
 
-## With Docker Compose instead
+## If it does not work
 
-[`docker-compose.example.yml`](../deploy/docker-compose.example.yml) is this same setup as one Compose file:
-the same images, settings and token keys, with the values in a `.env` file next to it. Its header lists what
-it expects, and [Running the registry in production](../deploy/production.md) describes every variable.
+| You see | Do |
+|---|---|
+| `This server only accepts HTTPS requests` (ID2083) with a `400`, or `http://` addresses in the discovery document | The registry does not believe the proxy. `KNOWN_PROXY` is not the address the connection comes from, or the proxy does not send `X-Forwarded-Proto` |
+| The registry stops at startup and names `PublicOrigin` | It has to be only `https://` and the name, with no path |
+
+## Use Docker Compose instead
+
+[`docker-compose.example.yml`](https://github.com/voidprojectssoftware/protostar-registry/blob/main/docs/deploy/docker-compose.example.yml) is the same setup in one file, with the values in a
+`.env` file beside it. Its first lines say what it expects.
 
 ## Next
 
-[Upgrade, back up and restore](./maintain.md) works for this registry as written, with the public hostname in
-the checks.
+[Set up backups](./back-up-and-restore.md); `registry.sh backup` works here. [Upgrade by hand](./maintain.md#upgrade-by-hand): `registry.sh update` and `rollback` start the
+registry with its own HTTPS certificate, as on a home network, which this one does not have.
