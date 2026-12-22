@@ -27,6 +27,7 @@ Releases up to and including v0.7.0, and `:sha-` tags from before arm64 was adde
 | Environment | `ASPNETCORE_ENVIRONMENT=Production` |
 | Health check | `/health` on port 8080, every 30 seconds |
 | Writable folder for session content | `/var/lib/protostar-registry/blobs` |
+| Authorities that Amazon RDS certificates are verified with | `/etc/ssl/rds/global-bundle.pem`, from v0.24.0 on |
 
 The [Compose example](https://github.com/voidprojectssoftware/protostar-registry/blob/main/docs/deploy/docker-compose.example.yml) runs it with
 Postgres 18 and RustFS 1.0.5, the versions it is developed against.
