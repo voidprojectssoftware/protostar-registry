@@ -59,6 +59,7 @@ CLI can ask for a registry upgrade instead of failing on a 404 (see
 |---|---|
 | Try it on my own computer | [Your first registry](docs/try-it-locally.md) |
 | Run one I keep | [Choose how to run it](docs/self-hosting/index.md) |
+| Run one for my company, on AWS | [An architecture for the registry on AWS](docs/self-hosting/aws-architecture.md) |
 | Upgrade mine | [How to upgrade a registry](docs/self-hosting/maintain.md) |
 | Know what a setting does | [Settings](docs/reference/settings.md) |
 | Know what is stored, and who can read it | [What is stored, and who can read it](docs/explanation/what-is-stored.md) |
