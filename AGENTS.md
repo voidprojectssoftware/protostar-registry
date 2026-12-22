@@ -13,6 +13,8 @@ Aspire.
 
 - `src/Protostar.Registry.Api/` — the API.
 - `src/Protostar.Registry.AppHost/` — Aspire orchestrator (Postgres + the API, and the documentation site when a protostar-docs checkout is beside this one).
+- `deploy/compose/`: the Compose file for a registry on somebody's own server. The AppHost publishes it (`ComposeFile.cs`, ADR 0019): change it there, run
+  `scripts/compose-file.sh`, and commit both. CI refuses a file that differs.
 - `src/Protostar.Registry.ServiceDefaults/` — shared Aspire OTel / health / resilience defaults.
 - `test/Protostar.Registry.Tests/` — unit tests asserting domain behavior in isolation (value objects, policies, aggregate behavior); no host, no database.
 - `test/Protostar.Registry.Acceptance/` — BDD acceptance scenarios (Reqnroll) against the real API over a real Postgres and object store in Docker.

@@ -85,7 +85,8 @@ meant for a password manager). Nobody chooses one.
 
 - **The default by address.** With `SignIn__Providers` and `GitHub__ClientId` both unset, the registry offers `passkey` when
   `PublicOrigin` (else `OpenIddict__Issuer`) is https with a host name, or is `localhost`, and `password` otherwise: no address, an IP
-  address, or plain http. It never offers the other one by default, and answers the other one's addresses with 404. Listing both
+  address, or plain http. (Since [ADR 0019](./0019-a-registry-on-your-own-server-is-a-compose-file.md), an https name that only a private network
+  knows, such as `registry.lan`, offers both.) It never offers the other one by default, and answers the other one's addresses with 404. Listing both
   (`passkey,password`) is allowed, for a registry that wants a password beside passkeys; listing `password` needs no address at all. A production registry still refuses OAuth requests over plain http, so in practice the password is
   for a registry at an https IP address.
   A Development registry with neither setting stays as before (GitHub, open, beside the dev sign-in), so a local run and
