@@ -38,7 +38,8 @@ var migrationModeRead = SchemaMigration.TryReadMode(builder.Configuration, out v
 var command = args is
     ["migrate" or "sweep-orphan-blobs" or "reparse-sessions" or "reindex-search" or "compact-sessions"
         or ObjectStoreOwnership.AdoptCommand or ObjectStoreOwnership.AdoptFolderCommand
-        or AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink, ..] ? args[0] : null;
+        or AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink
+        or TokenKeysFolder.MakeCommand, ..] ? args[0] : null;
 var checksOnFirstUse = StartupGate.ChecksOnFirstUse(builder.Configuration) && command is null;
 if (command is not null)
     OperatorCommand.ExportWithoutRetries(builder.Services);
@@ -56,8 +57,9 @@ builder.AddNpgsqlDbContext<RegistryDbContext>(
     configureDbContextOptions: options => options.UseOpenIddict().LogHandledFailuresAtDebug());
 
 // Token signing and encryption keys. Loaded before anything else is built so a production host without them
-// stops here with a message naming the settings, instead of failing on the first token request.
-var tokenCertificates = TokenCertificates.Load(builder.Configuration, builder.Environment);
+// stops here with a message naming the settings, instead of failing on the first token request. With OpenIddict:KeysFolder the
+// registry makes them on its first start (TokenKeysFolder, ADR 0019).
+var tokenCertificates = TokenCertificates.Load(builder.Configuration, builder.Environment, giveUpLostKeys: command is TokenKeysFolder.MakeCommand);
 
 // OpenIddict: the registry's own OAuth2/OIDC authorization server. It owns the User records and
 // mints the tokens the CLI stores; the login step is federated to GitHub below.
@@ -435,6 +437,22 @@ if (args is ["compact-sessions", ..])
 if (args is [AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink, ..])
     return await OperatorCommand.RunAsync(
         app.Services, args[0], () => AccountCommands.RunAsync(app.Services, migrationMode, args, Console.Out, Console.Error));
+
+// Operator entry point: `make-token-keys` makes new token keys where OpenIddict:KeysFolder has none, although the database has accounts, which
+// the registry refuses at start (TokenKeysFolder). A command, not a setting, so it cannot be left on. They were made above, where they are loaded.
+if (args is [TokenKeysFolder.MakeCommand, ..])
+{
+    return await OperatorCommand.RunAsync(app.Services, args[0], () =>
+    {
+        Console.WriteLine(tokenCertificates?.Made == true
+            ? "Made new token keys. Everybody signs in again; access tokens keep working. Start the registry, and take a backup."
+            : "Nothing was changed: this registry has its token keys, or does not keep them in a folder (OpenIddict__KeysFolder).");
+        return Task.FromResult(tokenCertificates?.Made == true ? 0 : 1);
+    });
+}
+
+if (tokenCertificates?.Made == true)
+    app.Logger.TokenKeysMade();
 
 // Before anything else, so a request that did not come through the front door costs nothing: no sign-in, no rate limit, no
 // body, no database connection (registry#268). Adds nothing unless OriginSecret is set.
