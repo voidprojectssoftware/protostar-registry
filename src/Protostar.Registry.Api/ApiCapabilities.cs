@@ -583,9 +583,9 @@ internal static class ApiCapabilities
         VersionEvents, McpMachine, NameLookupProjectRule,
         SecretPatterns,
         MemoryWrittenAt,
-        Administration,
         OtlpRelay,
         UserInfoAdministrator,
+        Administration,
     ];
 
     /// <summary>The capabilities this registry serves as configured: <see cref="All"/>, without <see cref="OtlpRelay"/> when it relays no telemetry.</summary>

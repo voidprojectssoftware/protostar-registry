@@ -40,7 +40,9 @@ the link for a preview does not use it up. Only a hash of it is stored.
 Registries that offered only GitHub before invites existed stay open to every GitHub account until somebody changes `GitHub__Registration`. Changing it for them
 would have locked people out of a running registry.
 
-An administrator can invite people and nothing else. In particular, an administrator cannot read other people's data or reset their sign-in.
+An administrator invites people and chooses the other administrators, on the page of invites or from the CLI. An administrator cannot read other
+people's data, but can make a recovery link into somebody's account from the CLI, as the operator can on the server, so choose administrators
+as carefully as whoever runs the server ([ADR 0021](../architecture/decisions/0021-administering-the-registry-needs-its-own-scope.md)).
 Whoever runs the server is a different matter: [What is stored, and who can read it](./what-is-stored.md).
 
 ## Getting back in without email

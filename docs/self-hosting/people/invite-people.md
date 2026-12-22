@@ -52,5 +52,6 @@ They open it, choose how to sign in, and are in. If their browser runs no JavaSc
 
 Revoke it at `/invites`. An invite that was used stays in the list with who used it.
 
-An administrator [can do nothing else](../../explanation/what-is-stored.md#who-can-read-what): not read other people's data, and not reset their sign-in. For someone who is locked out, see
+An administrator [cannot read other people's data](../../explanation/what-is-stored.md#who-can-read-what). From the CLI an administrator can also
+make a recovery link into someone's account ([Administration API](../../reference/administration-api.md)). For someone who is locked out, see
 [How to get somebody back into their account](./recover-an-account.md).
