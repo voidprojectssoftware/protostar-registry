@@ -3,14 +3,16 @@
 # Put two values in a file named .env beside this one:
 #   REGISTRY_HOST=registry.example.com    the name or IP address people will use, without https://
 #   POSTGRES_PASSWORD=...                 letters and digits, for example from: openssl rand -hex 24
-# Then: docker compose up -d --wait
+# Then start it, and print the link that makes the first administrator's account:
+#   docker compose up -d --wait
+#   docker compose run --rm registry create-invite --admin
 #
 # Also read from .env, when the defaults do not fit:
 #   HTTPS_PORT=7443                       another port than 443
 #   CERTIFICATE=internal                  for a name that only your network knows, such as registry.lan
 #
 # Put your own changes in compose.override.yaml, which Compose reads by itself, and leave this file as it is.
-# Every setting of the registry is in docs/reference/settings.md. Generated from src/Protostar.Registry.AppHost.
+# Every setting: https://docs.voidprojects.ai/registry/reference/settings. Generated from src/Protostar.Registry.AppHost.
 
 services:
   registry:

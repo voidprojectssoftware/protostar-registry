@@ -6,7 +6,7 @@
     ".": {
       "release-type": "simple",
       "package-name": "protostar-registry",
-      "extra-files": ["deploy/compose/compose.yaml"]
+      "extra-files": [{ "type": "generic", "path": "deploy/compose/compose.yaml" }]
     }
   }
 }
