@@ -45,6 +45,10 @@ the unit tests when the domain model alone decides it. How the suite runs:
   folder per scenario (`Support/ScenarioObjectStore.cs`). CI runs the features tagged `@object-store` that way too
   (job `filesystem-features`), and the filesystem contract class on Windows (`filesystem-contract-windows`). Tag a
   feature `@object-store` when it puts, reads, lists or deletes blobs.
+- `PROTOSTAR_ACCEPTANCE_SIGN_IN_KEY=on` gives every registry in the run a sign-in key, unless a scenario sets its own. CI runs the features
+  tagged `@sign-in-key` that way (job `sign-in-key-features`): with the key, a request opens no database connection without proof (ADR 0017
+  section 8), so a sign-in path that forgets to establish it fails there. Tag a feature `@sign-in-key` when it signs in through a browser,
+  a passkey, a recovery code or a client's token, and does not assert what the key changes (token formats, for one).
 - The host runs as `Production`: token certificates from PFX files (generated for the run), migrations at
   startup, no Development sign-in. Users sign in through the CLI's real OAuth flow (`/connect/authorize` with
   PKCE, then `/connect/token`); only the GitHub leg is replaced, by a test-only endpoint that exists in the

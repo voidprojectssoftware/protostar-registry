@@ -1,3 +1,4 @@
+@sign-in-key
 Feature: A production registry signs in over HTTPS and goes straight to GitHub
   As someone running my own registry
   I want sign-in to need no extra click and never to run over plain HTTP in production

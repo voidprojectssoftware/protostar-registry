@@ -84,6 +84,8 @@ public sealed partial class DevelopmentSignInHandler : AuthenticationHandler<Aut
             return;
         }
 
+        // It stands in for GitHub's answer, which is what lets a sign-in look up its account (ADR 0017 section 8). Development only.
+        Infrastructure.RequestProof.Establish(Context);
         var identity = new ClaimsIdentity(ClaimsFor(user), SchemeName);
         // As GitHub's state does, so joining with an invite works, and is refused, the same way.
         var signIn = new AuthenticationProperties { Items = { [JoinRefusals.ReturnUrlItem] = properties.RedirectUri } };

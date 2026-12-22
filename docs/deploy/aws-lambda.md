@@ -144,9 +144,21 @@ nobody out.
 | A passkey answer that names no account the key made | not measured | 0 |
 | `/recover` given a made-up recovery code, tagged or not | not measured | 0 |
 | `/account`, or any change on it, from a signed-out browser | not measured | 0 |
+| `/connect/authorize` from a signed-out browser | 3 | 0 |
+| `/connect/token` with a made-up code or refresh token | 2 (ADR 0017's measurement) | 0 |
+| `/health` | 2 | 0 (it needs a token) |
+| Any other request without a cookie, token or code the registry made | | 0 |
 
-**What still wakes the database:** `/health`, `/connect/authorize` from a signed-out browser, `/connect/token` with a made-up
-code or refresh token, and a completed GitHub or passkey sign-in, invited or not, because the account has to be looked up. The key does not cover those.
+**No proof, no database.** With the key, a request opens a connection only once something it carries proves the registry made it. The guard
+is where a connection opens, as the startup gate is, so a route that forgets to ask is answered `401` (`proof-required`) instead of
+waking Aurora, and logs a warning naming the route. A signed-out browser at `/connect/authorize` is sent to sign in before the client is looked
+up, so a misconfigured client is told so only after the sign-in.
+
+**What still wakes the database:** a completed GitHub or passkey sign-in, invited or not, because the account has to be looked up, and every
+request from someone signed in or with a token. GitHub's callback with a made-up or replayed state does not.
+
+**Deploying the release that adds this** (registry#286): a code a client got from one release and exchanges on the other is refused, so a
+CLI or claude.ai sign-in that spans the switch is asked to sign in again.
 
 The scheduled tasks do not need it: `migrate`, `compact-sessions`, `sweep-orphan-blobs` and `reparse-sessions` make and check no credentials. `create-invite` and `create-recovery-link` do need it ([below](#the-first-account-and-invites)). Given a
 malformed one, they stop like the function does. What else changes, and what to do if the key leaks, is in
@@ -235,7 +247,7 @@ keeps a marker in the bucket, `.protostar-store-id`, and refuses a bucket whose 
 reads it before it first uses the database or the bucket: one `GetObject` of 37 bytes, no write and no listing. Only the first instance on a bucket without a marker does
 more (at most 13 small calls, one of them a write), and several at once agree on one marker. The deploy's `migrate` does not
 look at the bucket. The scheduled `sweep-orphan-blobs` never marks one, so it exits with code 1 until the function has answered
-one request that needs the database, such as `/health`. After restoring Aurora to a time before the bucket was marked, the registry refuses the bucket until you run
+one request that needs the database, such as `/health` with a token, or `reparse-sessions` has run. After restoring Aurora to a time before the bucket was marked, the registry refuses the bucket until you run
 `adopt-object-store`. Run it the way you run `migrate`, also when the registry refuses a bucket you know is right
 ([why it refuses](../self-hosting/object-store.md#if-the-registry-refuses-to-start-on-its-folder-or-bucket)). See
 [Use AWS S3 with a role](../self-hosting/object-store.md#use-aws-s3-with-a-role).
@@ -305,7 +317,12 @@ answers. With it, `/alive` stays green on purpose: it says the process runs, and
 own `Errors` metric does not count a `503`. Use instead:
 
 - **In the deploy's smoke test:** one `GET /health` through CloudFront, which must answer `200`. It runs the checks and wakes the
-  database, so make it part of a deploy, never a monitor.
+  database, so make it part of a deploy, never a monitor. With `SignIn__Key` it needs an access token (`Authorization: Bearer
+  protostar_pat_...`, read-only will do) and answers `401` without one. With one, a refusal of the checks is `503 Unhealthy`, which names
+  no reason; the same token on `GET /v1/access-tokens/current` gets the problem `startup-refused` or `registry-starting`, as any request
+  does. A signed-out `/connect/authorize` no longer needs the database, so it cannot stand in. A new registry has no account to make a token with, so until
+  it has, the after-deploy `reparse-sessions` task is the check: it checks the schema and the bucket, takes a new bucket, and exits `1`
+  when either is refused.
 - **As alarms:** a metric filter on the function's log group for `"LogLevel":"Critical"`, the same line a refused start logs, saying
   what is wrong (one for each run of the checks); and the function URL's `Url5xxCount`. Checks that were not completed log `Error`.
 
@@ -377,7 +394,8 @@ request per instance, so it no longer bounds a caller; the function's reserved c
 ## Health and monitoring
 
 Monitor `/alive`, never `/health`. `/health` runs every health check, including the database's, so anything that polls
-it (an uptime monitor, a load balancer) opens a connection each time and keeps Aurora from pausing. `/alive` checks
+it (an uptime monitor, a load balancer) opens a connection each time and keeps Aurora from pausing. With `SignIn__Key` it needs a token,
+and answers `401` without one. `/alive` checks
 only the process. The adapter's readiness check uses `/alive` too (`AWS_LWA_READINESS_CHECK_PATH`, ADR 0015). The
 image's Docker `HEALTHCHECK` probes `/health`; it matters only where Docker runs the image, not on Lambda. See
 [Health](./production.md#health).

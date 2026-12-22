@@ -114,10 +114,19 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
             // TestServer has no request body size feature, so every upload would warn that its limit was not applied.
             ["Logging:LogLevel:Microsoft.AspNetCore.Routing.EndpointRoutingMiddleware"] = "Error",
         };
+        // PROTOSTAR_ACCEPTANCE_SIGN_IN_KEY=on runs every registry with a sign-in key, one for the whole run, unless a scenario chooses its
+        // own: CI runs the features tagged @sign-in-key so, to show that what works without the key works with it (ADR 0017 section 8).
+        if (WithSignInKey)
+            all["SignIn:Key"] = RunSignInKey;
         foreach (var (key, value) in settings)
             all[key] = value;
         return all;
     }
+
+    /// <summary>Whether this run gives every registry a sign-in key (<c>PROTOSTAR_ACCEPTANCE_SIGN_IN_KEY=on</c>).</summary>
+    public static bool WithSignInKey { get; } = Environment.GetEnvironmentVariable("PROTOSTAR_ACCEPTANCE_SIGN_IN_KEY") == "on";
+
+    private static readonly string RunSignInKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
     private static X509Certificate2 LocalhostCertificate()
     {

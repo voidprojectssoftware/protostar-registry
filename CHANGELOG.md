@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.22.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.21.0...v0.22.0) (2026-12-22)
+
+
+### Features
+
+* **auth:** no proof, no database connection, with SignIn__Key ([#286](https://github.com/voidprojectssoftware/protostar-registry/issues/286)) ([#302](https://github.com/voidprojectssoftware/protostar-registry/issues/302)) ([2194193](https://github.com/voidprojectssoftware/protostar-registry/commit/219419371a488d586dba1fb2786b05e0f2f87df1))
+
+## [0.21.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.20.0...v0.21.0) (2026-12-21)
+
+
+### Features
+
+* **auth:** join and sign in with a passkey ([#284](https://github.com/voidprojectssoftware/protostar-registry/issues/284)) ([#299](https://github.com/voidprojectssoftware/protostar-registry/issues/299)) ([7bba83f](https://github.com/voidprojectssoftware/protostar-registry/commit/7bba83ff0a376e87141ead06a6d804cf0e8571ca))
+* **auth:** recovery codes, the account page and create-recovery-link ([#285](https://github.com/voidprojectssoftware/protostar-registry/issues/285)) ([#301](https://github.com/voidprojectssoftware/protostar-registry/issues/301)) ([2999d28](https://github.com/voidprojectssoftware/protostar-registry/commit/2999d286bb67f66f3695a67a0e6a1f032a76d6de))
+
 ## [0.20.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.19.0...v0.20.0) (2026-12-21)
 
 

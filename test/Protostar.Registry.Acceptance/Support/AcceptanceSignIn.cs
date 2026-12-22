@@ -36,6 +36,8 @@ public sealed class AcceptanceSignIn : IStartupFilter
                 return;
             }
 
+            // As GitHub's answer does once it is exchanged (ADR 0017 section 8): the account may now be looked up.
+            Protostar.Registry.Api.Infrastructure.RequestProof.Establish(context);
             var login = context.Request.Query["login"].ToString();
             var identity = new ClaimsIdentity(
             [

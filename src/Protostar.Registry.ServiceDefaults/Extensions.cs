@@ -253,7 +253,10 @@ public static class Extensions
         return builder;
     }
 
-    public static WebApplication MapDefaultEndpoints(this WebApplication app)
+    /// <summary>Maps <c>/health</c>, which runs every health check, and <c>/alive</c>, which runs only the process's own.</summary>
+    /// <param name="app">The app.</param>
+    /// <param name="health">What else <c>/health</c> needs, such as authorization; <c>null</c> for nothing.</param>
+    public static WebApplication MapDefaultEndpoints(this WebApplication app, Action<IEndpointConventionBuilder>? health = null)
     {
         // Mapped in every environment: the container's HEALTHCHECK and the reverse proxy probe /health. The
         // response is only the aggregate status word ("Healthy", "Degraded", "Unhealthy"), no check details, so
@@ -261,7 +264,8 @@ public static class Extensions
         // See https://aka.ms/aspire/healthchecks.
 
         // All health checks must pass for app to be considered ready to accept traffic after starting
-        app.MapHealthChecks(HealthEndpointPath);
+        var all = app.MapHealthChecks(HealthEndpointPath);
+        health?.Invoke(all);
 
         // Only health checks tagged with the "live" tag must pass for app to be considered alive
         app.MapHealthChecks(AlivenessEndpointPath, new HealthCheckOptions

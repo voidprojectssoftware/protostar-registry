@@ -291,7 +291,7 @@ docker exec protostar-registry dotnet Protostar.Registry.Api.dll create-recovery
 
 | Variable | Required | Meaning | Example |
 |---|---|---|---|
-| `SignIn__Key` | no; set it when the database sleeps while nobody uses it (AWS Lambda with Aurora) | 32 random bytes in base64. The registry then recognises its own cookies, access tokens and invites without the database. | `openssl rand -base64 32` |
+| `SignIn__Key` | no; set it when the database sleeps while nobody uses it (AWS Lambda with Aurora) | 32 random bytes in base64. The registry then recognises its own cookies, access tokens and invites without the database, and opens no database connection for a request without one of them. `/health` then needs a token. | `openssl rand -base64 32` |
 | `SignIn__PreviousKey` | no, only after replacing the key | The key before it. Access tokens and invites made with it still work; browser sign-ins do not. | the old value |
 
 Set but empty, not base64, not exactly 32 bytes, `PreviousKey` without `Key`, or the same key in both stops startup with a
@@ -459,6 +459,21 @@ With the key set:
 - The code of every invite ends in such a tag too (42 characters instead of 26), and one without it is refused without a lookup. So
   [`create-invite`](#invites) needs the key as well. So does every recovery code and link (28 characters instead of 20), and
   [`create-recovery-link`](#getting-back-in).
+- The authorization code a client gets after its browser signs in ends in a tag too, which the registry takes off before it looks the
+  code up. A made-up code or refresh token sent to `/connect/token` is answered `invalid_grant` without a lookup.
+- **No proof, no database.** A request opens a database connection only once something it carries has shown that the registry made it:
+  a browser sign-in that opened, an access token, invite, recovery code or passkey answer whose tag proves, a client's token whose
+  signature is valid, a code with its tag, a refresh token that decrypts, or GitHub's answer to a sign-in the registry began. The guard
+  stands where a connection opens, not in front of a list of routes, so a route that queries without asking for any of these is answered
+  `401` with the problem `proof-required`, and the registry logs a warning naming the route. Operator commands and background work are not
+  requests and are not asked.
+- **A browser that is not signed in** goes from `/connect/authorize` to the sign-in page (or straight to the only provider) before the
+  client is looked up. So a client that is not registered, or a redirect address it may not use, is refused after the sign-in, not before.
+- **`/health` needs a token**, read-only or not, in `Authorization: Bearer`, because its checks open a connection. Without one it answers
+  `401`. `/alive` stays open. The image's `HEALTHCHECK` probes `/health` without a token, so where Docker runs the image with the key,
+  override the health check to probe `/alive`.
+- What a request opens, with and without the key, is the table in `StartupOnFirstUse.feature`; a scenario there asks every mapped
+  endpoint with nothing, a made-up cookie and made-up tokens, and fails if any opens a connection.
 - The key is never logged, traced or returned, and it is not kept in the database. **Back it up** with the token certificates.
 
 **Set it before the first account.** On a registry that already has users:
@@ -469,6 +484,7 @@ With the key set:
 | CLI and MCP sign-ins made in a browser | Keep working |
 | Invites nobody has used yet | Refused. Make them again |
 | Recovery codes and links | Refused. People make a new set at `/account`; you make new links |
+| A code a client got moments before, not yet exchanged | Refused. The client signs in again |
 | **Access tokens (`protostar_pat_...`), in containers, CI and configuration files** | **All refused with `401`, until each is made again** |
 
 An old token has no tag, so the registry cannot tell it from a made-up one without looking it up, and that lookup is what the key exists
@@ -777,14 +793,15 @@ unreadable, with the same effect. With a [sign-in key](#the-sign-in-key) the tab
 
 `/health` answers `Healthy` (200) when the app and its Postgres connection are up, `Unhealthy` (503)
 otherwise; `/alive` checks only the process. Both return just the status word. With an
-[origin secret](#only-through-the-front-door) set, `/health` needs the header and `/alive` does not. The image's `HEALTHCHECK`
-probes `/health` every 30 seconds.
+[origin secret](#only-through-the-front-door) set, `/health` needs the header and `/alive` does not. With a
+[sign-in key](#the-sign-in-key) set, `/health` also needs an access token (`Authorization: Bearer protostar_pat_...`, read-only
+will do) and answers `401` without one. The image's `HEALTHCHECK` probes `/health` every 30 seconds.
 
 ## Checking a deployment
 
 ```bash
 curl -s https://<public host>/v1/meta                              # version, API majors and capabilities
-curl -s https://<public host>/health                               # Healthy
+curl -s https://<public host>/health                               # Healthy (with SignIn__Key: add -H "Authorization: Bearer <access token>")
 curl -s https://<public host>/.well-known/openid-configuration     # issuer and endpoints are https://<public host>/...
 protostar auth login --registry https://<public host>              # GitHub sign-in end to end
 ```

@@ -39,11 +39,37 @@ Feature: A registry that checks on first use opens no database connection until 
     # With SignIn__Key (registry#283) a cookie is opened, and a made-up credential refused, without the database. This registry offers
     # passkeys too (registry#284): a ceremony starts, and an answer that names no account the key made is refused, without it. So is a
     # recovery code the key did not tag, and every change on the account page from a browser that is not signed in (registry#285).
+    # And no request without proof opens a connection at all (registry#286): /health needs a token, a signed-out browser goes from
+    # /connect/authorize to sign in before the client is looked up, and a code or refresh token that does not decrypt is refused first.
     Scenario: What it opens when the registry has a sign-in key
       Given a database and object store the registry has used with a sign-in key, and alice's token and browser
       Then the first request to a new instance opens this many database connections, checking at start and on first use
         | request                                                  | at start | first use |
         | none                                                     | 5        | 0         |
+        | GET /alive                                               | 5        | 0         |
+        | GET /v1/meta                                             | 5        | 0         |
+        | GET /assets/pages.css                                    | 5        | 0         |
+        | GET /.well-known/openid-configuration                    | 5        | 0         |
+        | GET /.well-known/oauth-protected-resource/mcp            | 5        | 0         |
+        | GET /health                                              | 5        | 0         |
+        | GET /health with a made-up tagged access token           | 5        | 0         |
+        | GET /health with alice's access token                    | 7        | 3         |
+        | GET the CLI's sign-in, signed out                        | 5        | 0         |
+        | GET the CLI's sign-in with a made-up cookie              | 5        | 0         |
+        | GET the CLI's sign-in with alice's cookie                | 10       | 6         |
+        | POST /connect/token with a made-up code                  | 5        | 0         |
+        | POST /connect/token with alice's access token as a code  | 5        | 0         |
+        | POST /connect/token with a made-up refresh token         | 5        | 0         |
+        | POST /connect/token with alice's refresh token           | 11       | 7         |
+        | GET /connect/userinfo with a made-up JWT                 | 5        | 0         |
+        | GET /connect/userinfo with alice's token                 | 7        | 3         |
+        | GET /connect/logout                                      | 5        | 0         |
+        | GET /v1/skills without a token                           | 5        | 0         |
+        | GET /v1/skills with a made-up JWT                        | 5        | 0         |
+        | GET /v1/projects with alice's token                      | 9        | 5         |
+        | POST /mcp without a token                                | 5        | 0         |
+        | POST /mcp with a made-up JWT                             | 5        | 0         |
+        | POST /mcp with alice's MCP token                         | 6        | 2         |
         | GET /login with alice's cookie                           | 5        | 0         |
         | GET /login with a made-up cookie                         | 5        | 0         |
         | GET /login with an altered cookie                        | 5        | 0         |
@@ -84,6 +110,32 @@ Feature: A registry that checks on first use opens no database connection until 
       And the store's marker was read once
       And the database saw 37 connections
       And none of them stays open, which would keep it awake
+
+  Rule: with a sign-in key, a request without proof opens no connection, whatever it asks for
+
+    # Every endpoint the registry maps, found as it serves, so a route added later cannot be left out. Each is asked without anything, with a
+    # made-up cookie, a made-up signed token and a made-up access token, tagged or not.
+    Scenario: Every mapped endpoint, asked without proof, opens no connection
+      Given a database and object store the registry has used with a sign-in key, and alice's token and browser
+      And a new instance that checks on first use
+      When every mapped endpoint is asked without proof
+      Then none of them was answered 5xx or refused for want of proof
+      And the database saw 0 connections
+
+    Scenario: A route that queries without asking for proof is refused, and opens nothing
+      Given a database and object store the registry has used with a sign-in key, and alice's token and browser
+      And a new instance that checks on first use, with a route that forgets to ask for proof
+      When that route is asked without proof
+      Then it is answered 401 "proof-required", and the log says a route queried without proof
+      And the database saw 0 connections
+      When that route is asked with alice's cookie
+      Then it is answered 200
+
+    Scenario: Without a sign-in key the same route is answered as before
+      Given a database and object store the registry has used, and alice's token and browser
+      And a new instance that checks on first use, with a route that forgets to ask for proof
+      When that route is asked without proof
+      Then it is answered 200
 
   Rule: everything the checks at start do is done
 

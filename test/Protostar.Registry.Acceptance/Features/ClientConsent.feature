@@ -1,3 +1,4 @@
+@sign-in-key
 Feature: Connecting an MCP client the registry did not seed, with a consent page
   As a developer
   I want to add my registry to claude.ai as a custom connector and approve exactly what it asks for
