@@ -17,6 +17,7 @@ You run your own. It is one container image, with Postgres, and an object store 
 |---|---|
 | Try it, in ten minutes, and throw it away | [Your first registry](./try-it-locally.md) |
 | Run one I keep | [Choose how to run it](./self-hosting/index.md) |
+| Run one for my company, on AWS | [An architecture for the registry on AWS](./self-hosting/aws-architecture.md) |
 | Upgrade mine | [How to upgrade a registry](./self-hosting/maintain.md) |
 | Let somebody in, or get them back in | [How to invite people](./self-hosting/people/invite-people.md), [How to get somebody back into their account](./self-hosting/people/recover-an-account.md) |
 | Connect Claude, or an agent in a container | [How to connect Claude or another MCP client](./connect/mcp-clients.md), [How to give an agent in a container your setup](./connect/containers.md) |

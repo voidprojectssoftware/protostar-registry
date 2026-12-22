@@ -35,7 +35,7 @@ To set these up, see [How to run a registry on a public address](../self-hosting
 
 ## Database
 
-- **`ConnectionStrings__registrydb`**, required<br/>The Npgsql connection string for Postgres. The database must exist; the registry makes its tables. The image has no Kerberos library, so `GSS Encryption Mode=Disable` avoids a load error in the log. Example: `Host=postgres;Port=5432;Database=registry;Username=registry;Password=...;GSS Encryption Mode=Disable`.
+- **`ConnectionStrings__registrydb`**, required<br/>The Npgsql connection string for Postgres. The database must exist; the registry makes its tables. The image has no Kerberos library, so `GSS Encryption Mode=Disable` avoids a load error in the log. Example: `Host=postgres;Port=5432;Database=registry;Username=registry;Password=...;GSS Encryption Mode=Disable`. Without a password in it, Npgsql uses the environment variable `PGPASSWORD`.
 - **`Database__Migrate`**, default `apply`<br/>What happens to the schema at startup. `apply`: pending migrations are applied. `validate`: the registry starts only when none is pending, otherwise it logs one `crit` line naming them and exits with code 1. `off`: the schema is not looked at.
 - **`Startup__Checks`**, default `start`<br/>When the schema and the owner of the object store are checked. `start`: before serving, and a refusal ends the process. `first-use`: before the first request that needs either, and a refusal is answered `503`.
 

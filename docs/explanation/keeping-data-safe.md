@@ -11,8 +11,10 @@ ran against the wrong thing. This page is about how they are kept from doing so,
 ## It migrates itself when it starts
 
 Every release brings its database up to date as it starts, before it answers anything or begins its background work. There is no separate step
-to forget. If two instances start together, the second waits for a lock and finds nothing left to do. A migration that fails stops the
-registry, and nothing is served from a half-made schema.
+to forget. A migration that fails stops the registry, and nothing is served from a half-made schema.
+
+Start one instance at a time when there is something to migrate. If two start together, one does the work and the other can fail on a table that exists already. It exits, and
+runs when it is started again.
 
 Migrations that were released are never changed, so any release can go straight to the newest.
 
