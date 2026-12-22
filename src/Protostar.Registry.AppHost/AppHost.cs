@@ -105,4 +105,8 @@ api
         context.Urls.Add(new() { Url = "/health", DisplayText = "Health checks", Endpoint = https });
     });
 
+// The documentation site, on a fixed port in the default stack so a bookmark keeps working. The API port is unique among
+// running stacks, so it names the site's working files.
+builder.AddDocsSite(port: apiPort == DefaultApiPort ? 7480 : null, stackName: $"registry-{apiPort}");
+
 builder.Build().Run();
