@@ -109,12 +109,22 @@ public sealed class RegistryDbContext(DbContextOptions<RegistryDbContext> option
     /// caller recovers from it. Any other failure of the save, and a unique violation in any other save, still
     /// logs at Error. Use it only around a save whose unique violation the caller catches.
     /// </remarks>
-    public async Task<int> SaveChangesRacingAsync(CancellationToken cancellationToken)
+    public Task<int> SaveChangesRacingAsync(CancellationToken cancellationToken) => RacingAsync(() => SaveChangesAsync(cancellationToken));
+
+    /// <summary><see cref="SaveChangesRacingAsync"/> for a save that something else makes on this context, such as OpenIddict's manager creating an application.</summary>
+    /// <remarks>The same rule: only around a save whose unique violation the caller catches.</remarks>
+    internal Task RacingAsync(Func<Task> save) => RacingAsync(async () =>
+    {
+        await save();
+        return 0;
+    });
+
+    private async Task<T> RacingAsync<T>(Func<Task<T>> save)
     {
         SavingRacingInsert = true;
         try
         {
-            return await SaveChangesAsync(cancellationToken);
+            return await save();
         }
         finally
         {

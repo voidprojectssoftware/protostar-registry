@@ -1,4 +1,7 @@
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using OpenIddict.Abstractions;
+using Protostar.Registry.Api.Infrastructure;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Protostar.Registry.Api.Identity;
@@ -31,27 +34,48 @@ public sealed class OpenIddictClientSeeder : IHostedService
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         using var scope = _services.CreateScope();
-        await SeedAsync(scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>(), cancellationToken);
+        await SeedAsync(scope.ServiceProvider, cancellationToken);
     }
 
     /// <summary>Seeds the clients that are absent, and gives a seeded one a permission it lacks: one read each, and nothing written once they are as they should be.</summary>
     /// <remarks>A registry from before ADR 0021 has <c>protostar-cli</c> without <see cref="RegistryAuthorization.AdminScope"/>; its next start adds it.</remarks>
     /// <remarks>Also run by <see cref="Infrastructure.StartupGate"/>, in place of the hosted service, when the startup checks wait for the first use.</remarks>
-    internal static async Task SeedAsync(IOpenIddictApplicationManager manager, CancellationToken cancellationToken)
+    /// <param name="scope">The services of a scope: its application manager and the <see cref="RegistryDbContext"/> the manager writes through.</param>
+    internal static async Task SeedAsync(IServiceProvider scope, CancellationToken cancellationToken)
     {
-        await SeedAsync(manager, LoopbackClient(CliClientId, "protostar CLI", RegistryAuthorization.FullScope, RegistryAuthorization.AdminScope), cancellationToken);
-        await SeedAsync(manager,
+        var manager = scope.GetRequiredService<IOpenIddictApplicationManager>();
+        var db = scope.GetRequiredService<RegistryDbContext>();
+        await SeedAsync(manager, db, LoopbackClient(CliClientId, "protostar CLI", RegistryAuthorization.FullScope, RegistryAuthorization.AdminScope),
+            cancellationToken);
+        await SeedAsync(manager, db,
             LoopbackClient(McpClientId, "MCP client (Claude Code and others)", RegistryAuthorization.FullScope, RegistryAuthorization.ReadScope),
             cancellationToken);
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    private static async Task SeedAsync(IOpenIddictApplicationManager manager, OpenIddictApplicationDescriptor client, CancellationToken cancellationToken)
+    private static async Task SeedAsync(
+        IOpenIddictApplicationManager manager, RegistryDbContext db, OpenIddictApplicationDescriptor client, CancellationToken cancellationToken)
     {
         if (await manager.FindByClientIdAsync(client.ClientId!, cancellationToken) is not { } existing)
         {
-            await manager.CreateAsync(client, cancellationToken);
+            // Another instance, starting at the same moment, may create it first (registry#317). It seeds it as this build does, or as an
+            // older build did, which the next start completes.
+            try
+            {
+                await db.RacingAsync(async () => await manager.CreateAsync(client, cancellationToken));
+            }
+            catch (OpenIddictExceptions.ValidationException)
+            {
+                // OpenIddict found the client id taken. The descriptors here are fixed and otherwise valid, so that is the only check they fail.
+            }
+            catch (DbUpdateException exception) when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                // The unique index on the client id found it taken. The client that failed is still tracked as added; forget it, so the next
+                // save does not try to insert it again.
+                db.ChangeTracker.Clear();
+            }
+
             return;
         }
 
