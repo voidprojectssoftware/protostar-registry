@@ -27,7 +27,7 @@ string has no password. So the connection string is not a secret, and no second 
 replaces the file at its address in place, so a download pinned by checksum would one day fail every build of the image. A new
 region's or a renewed authority needs the file updated here.
 
-**`SignIn__Key` is not set.** It exists for a database that sleeps ([production.md](../../deploy/production.md#the-sign-in-key)), and this
+**`SignIn__Key` is not set.** It exists for a database that sleeps ([why](../../explanation/sign-in.md#the-key-that-lets-the-database-sleep)), and this
 one does not.
 
 **Data outlives a teardown.** RDS deletion protection and a bucket that is never empty stop a plain `terraform destroy`. The teardown

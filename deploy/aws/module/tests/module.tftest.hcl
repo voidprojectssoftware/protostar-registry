@@ -89,7 +89,7 @@ run "defaults" {
 
   assert {
     condition     = flatten([for s in jsondecode(aws_iam_role_policy.task.policy).Statement : s.Action]) == ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"]
-    error_message = "The registry may do the four things docs/deploy/production.md names for its bucket, and nothing else."
+    error_message = "The registry may do the four things docs/reference/settings.md names for its bucket, and nothing else."
   }
 
   assert {

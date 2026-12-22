@@ -6,7 +6,7 @@ locals {
   port        = 8080
   backup_days = 7
 
-  # Everything here is public: docs/deploy/production.md explains each setting. What is secret is in local.secrets.
+  # Everything here is public: docs/reference/settings.md explains each setting. What is secret is in local.secrets.
   environment = {
     PublicOrigin          = "https://${var.host_name}"
     "SignIn__Providers"   = var.github_secret_arn == null ? "passkey" : "passkey,github"
