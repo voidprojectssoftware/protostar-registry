@@ -15,25 +15,23 @@ It comes from the registry's code and from tests of its container. **This archit
 
 ```text
 people and their machines
-          |
-          |  HTTPS 443
-          v
-+-------------------+      +------------------+
-| load balancer     |      | secrets          |
-| TLS certificate   |      +------------------+
-+-------------------+               |
-          |  HTTP 8080              |  at start
-          v                         v
-+---------------------------------------------+
-| the registry: one container, always on      |
-+---------------------------------------------+
-     |               |                 |
-     | TLS 5432      | HTTPS           | HTTPS
-     v               v                 v
- PostgreSQL       S3 bucket        GitHub and
- people, skills,  what is in       client documents,
- memory, index    the sessions     if you use them
+     |
+     | HTTPS 443
+     v
+load balancer, with the certificate
+     |
+     | HTTP 8080
+     v
+the registry  <-- secrets, at start
+     |
+     +-- TLS 5432 --> PostgreSQL
+     |
+     +-- HTTPS -----> S3 bucket
+     |
+     +-- HTTPS -----> GitHub, clients
 ```
+
+PostgreSQL has the people, skills, memory and the search index, and the bucket has what is in the sessions. The last line is there only if people sign in with GitHub or through a client such as claude.ai.
 
 The registry keeps nothing itself. The database and the bucket are the two things to protect, and they belong together: [each is of no use without the other](../explanation/keeping-data-safe.md#why-a-backup-has-two-halves).
 

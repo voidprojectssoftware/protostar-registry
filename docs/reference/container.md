@@ -11,13 +11,11 @@ For whoever runs the registry's container on a platform of their own: AWS, Kuber
 
 ## Image and port
 
-| | |
-|---|---|
-| Image | `ghcr.io/voidprojectssoftware/protostar-registry:vX.Y.Z`, for `linux/amd64` and `linux/arm64`. [Tags](./image.md#the-image) |
-| Port | 8080, plain HTTP |
-| User | `app`, UID 1654. It needs no privileges |
-| File system | Keeps nothing on it. It starts on a read-only one (*tested*, with an S3 store), but give it a writable `/tmp`: a larger file in a skill or agent upload waits there while it is read |
-| Memory | About 110 MB just after it starts (*tested*). It handles session content in pieces of up to 16 MiB |
+- **Image:** `ghcr.io/voidprojectssoftware/protostar-registry:vX.Y.Z`, for `linux/amd64` and `linux/arm64`. See [its tags](./image.md#the-image).
+- **Port:** 8080, plain HTTP.
+- **User:** `app`, UID 1654. It needs no privileges.
+- **File system:** Keeps nothing on it. It starts on a read-only one (*tested*, with an S3 store), but give it a writable `/tmp`: a larger file in a skill or agent upload waits there while it is read.
+- **Memory:** About 110 MB just after it starts (*tested*). It handles session content in pieces of up to 16 MiB.
 
 ## What it has to have
 
@@ -28,14 +26,18 @@ For whoever runs the registry's container on a platform of their own: AWS, Kuber
 
 ## Settings without which it is of no use
 
-| Setting | Secret? |
-|---|---|
-| `ConnectionStrings__registrydb` | Yes, if the password is in it. Without one, `PGPASSWORD` is used |
-| `OpenIddict__SigningCertificate__Base64` or `__Path`, and `__Password` | Yes |
-| `OpenIddict__EncryptionCertificate__Base64` or `__Path`, and `__Password` | Yes |
-| `PublicOrigin`, such as `https://registry.example.com` | No |
-| `SignIn__Providers`, such as `passkey` | No |
-| `ObjectStore__Bucket`, `__Region`, `__CreateBucket=false` and `__ForcePathStyle=false` on S3, or `ObjectStore__Provider=filesystem` and `ObjectStore__Root` for a folder | No |
+Secrets:
+
+- `ConnectionStrings__registrydb`. Without a password in it, `PGPASSWORD` is used, and only that is secret.
+- `OpenIddict__SigningCertificate__Base64` or `__Path`, and `__Password`.
+- `OpenIddict__EncryptionCertificate__Base64` or `__Path`, and `__Password`.
+
+Not secret:
+
+- `PublicOrigin`, such as `https://registry.example.com`.
+- `SignIn__Providers`, such as `passkey`.
+- On S3, `ObjectStore__Bucket`, `ObjectStore__Region`, `ObjectStore__CreateBucket=false` and `ObjectStore__ForcePathStyle=false`.
+- For a folder, `ObjectStore__Provider=filesystem` and `ObjectStore__Root`.
 
 On AWS leave out `ObjectStore__AccessKey` and `ObjectStore__SecretKey`: the registry then uses the role it runs with. With `github` among the providers, `GitHub__ClientId` and `GitHub__ClientSecret` are
 needed too, and the second is a secret. [Settings](./settings.md) has all of them, and [the token keys](../self-hosting/operations/token-keys.md) says how to make the two certificates.
@@ -89,13 +91,10 @@ Each copy opens up to 100 database connections, Npgsql's own limit. `Maximum Poo
 
 ## Connections it opens
 
-| To | When | Without it |
-|---|---|---|
-| PostgreSQL | Always | It does not start |
-| The object store | Always | It does not start |
-| `github.com` and `api.github.com`, HTTPS | People sign in with GitHub | They cannot |
-| Public addresses, HTTPS | A client such as claude.ai signs in, and the registry reads the document that describes it | That client cannot sign in. The CLI is not affected |
-| Your OpenTelemetry collector | `OTEL_EXPORTER_OTLP_ENDPOINT` is set | Telemetry is lost |
+- **PostgreSQL and the object store,** always. It does not start without them.
+- **`github.com` and `api.github.com`,** over HTTPS, when people sign in with GitHub.
+- **Public addresses,** over HTTPS, when a client such as claude.ai signs in: the registry reads the document that describes it. If it cannot, that client cannot sign in. The CLI is not affected.
+- **Your OpenTelemetry collector,** when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. If it is away, telemetry is lost and nothing else.
 
 The registry does not call home. Reading a client's document ignores `HTTPS_PROXY` and refuses private addresses, so behind a network that lets traffic out only through a proxy, such clients cannot sign in.
 
