@@ -17,6 +17,7 @@ namespace Protostar.Registry.Acceptance.Steps;
 /// <summary>Steps for Administration.feature: the administrator's API the CLI calls, and who it refuses (ADR 0021).</summary>
 [Binding]
 [Scope(Feature = "An administrator manages the registry from the CLI")]
+[Scope(Feature = "The registry's first account administers it from the CLI at once")]
 public sealed class AdministrationSteps(RegistryScenario scenario, ScenarioInfo info)
 {
     private const string CliScopes = "openid profile registry";
@@ -46,6 +47,25 @@ public sealed class AdministrationSteps(RegistryScenario scenario, ScenarioInfo 
         }
 
         return scenario.StartAsync(settings: settings);
+    }
+
+    [Given("a new registry that offers a password and GitHub, with the first account as its administrator")]
+    public Task GivenANewRegistry() => scenario.StartAsync(settings: new Dictionary<string, string>
+    {
+        ["SignIn:Providers"] = "password,github",
+        ["GitHub:Registration"] = "open",
+        ["SignIn:FirstAccountIsAdministrator"] = RegistryFactory.Unset,
+    });
+
+    [When("{string} signs in to the CLI as the registry's first account")]
+    [When("{string} signs in to the CLI after her")]
+    public Task WhenSignsIn(string person) => SignInAsync(person);
+
+    [Then("{string} signing in to the CLI asking for the registry:admin scope is sent {string}")]
+    public async Task ThenAskingForTheScopeIsRefused(string person, string error)
+    {
+        await WhenSignsInAskingForTheScope(person);
+        ThenTheCliIsSentAnError(error);
     }
 
     [Given("{string} is an administrator, signed in to the CLI with the registry:admin scope")]

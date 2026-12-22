@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-22
-- **Issue:** registry#322 (epic registry#320). Extends ADR 0017 sections 3 and 4; builds on ADR 0006 (access tokens) and ADR 0007 (MCP sign-in).
+- **Issue:** registry#322 (epic registry#320). Extends ADR 0017 sections 3 and 4; builds on ADR 0006 (access tokens), ADR 0007 (MCP sign-in) and ADR 0020 (the first account is the administrator).
 
 ## Context
 
@@ -54,7 +54,10 @@ it gives nothing, because the services ask.
 ### What the CLI does
 
 1. On connecting, `GET /v1/account` with its ordinary sign-in (any token may ask) says who the person is and `isAdministrator`. This is how
-   `connect` says "you are the administrator" on a new registry (registry#321) without asking for anything more.
+   `connect` says "you are the administrator" on a new registry without asking for anything more (`/connect/userinfo`'s `is_administrator`,
+   capability `userinfo-administrator`, says the same). The first account on a registry is an administrator's
+   ([ADR 0020](./0020-the-first-account-is-the-administrator.md)), through the same `User.IsAdministrator` every check here reads, so it can
+   administer from the CLI at once.
 2. Before an administration command, it checks `administration` in `/v1/meta` `capabilities`, and asks for a registry upgrade when it is not
    there.
 3. It keeps an administrator's sign-in apart from its everyday one. The first administration command on a machine, or one answered
