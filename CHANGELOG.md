@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.22.0...v0.23.0) (2026-12-22)
+
+
+### Features
+
+* **auth:** a password the registry makes, where passkeys cannot work ([#298](https://github.com/voidprojectssoftware/protostar-registry/issues/298)) ([#306](https://github.com/voidprojectssoftware/protostar-registry/issues/306)) ([56901ae](https://github.com/voidprojectssoftware/protostar-registry/commit/56901ae14f415158f02a2f13f796b04240c0f806))
+
 ## [0.22.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.21.0...v0.22.0) (2026-12-22)
 
 
