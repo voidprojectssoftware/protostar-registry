@@ -1,5 +1,5 @@
 ---
-sidebar_position: 4
+sidebar_position: 9
 title: Develop on the registry
 ---
 
@@ -118,7 +118,7 @@ dotnet test test/Protostar.Registry.Acceptance     # end to end against Postgres
 
 ## Where the details are
 
-- [Getting started (development)](../getting-started.md): the GitHub OAuth app for local GitHub sign-in,
+- [Set up GitHub sign-in and the database tools](../process/getting-started.md): the GitHub OAuth app for local GitHub sign-in,
   running a second stack on another port, migrations and troubleshooting.
 - [`AGENTS.md`](https://github.com/voidprojectssoftware/protostar-registry/blob/main/AGENTS.md): how the code
   is organised and how the tests are written.
