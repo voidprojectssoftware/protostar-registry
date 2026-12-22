@@ -5,7 +5,7 @@ name: release-please
 # vX.Y.Z tag and a GitHub Release; the publish-image job then builds the image from the Dockerfile for
 # linux/amd64 and linux/arm64 and pushes it to GHCR as :vX.Y.Z and :latest, with X.Y.Z stamped into the app
 # (the version MinVer would read from the tag; the Docker build context has no git history, so it is passed
-# in).
+# in). Last, the release gets the Compose file that runs this image, so that releases/latest/download/compose.yaml is it.
 on:
   push:
     branches: [main]
@@ -59,3 +59,12 @@ jobs:
             --label org.opencontainers.image.revision="$(git rev-parse HEAD)" \
             --label org.opencontainers.image.version="${TAG_NAME#v}" \
             -t "$IMAGE:$TAG_NAME" -t "$IMAGE:latest" .
+
+      # After the image, so that the file never names one that cannot be pulled.
+      - name: Attach the Compose file to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          grep -q "protostar-registry:$TAG_NAME " deploy/compose/compose.yaml
+          gh release upload "$TAG_NAME" deploy/compose/compose.yaml

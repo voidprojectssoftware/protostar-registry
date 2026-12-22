@@ -36,6 +36,12 @@ jobs:
       - name: Build
         run: dotnet build -c Release
 
+      # The Compose file people download is what the AppHost publishes (ADR 0019), and Compose can read it.
+      - name: Compose file is what the AppHost publishes
+        run: |
+          scripts/compose-file.sh --check --no-build -c Release
+          REGISTRY_HOST=registry.example.com POSTGRES_PASSWORD=ci docker compose -f deploy/compose/compose.yaml config --quiet
+
       # A model change needs its migration in the same PR. dotnet-ef comes from .config/dotnet-tools.json, so CI
       # and builders run the same version.
       - name: Migrations match the model
