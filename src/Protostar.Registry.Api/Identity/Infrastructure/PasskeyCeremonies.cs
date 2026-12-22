@@ -23,7 +23,7 @@ public enum PasskeyPurpose
 /// <summary>A ceremony whose sealed state this browser brought back, within its lifetime.</summary>
 /// <param name="BegunAt">When it began, in whole milliseconds.</param>
 /// <param name="State">ASP.NET Core's own state: the challenge, and for joining the user handle.</param>
-/// <param name="Invite">The invite's code, when joining.</param>
+/// <param name="Invite">The invite's code, when joining; empty for the registry's first account, which needs none (ADR 0020).</param>
 /// <param name="Name">The name chosen, when joining.</param>
 /// <param name="Account">The account the passkey is for, when adding one.</param>
 public sealed record PasskeyCeremony(DateTimeOffset BegunAt, string State, string? Invite, string? Name, Guid? Account = null);
@@ -87,12 +87,16 @@ public sealed class PasskeyCeremonies
     };
 
     /// <summary>Begins making a passkey whose user handle is <paramref name="handle"/>, and gives the browser its sealed state.</summary>
+    /// <param name="context">The request.</param>
+    /// <param name="handle">The passkey's user handle.</param>
+    /// <param name="name">The name chosen.</param>
+    /// <param name="invite">The invite, or <c>null</c> for the registry's first account, sealed as an empty one.</param>
     /// <returns>The options to pass to <c>navigator.credentials.create</c>, as JSON.</returns>
-    public async Task<string> BeginJoinAsync(HttpContext context, string handle, AccountName name, InviteCode invite)
+    public async Task<string> BeginJoinAsync(HttpContext context, string handle, AccountName name, InviteCode? invite)
     {
         using var manager = Manager(new CeremonyUserStore(null, null, []));
         var options = await Handler(manager).MakeCreationOptionsAsync(new PasskeyUserEntity { Id = handle, Name = name.Value, DisplayName = name.Value }, context);
-        Seal(context, PasskeyPurpose.Join, options.AttestationState, invite.Value, name.Value);
+        Seal(context, PasskeyPurpose.Join, options.AttestationState, invite?.Value ?? "", name.Value);
         return options.CreationOptionsJson;
     }
 

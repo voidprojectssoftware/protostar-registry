@@ -111,6 +111,9 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
             ["GitHub:ClientId"] = "acceptance-client",
             ["GitHub:ClientSecret"] = "acceptance-secret",
             ["Logging:LogLevel:Default"] = "Warning",
+            // Every scenario but FirstAccount.feature's runs as every release before ADR 0020 did, so that each still shows what it showed then:
+            // they are the proof that with the setting off nothing changed. Those scenarios leave the setting out (Unset), as an operator does.
+            ["SignIn:FirstAccountIsAdministrator"] = "false",
             // TestServer has no request body size feature, so every upload would warn that its limit was not applied.
             ["Logging:LogLevel:Microsoft.AspNetCore.Routing.EndpointRoutingMiddleware"] = "Error",
         };
@@ -119,9 +122,18 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
         if (WithSignInKey)
             all["SignIn:Key"] = RunSignInKey;
         foreach (var (key, value) in settings)
-            all[key] = value;
+        {
+            if (ReferenceEquals(value, Unset))
+                all.Remove(key);
+            else
+                all[key] = value;
+        }
+
         return all;
     }
+
+    /// <summary>A scenario's setting with this value is left out of the registry's configuration, rather than set.</summary>
+    public static readonly string Unset = new(['(', 'u', 'n', 's', 'e', 't', ')']);
 
     /// <summary>Whether this run gives every registry a sign-in key (<c>PROTOSTAR_ACCEPTANCE_SIGN_IN_KEY=on</c>).</summary>
     public static bool WithSignInKey { get; } = Environment.GetEnvironmentVariable("PROTOSTAR_ACCEPTANCE_SIGN_IN_KEY") == "on";

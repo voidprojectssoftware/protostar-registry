@@ -20,6 +20,16 @@ internal static partial class IdentityLog
         "Joining with a passkey needs an invite, which administrators make at /invites. The command `{Command} --admin` makes one for the first administrator.")]
     public static partial void SignInOfferedOpenToGitHub(this ILogger logger, string providers, string command);
 
+    /// <remarks>Said at every start, whether or not the registry has an account: looking would open a database connection (ADR 0020).</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "While this registry has no account, the first to join needs no invite and becomes its administrator. " +
+        "Sign in to it now, with protostar auth login. SignIn__FirstAccountIsAdministrator=false turns this off.")]
+    public static partial void FirstAccountIsAdministrator(this ILogger logger);
+
+    /// <remarks>With a sign-in key, a passkey or a password join without an invite would look the registry up for a request that proves nothing.</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "While this registry has no account, the first to join becomes its administrator. With SignIn__Key, " +
+        "only a GitHub sign-in makes it without an invite; a passkey or a password needs one from `{Command} --admin`. SignIn__FirstAccountIsAdministrator=false turns this off.")]
+    public static partial void FirstAccountIsAdministratorWithKey(this ILogger logger, string command);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Nobody can sign in: GitHub is the only sign-in this registry offers, and it needs {Settings}.")]
     public static partial void NobodyCanSignIn(this ILogger logger, string settings);
 

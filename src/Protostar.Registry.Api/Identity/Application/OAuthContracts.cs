@@ -100,4 +100,8 @@ public sealed record UserInfoResponse
     /// <summary>A URL of the user's avatar image, when the identity provider has one.</summary>
     [JsonPropertyName("avatar_url")]
     public string? AvatarUrl { get; init; }
+
+    /// <summary>Whether the account is an administrator's, who may invite others: the registry's first account is (ADR 0020). Absent for a token whose account is gone.</summary>
+    [JsonPropertyName("is_administrator")]
+    public bool? IsAdministrator { get; init; }
 }

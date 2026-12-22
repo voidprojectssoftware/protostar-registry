@@ -20,6 +20,16 @@ namespace Protostar.Registry.Api.Identity;
 /// <param name="Passkeys">Where passkeys belong, when <c>passkey</c> is offered; <c>null</c> when it is not.</param>
 public sealed record SignInSettings(IReadOnlyList<string> Providers, IReadOnlyList<string> MissingGitHubSettings, bool InviteOnly, PasskeySite? Passkeys = null)
 {
+    /// <summary>The configuration key of <see cref="FirstAccountIsAdministrator"/>.</summary>
+    public const string FirstAccountSetting = "SignIn:FirstAccountIsAdministrator";
+
+    /// <summary>Whether, while the registry has no account, the first one made needs no invite and is an administrator's (ADR 0020).</summary>
+    /// <remarks>
+    /// <c>SignIn__FirstAccountIsAdministrator</c>, <c>true</c> unless it says <c>false</c>. Whether there is an account is asked when one is made,
+    /// in the transaction that makes it, never at startup: <c>Startup__Checks=first-use</c> promises a start without the database.
+    /// </remarks>
+    public bool FirstAccountIsAdministrator { get; init; } = true;
+
     /// <summary>The hint of the GitHub provider.</summary>
     public const string GitHub = "github";
 
@@ -42,7 +52,18 @@ public sealed record SignInSettings(IReadOnlyList<string> Providers, IReadOnlyLi
     /// built-in sign-in: GitHub, open, beside the dev sign-in, so a local run signs in as <c>dev</c> without an invite.
     /// </param>
     /// <exception cref="InvalidOperationException">A value is unknown, contradicts another, or asks for what this release does not have. The message names the setting.</exception>
-    public static SignInSettings From(IConfiguration configuration, bool development = false)
+    public static SignInSettings From(IConfiguration configuration, bool development = false) =>
+        Providing(configuration, development) with { FirstAccountIsAdministrator = FirstAccountFrom(configuration) };
+
+    // SignIn__FirstAccountIsAdministrator: unset or empty is the default, true.
+    private static bool FirstAccountFrom(IConfiguration configuration) => configuration[FirstAccountSetting]?.Trim().ToLowerInvariant() switch
+    {
+        null or "" or "true" => true,
+        "false" => false,
+        var other => throw new InvalidOperationException($"SignIn__FirstAccountIsAdministrator has '{other}'. It takes true or false."),
+    };
+
+    private static SignInSettings Providing(IConfiguration configuration, bool development)
     {
         string[] missing =
         [

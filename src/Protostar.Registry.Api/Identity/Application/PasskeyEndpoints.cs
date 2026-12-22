@@ -99,12 +99,14 @@ public static class PasskeyEndpoints
         var form = await FormAsync(context, cancellationToken);
         var (typed, name, returnUrl) = (form[JoinPages.CodeField].ToString(), form[PasskeyPages.NameField].ToString(), GoOn(form[JoinPages.ReturnUrlField]));
         var (invite, chosen, refusal) = await passkeys.CheckJoinAsync(typed, name, cancellationToken);
-        return (invite, chosen, refusal) switch
+        // No invite and no refusal: the registry's first account, which needs none (ADR 0020).
+        var code = invite?.Value ?? "";
+        return (chosen, refusal) switch
         {
-            ({ } code, { } ok, null) => PasskeyPages.Create(context, providers, settings.Passkeys!, code.Value, ok.Value, returnUrl),
-            ({ } code, _, JoinRefusal.NameTaken) => PasskeyPages.ChooseName(context, code.Value, returnUrl, name,
+            ({ } ok, null) => PasskeyPages.Create(context, providers, settings.Passkeys!, code, ok.Value, returnUrl),
+            (_, JoinRefusal.NameTaken) => PasskeyPages.ChooseName(context, code, returnUrl, name,
                 "Another account here has that name. Choose another."),
-            ({ } code, _, _) => PasskeyPages.ChooseName(context, code.Value, returnUrl, name,
+            (_, JoinRefusal.NameInvalid) => PasskeyPages.ChooseName(context, code, returnUrl, name,
                 "That name cannot be used here. Check it against the rule under it."),
             _ => JoinPages.Join(context, providers, returnUrl, typed, refusal),
         };
