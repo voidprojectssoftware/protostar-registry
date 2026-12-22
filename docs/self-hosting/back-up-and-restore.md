@@ -7,7 +7,8 @@ sidebar_label: Back it up and restore it
 # How to back up and restore a registry
 
 Take a copy of everything a registry holds, and put it back. The commands use the names from [the home network guide](./home-server.md), which
-[the public one](./public-server.md) shares. Compose puts the project's name in front of the volume names; `docker volume ls` shows them.
+[the public one](./public-server.md) shares. For a registry in AWS, see
+[its own page](./aws/back-up.md). Compose puts the project's name in front of the volume names; `docker volume ls` shows them.
 
 **A backup holds the original of every session, and the registry's keys and passwords.** Keep it private, and on another disk than the registry's.
 

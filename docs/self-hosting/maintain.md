@@ -9,6 +9,8 @@ sidebar_label: Upgrade it
 Move your registry to a newer release, and go back if it does not suit you. If the `protostar` command sent you here, this is the page: it needs a
 newer registry than the one it talks to, and upgrading is done on the machine the registry runs on.
 
+If the registry runs in an AWS account from `setup.sh`, follow [How to upgrade or change a registry in AWS](./aws/upgrade.md) instead.
+
 Looking for something that was on this page?
 <a id="what-to-keep"></a><a id="back-up"></a><a id="restore"></a>[Back up and restore](./back-up-and-restore.md),
 <a id="reclaim-space-from-sessions-stored-before-compaction"></a>[reclaim space](./operations/reclaim-space.md),

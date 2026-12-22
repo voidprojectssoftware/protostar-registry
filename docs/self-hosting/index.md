@@ -9,6 +9,7 @@ title: Choose how to run it
 | Try it on my own computer and throw it away | [Your first registry](../try-it-locally.md) | Docker, ten minutes |
 | Keep one on my home network, for me or a few people | [How to run a registry on your home network](./home-server.md) | A Linux machine with Docker that stays on |
 | Reach it from anywhere | [How to run a registry on a public address](./public-server.md) | The same, a domain name, and a reverse proxy with a TLS certificate |
+| Run one for my company, in its AWS account | [How to run a registry in your company's AWS account](./aws/index.md) | An AWS account with a VPC, a domain name, and Terraform |
 | Run it on AWS Lambda | [How to configure the registry for AWS Lambda](./aws-lambda.md) | The infrastructure around it, which that page does not make |
 | Change the registry's code | [Develop on the registry](./develop.md) | The .NET 10 SDK and Docker |
 
