@@ -39,13 +39,13 @@ var command = args is
     ["migrate" or "sweep-orphan-blobs" or "reparse-sessions" or "reindex-search" or "compact-sessions"
         or ObjectStoreOwnership.AdoptCommand or ObjectStoreOwnership.AdoptFolderCommand
         or AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink
-        or TokenKeysFolder.MakeCommand, ..] ? args[0] : null;
+        or TokenKeysFolder.MakeCommand or CertificateFingerprint.Command, ..] ? args[0] : null;
 var checksOnFirstUse = StartupGate.ChecksOnFirstUse(builder.Configuration) && command is null;
 if (command is not null)
     OperatorCommand.ExportWithoutRetries(builder.Services);
 
-// `migrate --script` writes SQL to stdout and `create-invite` and `create-recovery-link` a link, so these commands keep every log line on stderr.
-if (args is ["migrate" or AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink, ..])
+// `migrate --script` writes SQL to stdout and `create-invite` and `create-recovery-link` a link and `certificate-fingerprint` a fingerprint, so these commands keep every log line on stderr.
+if (args is ["migrate" or AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink or CertificateFingerprint.Command, ..])
     builder.Services.Configure<ConsoleLoggerOptions>(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 
 // Postgres + EF Core. Aspire injects the "registrydb" connection string. UseOpenIddict() adds
@@ -450,6 +450,11 @@ if (args is [TokenKeysFolder.MakeCommand, ..])
         return Task.FromResult(tokenCertificates?.Made == true ? 0 : 1);
     });
 }
+
+// Operator entry point: `certificate-fingerprint [SERVER]` prints the fingerprint the CLI shows for a certificate no authority signed. It uses neither
+// the database nor the object store.
+if (args is [CertificateFingerprint.Command, ..])
+    return await OperatorCommand.RunAsync(app.Services, args[0], () => CertificateFingerprint.RunAsync(app.Configuration, args, Console.Out, Console.Error));
 
 if (tokenCertificates?.Made == true)
     app.Logger.TokenKeysMade();
