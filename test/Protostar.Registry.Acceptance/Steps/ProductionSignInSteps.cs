@@ -42,7 +42,7 @@ public sealed class ProductionSignInSteps
     [Then("^it is sent to the registry's sign-in page, which offers (password|passkey) and not (passkeys|password)$")]
     public async Task ThenItIsSentToTheSignInPage(string offered, string other)
     {
-        Assert.Equal(HttpStatusCode.Redirect, _response!.StatusCode);
+        Assert.True(HttpStatusCode.Redirect == _response!.StatusCode, await _response.Content.ReadAsStringAsync());
         var location = _response.Headers.Location!.OriginalString;
         Assert.StartsWith("/login?returnUrl=", location);
         await BrowseAsync(location);

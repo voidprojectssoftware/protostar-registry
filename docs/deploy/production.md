@@ -153,15 +153,23 @@ pushed; a transcript chunk over 4,000,000 bytes compressed is refused until the 
 
 ### Sign-in
 
-This release has two ways in: GitHub, and a passkey ([Passkeys](#passkeys)). Unless you say otherwise, the registry offers GitHub
-and any GitHub account that reaches it may join. A registry that sets only the two GitHub variables needs nothing else. To choose who
-joins, see [Invites](#invites).
+This release has three ways in: GitHub, a passkey ([Passkeys](#passkeys)), and a password the registry makes
+([A password](#a-password)). Unless you say otherwise:
+
+| `SignIn__Providers` | `GitHub__ClientId` | What the registry offers |
+|---|---|---|
+| unset | set | GitHub, and any GitHub account that reaches it may join, as before |
+| unset | unset | Its built-in sign-in, by [invite](#invites): a passkey when `PublicOrigin` (or `OpenIddict__Issuer`) is https with a host name, a password otherwise (no address, an IP address, or plain http) |
+| set | | What it lists |
+
+A registry that sets only the two GitHub variables needs nothing else. One that sets none of them, on a home server, is described in
+[A home server without a GitHub app](#a-home-server-without-a-github-app).
 
 | Variable | Required | Meaning | Example |
 |---|---|---|---|
-| `GitHub__ClientId` | yes | Client id of the GitHub OAuth app for this deployment. Without it the registry boots, but nobody can sign in, and a warning in its log says so. | `Ov23li...` |
-| `GitHub__ClientSecret` | yes | That app's client secret. | `...` |
-| `SignIn__Providers` | no | The sign-in methods to offer, separated by commas, in the order the sign-in page shows them: `passkey`, `github`, or both. Unset means `github`. `password` is planned (ADR 0017) and not available yet. | `passkey,github` |
+| `GitHub__ClientId` | with `github` | Client id of the GitHub OAuth app for this deployment. Set without its secret, the registry boots, but nobody can sign in, and a warning in its log says so. | `Ov23li...` |
+| `GitHub__ClientSecret` | with `github` | That app's client secret. | `...` |
+| `SignIn__Providers` | no | The sign-in methods to offer, separated by commas, in the order the sign-in page shows them: `passkey`, `password`, `github`. Unset, see the table above. | `passkey,github` |
 | `GitHub__Registration` | no | Who may join with GitHub. `open`: any GitHub account. `invite`: only someone with an [invite](#invites). Unset, it is `open` when `SignIn__Providers` is unset too, and `invite` otherwise. Someone who has an account signs in either way. | `invite` |
 | `PublicOrigin` | yes with `passkey` (or `OpenIddict__Issuer`) | The registry's fixed https address. Passkeys belong to its host name. See [Passkeys](#passkeys). | `https://registry.example.com` |
 
@@ -222,6 +230,65 @@ people's data, and not reset their sign-in. No account is an administrator until
 - **Changing a running registry to `invite`:** an instance that still has the old setting goes on letting anyone join, so the
   change is complete once every old instance has stopped.
 
+### A password
+
+```
+SignIn__Providers=password
+```
+
+With `password` listed (or chosen by the address, above), someone with an invite joins without a GitHub account and without a passkey:
+they choose a name, and the registry makes them a password, 128 random bits shown once beside their eight recovery codes. Nobody chooses
+one. It is meant for a password manager: the page that shows it is a sign-in form, and pressing its button signs in and lets the browser's
+or the password manager's "save password" prompt keep it. They sign in from then on with that password alone, on the sign-in page's
+form, which has no user name. **Joining with a password always needs an invite.**
+
+- **Nothing can be guessed, so nothing is limited.** There is no lockout and no failure count, and a wrong password says only that it is
+  not one of this registry's. There is no user name, so nobody can find out who has an account.
+- **Only its SHA-256 is stored,** and the registry finds the account by it. It is in no log, trace or address the registry makes. With
+  `SignIn__Key` set, the password carries a tag, so a made-up one is refused without the database ([Sign-in key](#sign-in-key)).
+- **The pages need no JavaScript.** It is a plain form; the copy buttons are the only script.
+- **Lost?** A recovery code, or a link from you, signs in to `/account`, which makes a new password and shows it once. The old one
+  stops working at that moment. A signed-in person can make a new one there too, within ten minutes of signing in.
+- `password` works at any https address, an IP address included, which is what it is for. On a registry that does not offer
+  it, `/login/password`, `/join/password` and `/account/password` answer `404`.
+- **Deploying it over the release before:** its instances serve the migrated database, but do not know the `/login/password` form, so
+  a sign-in that reaches one answers `404` until the deploy replaces it.
+
+#### A home server without a GitHub app
+
+A registry on your own network, reached by an IP address such as `https://192.168.1.50`, cannot have passkeys (browsers allow them only on
+https host names) and need not have a GitHub app. Leave `SignIn__Providers`, `GitHub__ClientId` and `GitHub__ClientSecret` unset, and
+it offers a password by invite:
+
+```
+# no SignIn__Providers, no GitHub__ClientId, no GitHub__ClientSecret
+PublicOrigin=https://192.168.1.50
+```
+
+It still needs https: a production registry refuses the CLI's and claude.ai's sign-in over plain http, and its sign-in cookies are
+https-only. Put it behind a reverse proxy with a certificate your machines trust, such as one from your own certificate authority
+or Caddy's `tls internal` ([Behind the reverse proxy](#behind-the-reverse-proxy)).
+
+1. Start the registry. Its log says `Sign-in offers password. Registration is invite`.
+2. Make the first administrator's invite in the container, and open the link it prints (with no `PublicOrigin`, it prints the code to
+   paste at `/join`):
+
+   ```bash
+   docker exec protostar-registry dotnet Protostar.Registry.Api.dll create-invite --admin
+   ```
+
+3. Choose "a password", then a name. Save the password and the recovery codes in your password manager, and press the button.
+4. Invite everyone else from `/invites`.
+
+If you later give the registry an https host name, add `SignIn__Providers=passkey,password` to keep the passwords working while people
+add passkeys at `/account`; without the setting, the new address chooses passkeys alone and the passwords stop being offered.
+
+**As built (registry#298).** The address decides only when neither `SignIn__Providers` nor `GitHub__ClientId` is set: a host name over
+https, or `localhost`, gives passkeys, anything else (an IP address, or no address) a password, and the way not chosen answers `404`. A password is 26 characters
+(34 with `SignIn__Key`, whose last 8 characters are its tag), shown in groups of four; case, spaces and dashes do not matter when it is typed.
+One account has one password; a new one replaces it. The setup link in the log that ADR 0017 section 3 describes is not built yet:
+`create-invite --admin` makes the first administrator, as above.
+
 ### Passkeys
 
 ```
@@ -252,7 +319,7 @@ GitHub sign-in and needs no GitHub app.
 
 ### Getting back in
 
-A registry that offers passkeys gives each person three ways back in, and needs no email for any of them:
+A registry that offers passkeys or a password gives each person ways back in, and needs no email for any of them. With passkeys:
 
 | Lost | Way back |
 |---|---|
@@ -264,6 +331,8 @@ A registry that offers passkeys gives each person three ways back in, and needs 
   shown once, which replaces the old set. A change needs a sign-in less than ten minutes old; after that the page asks the person to
   sign in again. The last way in to an account cannot be removed. After a recovery code, "Remove every other passkey" removes all but
   the new one, for a device that was lost or stolen.
+- **With a password** instead, a recovery code or link signs in to `/account`, which makes a new password; the one that was lost
+  stops working then. Codes and links work as below.
 - **A recovery code or link does not remove the old passkeys.** The person may only have forgotten a device.
 - **An account that signs in only with GitHub** gets back in through GitHub's own account recovery, or a link from you.
 - Codes and links are stored only as hashes, and are in no log, trace or address the registry makes. A link is
@@ -285,7 +354,8 @@ docker exec protostar-registry dotnet Protostar.Registry.Api.dll create-recovery
   sign-ins until it is replaced. Run the command once the deploy has finished, or again after it, and give out the newest link.
 - **Cost:** on a registry that offers passkeys, each API request made with a CLI's sign-in looks up that sign-in, one query, so that one
   this command ended is refused at once. `/mcp` already did. Registries without passkeys look nothing more up.
-- A registry that does not offer passkeys answers `/account` and `/recover` with `404`, and the command refuses with exit code 1.
+- A registry that offers neither passkeys nor a password answers `/account` and `/recover` with `404`, and the command refuses with exit
+  code 1.
 
 ### Sign-in key
 

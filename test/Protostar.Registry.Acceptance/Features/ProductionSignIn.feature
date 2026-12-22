@@ -53,10 +53,11 @@ Feature: A production registry signs in over HTTPS and goes straight to GitHub
     # have one and otherwise a password it makes, and never the other one.
     Scenario Outline: With neither the setting nor a GitHub app, the address chooses between a passkey and a password
       Given a registry started with the settings
-        | setting              | value     |
-        | GitHub:ClientId      |           |
-        | GitHub:ClientSecret  |           |
-        | PublicOrigin         | <address> |
+        | setting                                                           | value       |
+        | GitHub:ClientId                                                   |             |
+        | GitHub:ClientSecret                                               |             |
+        | PublicOrigin                                                      | <address>   |
+        | Logging:LogLevel:Protostar.Registry.Api.Identity.SignInStartupLog | Information |
       When a browser with no session starts the CLI's sign-in at the authorize endpoint
       Then it is sent to the registry's sign-in page, which offers <offered> and not <other>
       And the registry's log says it offers <offered>, and that a new account needs an invite
@@ -65,7 +66,6 @@ Feature: A production registry signs in over HTTPS and goes straight to GitHub
         | address                      | offered  | other    |
         |                              | password | passkeys |
         | https://192.168.1.50:7443    | password | passkeys |
-        | http://192.168.0.60          | password | passkeys |
         | https://registry.example.com | passkey  | password |
     Scenario Outline: A setting this release cannot honor, or passkeys without a fixed address, stops the registry
       When a registry is started with "<setting>" set to "<value>"

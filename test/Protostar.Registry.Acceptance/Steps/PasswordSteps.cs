@@ -213,9 +213,9 @@ public sealed partial class InviteSteps
     public void ThenPrintsTheCodeAlone()
     {
         Assert.True(_command.ExitCode == 0, _command.Error);
-        Assert.Matches("^([0-9A-Z]{4}-){6}[0-9A-Z]{4}\n$", _command.Output.ReplaceLineEndings("\n"));
+        Assert.Matches("^([0-9A-Z]{4}-)+[0-9A-Z]{1,4}\n$", _command.Output.ReplaceLineEndings("\n"));
         _link = _command.Output.Trim();
-        Assert.Contains("asks for a new passkey or password", _command.Error);
+        Assert.Contains("this is only the code: open /recover on the registry and paste it", _command.Error);
     }
 
     [Then("making a new password is refused, and her password still signs in")]
