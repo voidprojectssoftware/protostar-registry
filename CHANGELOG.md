@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.21.0...v0.22.0) (2026-12-22)
+
+
+### Features
+
+* **auth:** no proof, no database connection, with SignIn__Key ([#286](https://github.com/voidprojectssoftware/protostar-registry/issues/286)) ([#302](https://github.com/voidprojectssoftware/protostar-registry/issues/302)) ([2194193](https://github.com/voidprojectssoftware/protostar-registry/commit/219419371a488d586dba1fb2786b05e0f2f87df1))
+
 ## [0.21.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.20.0...v0.21.0) (2026-12-21)
 
 
