@@ -253,7 +253,7 @@ public sealed partial class StartupOnFirstUseSteps(RegistryScenario scenario) : 
         {
             return new FormUrlEncodedContent(new Dictionary<string, string>
             {
-                ["code"] = "hello", ["credential"] = "{}", ["grant_type"] = "refresh_token", ["refresh_token"] = "hello", ["client_id"] = "protostar-cli",
+                ["code"] = "hello", ["credential"] = "{}", ["password"] = "hello", ["name"] = "carol", ["grant_type"] = "refresh_token", ["refresh_token"] = "hello", ["client_id"] = "protostar-cli",
             });
         }
 
@@ -563,6 +563,27 @@ public sealed partial class StartupOnFirstUseSteps(RegistryScenario scenario) : 
             return;
         }
 
+        if (request.Contains("/password") && !request.Contains("/account"))
+        {
+            var check = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+            const string alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+            var form = request switch
+            {
+                "POST /login/password with a made-up password" => new Dictionary<string, string> { ["password"] = RandomNumberGenerator.GetString(alphabet, 26) },
+                "POST /login/password with a made-up tagged password" => new() { ["password"] = RandomNumberGenerator.GetString(alphabet, 34) },
+                "POST /join/password with a made-up tagged invite" => new() { ["code"] = new string('A', 42), ["name"] = "carol" },
+                "POST /join/password with text that is no invite" => new() { ["code"] = "hello", ["name"] = "carol" },
+                _ => new() { ["password"] = "hello" },
+            };
+            form["check"] = check;
+            message.Content = new FormUrlEncodedContent(form);
+            if (!request.EndsWith("without the form's cookie"))
+                message.Headers.Add("Cookie", $"__Host-protostar.form-check={check}");
+            var answer = await http.SendAsync(message);
+            Assert.True(answer.StatusCode == HttpStatusCode.BadRequest, $"{request} was answered {(int)answer.StatusCode}: {await answer.Content.ReadAsStringAsync()}");
+            return;
+        }
+
         if (request.Contains("/recover"))
         {
             if (message.Method == HttpMethod.Get)
@@ -759,11 +780,11 @@ public sealed partial class StartupOnFirstUseSteps(RegistryScenario scenario) : 
         }, settings);
     }
 
-    // With the key, the registry offers passkeys too, so the table can say what their ceremonies open.
+    // With the key, the registry offers passkeys and a password too, so the table can say what their ceremonies and forms open.
     private Dictionary<string, string> SignInKeySettings() => _signInKey is null ? [] : new()
     {
         [SignInKey.Setting] = _signInKey,
-        ["SignIn:Providers"] = "passkey,github",
+        ["SignIn:Providers"] = "passkey,password,github",
         ["GitHub:Registration"] = "open",
         ["PublicOrigin"] = "https://localhost",
     };

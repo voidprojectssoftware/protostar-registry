@@ -38,7 +38,8 @@ Feature: A registry that checks on first use opens no database connection until 
 
     # With SignIn__Key (registry#283) a cookie is opened, and a made-up credential refused, without the database. This registry offers
     # passkeys too (registry#284): a ceremony starts, and an answer that names no account the key made is refused, without it. So is a
-    # recovery code the key did not tag, and every change on the account page from a browser that is not signed in (registry#285).
+    # recovery code the key did not tag, and every change on the account page from a browser that is not signed in (registry#285). It offers
+    # the password the registry makes as well (registry#298): one the key did not tag, and a join with an invite it did not tag, open nothing.
     # And no request without proof opens a connection at all (registry#286): /health needs a token, a signed-out browser goes from
     # /connect/authorize to sign in before the client is looked up, and a code or refresh token that does not decrypt is refused first.
     Scenario: What it opens when the registry has a sign-in key
@@ -100,6 +101,13 @@ Feature: A registry that checks on first use opens no database connection until 
         | POST /account/passkeys signed out                        | 5        | 0         |
         | POST /account/passkeys/remove-others signed out          | 5        | 0         |
         | POST /account/recovery-codes signed out                  | 5        | 0         |
+        | POST /account/password signed out                        | 5        | 0         |
+        | POST /login/password with text that is no password       | 5        | 0         |
+        | POST /login/password with a made-up password             | 5        | 0         |
+        | POST /login/password with a made-up tagged password      | 5        | 0         |
+        | POST /login/password without the form's cookie           | 5        | 0         |
+        | POST /join/password with text that is no invite          | 5        | 0         |
+        | POST /join/password with a made-up tagged invite         | 5        | 0         |
 
     # Listing projects opens 3 connections of its own.
     Scenario: Requests that arrive together share one run of the checks

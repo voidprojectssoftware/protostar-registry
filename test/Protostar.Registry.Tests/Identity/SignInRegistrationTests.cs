@@ -73,21 +73,64 @@ public sealed class SignInRegistrationTests
         Assert.Equal(["github", "dev"], services.GetRequiredService<AuthProviders>().All.Select(p => p.Hint));
     }
 
+    [Fact]
+    public async Task Without_a_GitHub_app_or_a_fixed_host_name_the_password_is_the_sole_provider_and_registered()
+    {
+        using var services = Compose("Production", []);
+
+        var providers = services.GetRequiredService<AuthProviders>();
+        Assert.Equal(PasswordSignInHandler.SchemeName, providers.Sole?.Scheme);
+        Assert.True(providers.OffersPassword);
+        Assert.True(providers.OffersRecovery);
+        Assert.False(providers.OffersPasskeys);
+        var schemes = await services.GetRequiredService<IAuthenticationSchemeProvider>().GetAllSchemesAsync();
+        Assert.Contains(schemes, s => s.Name == PasswordSignInHandler.SchemeName);
+        Assert.DoesNotContain(schemes, s => s.Name == PasskeySignInHandler.SchemeName);
+    }
+
+    [Fact]
+    public async Task Without_a_GitHub_app_at_an_https_host_name_passkeys_are_the_sole_provider_and_no_password_is_registered()
+    {
+        using var services = Compose("Production", new() { ["PublicOrigin"] = "https://registry.example.com" });
+
+        var providers = services.GetRequiredService<AuthProviders>();
+        Assert.Equal(PasskeySignInHandler.SchemeName, providers.Sole?.Scheme);
+        Assert.False(providers.OffersPassword);
+        var schemes = await services.GetRequiredService<IAuthenticationSchemeProvider>().GetAllSchemesAsync();
+        Assert.DoesNotContain(schemes, s => s.Name == PasswordSignInHandler.SchemeName);
+    }
+
     [Theory]
     [InlineData("Production", true, "Information: Sign-in offers github. Registration is open: any account these providers sign in may join.")]
-    [InlineData("Production", false, "Information: Sign-in offers github. Registration is open: any account these providers sign in may join.",
-        "Warning: Nobody can sign in: GitHub is the only sign-in this registry offers, and it needs GitHub__ClientId and GitHub__ClientSecret.")]
-    [InlineData("Development", false, "Information: Sign-in offers github, dev. Registration is open: any account these providers sign in may join.")]
+    [InlineData("Production", false, "Information: Sign-in offers password. Registration is invite: a new account needs an invite. " +
+        "Administrators make them at /invites. The command `create-invite --admin` makes one for the first administrator.")]
+    [InlineData("Development", false, "Information: Sign-in offers password, dev. Registration is invite: a new account needs an invite. " +
+        "Administrators make them at /invites. The command `create-invite --admin` makes one for the first administrator.")]
     public async Task Startup_says_what_is_offered_and_who_may_join(string environmentName, bool gitHubApp, params string[] expected)
     {
         var lines = new Lines();
-        using var services = Compose(environmentName, gitHubApp ? new() { ["GitHub:ClientId"] = "id", ["GitHub:ClientSecret"] = "secret" } : null, lines);
+        using var services = Compose(environmentName, gitHubApp ? new() { ["GitHub:ClientId"] = "id", ["GitHub:ClientSecret"] = "secret" } : [], lines);
 
         // Only the registry's own: Data Protection's would write a key to this machine's profile.
         foreach (var service in services.GetServices<IHostedService>().Where(s => s.GetType().Assembly == typeof(SignInRegistration).Assembly))
             await service.StartAsync(CancellationToken.None);
 
         Assert.Equal(expected, lines.Written);
+    }
+
+    [Fact]
+    public async Task A_GitHub_client_id_without_its_secret_offers_GitHub_and_warns_that_nobody_can_sign_in()
+    {
+        var lines = new Lines();
+        using var services = Compose("Production", new() { ["GitHub:ClientId"] = "id" }, lines);
+        foreach (var service in services.GetServices<IHostedService>().Where(s => s.GetType().Assembly == typeof(SignInRegistration).Assembly))
+            await service.StartAsync(CancellationToken.None);
+
+        Assert.Equal(
+        [
+            "Information: Sign-in offers github. Registration is open: any account these providers sign in may join.",
+            "Warning: Nobody can sign in: GitHub is the only sign-in this registry offers, and it needs GitHub__ClientSecret.",
+        ], lines.Written);
     }
 
     private sealed class Lines : ILoggerProvider, ILogger
@@ -109,15 +152,17 @@ public sealed class SignInRegistrationTests
         }
     }
 
+    // Without settings, a registry with a GitHub app, which offers GitHub as every release before the built-in sign-in did.
     private static ServiceProvider Compose(string environmentName, Dictionary<string, string?>? settings = null, ILoggerProvider? logs = null)
     {
+        settings ??= new() { ["GitHub:ClientId"] = "id", ["GitHub:ClientSecret"] = "secret" };
         var services = new ServiceCollection();
         services.AddLogging(logging =>
         {
             if (logs is not null)
                 logging.AddProvider(logs);
         });
-        services.AddRegistrySignIn(new ConfigurationBuilder().AddInMemoryCollection(settings ?? []).Build(), new HostingEnvironment { EnvironmentName = environmentName });
+        services.AddRegistrySignIn(new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), new HostingEnvironment { EnvironmentName = environmentName });
         return services.BuildServiceProvider();
     }
 }

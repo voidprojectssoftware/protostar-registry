@@ -3,7 +3,7 @@ using Protostar.Registry.Api.Identity;
 
 namespace Protostar.Registry.Tests.Identity;
 
-/// <summary>Contract tests for <see cref="SignInSettings"/>: unset is GitHub as before, and what cannot be honored is refused by name.</summary>
+/// <summary>Contract tests for <see cref="SignInSettings"/>: unset is GitHub as before with a GitHub app, the built-in sign-in chosen by the address without one, and what cannot be honored is refused by name.</summary>
 public sealed class SignInSettingsTests
 {
     [Theory]
@@ -18,16 +18,46 @@ public sealed class SignInSettingsTests
         Assert.Empty(settings.MissingGitHubSettings);
     }
 
-    [Theory]
-    [InlineData(null, null, new[] { "GitHub__ClientId", "GitHub__ClientSecret" })]
-    [InlineData("", " ", new[] { "GitHub__ClientId", "GitHub__ClientSecret" })]
-    [InlineData("id", null, new[] { "GitHub__ClientSecret" })]
-    public void Unset_without_a_whole_GitHub_app_still_offers_GitHub_and_says_what_is_missing(string? id, string? secret, string[] missing)
+    [Fact]
+    public void Unset_with_a_GitHub_client_id_and_no_secret_still_offers_GitHub_and_says_what_is_missing()
     {
-        var settings = Read(null, id: id, secret: secret);
+        var settings = Read(null, id: "id", secret: null);
 
         Assert.Equal(["github"], settings.Providers);
-        Assert.Equal(missing, settings.MissingGitHubSettings);
+        Assert.Equal(["GitHub__ClientSecret"], settings.MissingGitHubSettings);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("https://192.168.1.50:7443", null)]
+    [InlineData("http://192.168.0.60", null)]
+    [InlineData("http://registry.example.com", null)]
+    [InlineData("https://[::1]", null)]
+    [InlineData(null, "https://10.0.0.5/")]
+    public void Unset_without_a_GitHub_app_offers_a_password_where_passkeys_cannot_work(string? publicOrigin, string? issuer)
+    {
+        foreach (var (id, secret) in new[] { ((string?)null, (string?)null), ("", " "), (null, "secret") })
+        {
+            var settings = Read(null, id: id, secret: secret, publicOrigin: publicOrigin, issuer: issuer);
+
+            Assert.Equal(["password"], settings.Providers);
+            Assert.Null(settings.Passkeys);
+            Assert.Empty(settings.MissingGitHubSettings);
+            Assert.True(settings.InviteOnly);
+        }
+    }
+
+    [Theory]
+    [InlineData("https://registry.example.com", null, "registry.example.com")]
+    [InlineData("https://localhost:7443", null, "localhost")]
+    [InlineData(null, "https://registry.example.com/", "registry.example.com")]
+    public void Unset_without_a_GitHub_app_offers_passkeys_where_they_work(string? publicOrigin, string? issuer, string rpId)
+    {
+        var settings = Read(null, "open", id: null, secret: null, publicOrigin: publicOrigin, issuer: issuer);
+
+        Assert.Equal(["passkey"], settings.Providers);
+        Assert.Equal(rpId, settings.Passkeys!.RpId);
+        Assert.True(settings.InviteOnly);
     }
 
     [Theory]
@@ -50,7 +80,6 @@ public sealed class SignInSettingsTests
 
     [Theory]
     [InlineData("passkey", "open", "SignIn__Providers lists passkey, which needs the registry's fixed address: set PublicOrigin")]
-    [InlineData("github,Password", "open", "SignIn__Providers lists password, which is not available in this release")]
     [InlineData("gitlab", "open", "SignIn__Providers has 'gitlab'")]
     [InlineData("github,", "open", "SignIn__Providers has 'github,'")]
     [InlineData("github,github", "open", "more than once")]
@@ -79,6 +108,35 @@ public sealed class SignInSettingsTests
     public void A_passkey_account_always_needs_an_invite_and_a_GitHub_one_when_asked(string providers, string? registration, bool inviteOnly) =>
         Assert.Equal(inviteOnly, Read(providers, registration, publicOrigin: "https://registry.example.com").InviteOnly);
 
+    [Theory]
+    [InlineData("password", null, new[] { "password" })]
+    [InlineData("password,github", "open", new[] { "password", "github" })]
+    [InlineData(" GitHub , PASSWORD ", null, new[] { "github", "password" })]
+    public void A_password_can_be_listed_at_any_address(string providers, string? registration, string[] offered)
+    {
+        foreach (var origin in new[] { null, "https://192.168.1.50:7443", "https://registry.example.com" })
+        {
+            var settings = Read(providers, registration, publicOrigin: origin);
+
+            Assert.Equal(offered, settings.Providers);
+            Assert.Null(settings.Passkeys);
+        }
+    }
+
+    [Theory]
+    [InlineData("password", "open", true)]
+    [InlineData("password,github", "open", false)]
+    [InlineData("password,github", null, true)]
+    public void A_password_account_always_needs_an_invite_and_a_GitHub_one_when_asked(string providers, string? registration, bool inviteOnly) =>
+        Assert.Equal(inviteOnly, Read(providers, registration).InviteOnly);
+
+    [Fact]
+    public void Passkeys_and_a_password_can_be_listed_together_at_a_host_name() =>
+        Assert.Equal(["passkey", "password"], Read("passkey,password", publicOrigin: "https://registry.example.com").Providers);
+
+    [Fact]
+    public void A_password_alone_needs_no_GitHub_app() => Assert.Empty(Read("password", id: null, secret: null).MissingGitHubSettings);
+
     [Fact]
     public void Passkeys_alone_need_no_GitHub_app()
     {
@@ -101,7 +159,7 @@ public sealed class SignInSettingsTests
     }
 
     private static SignInSettings Read(
-        string? providers, string? registration = null, string? id = "id", string? secret = "secret", string? publicOrigin = null) =>
+        string? providers, string? registration = null, string? id = "id", string? secret = "secret", string? publicOrigin = null, string? issuer = null) =>
         SignInSettings.From(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["SignIn:Providers"] = providers,
@@ -109,5 +167,6 @@ public sealed class SignInSettingsTests
             ["GitHub:ClientId"] = id,
             ["GitHub:ClientSecret"] = secret,
             ["PublicOrigin"] = publicOrigin,
+            ["OpenIddict:Issuer"] = issuer,
         }).Build());
 }

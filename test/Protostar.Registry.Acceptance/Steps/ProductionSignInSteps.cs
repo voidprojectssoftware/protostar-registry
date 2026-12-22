@@ -39,6 +39,29 @@ public sealed class ProductionSignInSteps
     public void ThenItHasWarned(string settings) => Assert.Contains(
         _scenario.Factory.Logs.Entries, entry => entry.Level == LogLevel.Warning && entry.Message.Contains("Nobody can sign in") && entry.Message.Contains(settings));
 
+    [Then("^it is sent to the registry's sign-in page, which offers (password|passkey) and not (passkeys|password)$")]
+    public async Task ThenItIsSentToTheSignInPage(string offered, string other)
+    {
+        Assert.Equal(HttpStatusCode.Redirect, _response!.StatusCode);
+        var location = _response.Headers.Location!.OriginalString;
+        Assert.StartsWith("/login?returnUrl=", location);
+        await BrowseAsync(location);
+        var page = await _response.Content.ReadAsStringAsync();
+        var (password, passkey) = ($"action=\"{PasswordEndpoints.SignInPath}\"", "data-passkey=\"get\"");
+        Assert.Contains(offered == "password" ? password : passkey, page);
+        Assert.DoesNotContain(offered == "password" ? passkey : password, page);
+        Assert.DoesNotContain("provider=github", page);
+
+        // The way not offered is not there at all.
+        using var browser = _scenario.Factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+        var notOffered = offered == "password" ? PasskeyEndpoints.SignInOptionsPath : PasswordEndpoints.SignInPath;
+        Assert.Equal(HttpStatusCode.NotFound, (await browser.PostAsync(notOffered, new FormUrlEncodedContent(new Dictionary<string, string>()))).StatusCode);
+    }
+
+    [Then("the registry's log says it offers {word}, and that a new account needs an invite")]
+    public void ThenTheLogSaysWhatItOffers(string offered) => Assert.Contains(_scenario.Factory.Logs.Entries, entry =>
+        entry.Message.StartsWith($"Sign-in offers {offered}. Registration is invite", StringComparison.Ordinal));
+
     [When("a browser with no session starts the CLI's sign-in at the authorize endpoint")]
     public async Task WhenABrowserWithNoSessionStartsSignIn()
     {
