@@ -91,7 +91,7 @@ wait_for_postgres() {
 
 # --- backup ------------------------------------------------------------------------------------------------
 
-# write_backup <dir>: the database dump, the object store's files and the registry folder, as maintain.md
+# write_backup <dir>: the database dump, the object store's files and the registry folder, as back-up-and-restore.md
 # describes, plus the release it was taken on (rollback starts that release again). A subshell, so its umask
 # keeps the backup readable by you alone.
 write_backup() (
