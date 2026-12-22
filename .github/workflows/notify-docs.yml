@@ -1,0 +1,24 @@
+name: notify-docs
+
+# Asks for the documentation site to be rebuilt when docs/ changes on main, as protostar-docs does for its own changes
+# (its notify-deploy.yml). The shared workflow owns the sign-in and the request; it uses the organization's
+# VOIDPROJECTS_DEPLOY_APP_ID and VOIDPROJECTS_DEPLOY_PRIVATE_KEY secrets, so this repo needs none of its own.
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notify-docs
+  cancel-in-progress: true
+
+jobs:
+  notify:
+    uses: voidprojectssoftware/voidprojects-workflows/.github/workflows/notify-repo.yml@main
+    secrets: inherit
+    with:
+      target-repo: protostar-docs-infra
+      event-type: docs-content-updated

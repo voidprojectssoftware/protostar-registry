@@ -1,0 +1,52 @@
+name: docs-check
+
+# Builds the documentation site (voidprojectssoftware/protostar-docs) with this pull request's docs/, so a page that
+# does not render or a broken link is found here. After the merge it would stop the site from deploying at all.
+#
+# Never make this a required check: it runs only when docs/ changes, and GitHub waits forever for a required check
+# that does not run. The other product's docs come from its main, so a break there fails this too; the log names the page.
+on:
+  pull_request:
+    paths: ['docs/**', '.github/workflows/docs-check.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs-site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: protostar-docs
+    steps:
+      # Side by side, because the site takes a product's docs from a checkout beside its own.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: protostar-registry
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: voidprojectssoftware/protostar-docs
+          ref: main
+          path: protostar-docs
+
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: protostar-docs/package-lock.json
+
+      - run: npm ci
+
+      # With CI set, fetch-docs takes every product from GitHub. Without it, it copies this checkout and fetches the rest.
+      - name: Collect the docs, this pull request's included
+        env:
+          CI: 'false'
+        run: node scripts/fetch-docs.mjs
+
+      - run: npm run build:no-fetch
