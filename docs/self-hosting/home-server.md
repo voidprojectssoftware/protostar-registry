@@ -1,79 +1,76 @@
 ---
 sidebar_position: 2
-title: A server on your home network
+title: How to run a registry on your home network
+sidebar_label: On your home network
 ---
 
-# A server on your home network
+# How to run a registry on your home network
 
-Run a registry you keep, on a Linux machine on your own network, for yourself or a few people. Other
-machines on the network connect to it at `https://<server address>:7443`. It is not reachable from the
-internet unless you forward a port to it; for that, see [Reachable from anywhere](./public-server.md).
+This gives you a registry you keep, on a Linux machine on your own network. Other machines reach it at `https://<its address>:7443`. It serves
+HTTPS itself with a certificate you make, so it needs no reverse proxy.
 
-The registry serves HTTPS itself here, with a certificate you make, so no reverse proxy is needed. If you
-already run a reverse proxy with a certificate your machines trust (Nginx Proxy Manager, Caddy, Traefik),
-follow [Reachable from anywhere](./public-server.md) instead, with your local hostname as the public one.
+If you already run a proxy with a certificate your machines trust, follow [How to run a registry on a public address](./public-server.md)
+with your local host name instead.
 
 ## Before you start
 
-- **A Linux machine with Docker Engine** (see [What it runs on](./index.md#what-it-runs-on) for others), that stays on, with a fixed address on your network: an IP address
-  your router always gives it, or a name your network resolves (for example `homeserver.lan`).
-- **openssl** and **curl** on that machine (most distributions have both).
-- **A GitHub account.** People sign in with GitHub, so you create a GitHub OAuth app in step 2. It costs
-  nothing and takes two minutes.
-- The **`protostar` CLI** on each machine that will use the registry
-  ([install it](https://github.com/voidprojectssoftware/protostar-cli#install-the-cli)).
+You need:
 
-Run steps 1 to 7 on the server, in one terminal. Steps 2 and 3 keep the GitHub secret and the certificate's
-password in shell variables only, and step 5 writes them to `registry.env`; if the terminal closes before step
-5, run `. ./settings.sh` and steps 2.5 and 3 again (step 3 makes a new certificate, which is fine before
-anyone trusts it).
+- A Linux machine with Docker Engine that stays on, with an address that does not change: an IP address your router always gives it, or a name your
+  network resolves, such as `homeserver.lan`.
+- `openssl` and `curl` on it.
+- The [`protostar` command](https://github.com/voidprojectssoftware/protostar-cli#install-the-cli) on each machine that will use the registry.
 
-The containers are named `protostar-postgres`, `protostar-objectstore` and `protostar-registry`, on a network
-called `protostar`. If you already ran [the trial](./try-it-locally.md) on this machine, throw it away first
-(its last section): the names would collide.
+Run steps 1 to 7 on the server, in one terminal. If it closes before step 5, run `. ./settings.sh` and do steps 2 and 3 again.
 
 ## 1. Make a folder and write down the address
 
-Everything the registry needs on disk lives in this folder. Change the three values to yours before you
-run this (or edit `settings.sh` afterwards and run `. ./settings.sh` again):
+Change the values to yours before you run this. For `TAG`, take the [newest release](https://github.com/voidprojectssoftware/protostar-registry/releases).
 
 ```bash
 mkdir -p ~/protostar-registry && cd ~/protostar-registry
 cat > settings.sh <<'EOF'
 REGISTRY_ADDRESS=192.168.1.50   # how other machines reach this server: its IP address or its name
 PORT=7443                       # the port the registry listens on
-TAG=v0.3.0                      # the registry release to run (see "Which version to run")
+TAG=v0.23.0                     # the registry release to run
 EOF
 . ./settings.sh
 echo "The registry will be https://$REGISTRY_ADDRESS:$PORT"
 ```
 
-Use the newest release for `TAG` (see [Which version to run](./index.md#which-version-to-run)).
+## 2. Choose how people sign in
 
-## 2. Create a GitHub OAuth app
+**With a password the registry makes.** This needs no other service, and v0.23.0 or newer. People join with an invite from you.
 
-1. Print the callback URL GitHub needs:
+```bash
+SIGN_IN_SETTINGS="SignIn__Providers=password"
+```
+
+**Or with GitHub.** Any release has it.
+
+1. Print the callback address GitHub needs:
    ```bash
    echo "https://$REGISTRY_ADDRESS:$PORT/signin-github"
    ```
-2. Open [github.com/settings/applications/new](https://github.com/settings/applications/new) (or, for an
-   organization, its Settings, then Developer settings, then OAuth Apps, then New OAuth App). Pick an
-   **OAuth App**, not a GitHub App.
-3. Fill in:
-   - **Application name:** anything, for example `protostar registry (home)`
-   - **Homepage URL:** `https://github.com/voidprojectssoftware/protostar-registry` (any URL works)
-   - **Authorization callback URL:** the URL from step 2.1, exactly
+2. Open [github.com/settings/applications/new](https://github.com/settings/applications/new). For an organization, go to its Settings, Developer
+   settings, OAuth Apps, New OAuth App. It has to be an **OAuth App**, not a GitHub App.
+3. Give it any name and homepage address. For **Authorization callback URL**, enter the address from step 1 exactly.
 4. Select **Register application**, then **Generate a new client secret**. GitHub shows the secret once.
-5. Give both values to the shell (the secret is not echoed):
+5. Give both values to the shell. The secret is not shown as you type:
    ```bash
    read -rp "GitHub client ID: " GITHUB_CLIENT_ID
    read -rsp "GitHub client secret: " GITHUB_CLIENT_SECRET; echo
+   SIGN_IN_SETTINGS="GitHub__ClientId=$GITHUB_CLIENT_ID
+   GitHub__ClientSecret=$GITHUB_CLIENT_SECRET
+   GitHub__Registration=invite"
    ```
+   If anybody with a GitHub account who can reach the server may join, leave out the `GitHub__Registration` line.
+
+[How to choose how people sign in](./people/choose-sign-in.md) compares these, and passkeys.
 
 ## 3. Make a TLS certificate
 
-The CLI only talks to a registry over HTTPS. This makes a self-signed certificate for the server's address,
-valid for a little over two years:
+This makes a self-signed certificate for the server's address, good for a little over two years:
 
 ```bash
 if [[ $REGISTRY_ADDRESS =~ ^[0-9.]+$ ]]; then SAN="IP:$REGISTRY_ADDRESS"; else SAN="DNS:$REGISTRY_ADDRESS"; fi
@@ -86,29 +83,22 @@ openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes \
   -addext "extendedKeyUsage=serverAuth" \
   -keyout tls/tls.key -out tls/tls.crt
 openssl pkcs12 -export -inkey tls/tls.key -in tls/tls.crt -passout "pass:$TLS_PASSWORD" -out tls/tls.pfx
-chmod 644 tls/tls.pfx    # the registry runs as UID 1654 and must read it; the password stays in registry.env
+chmod 644 tls/tls.pfx    # the registry's user, UID 1654, must read it; its password goes into registry.env
 ```
-
-Each machine that uses the registry will trust `tls/tls.crt` in step 8.
 
 ## 4. Make the token keys
 
-The registry signs the tokens it gives the CLI with two keys of its own. Make them once and keep them:
-replacing them signs everyone out.
+The registry signs what it gives the CLI with two keys. Make them once and keep them, because replacing them signs everybody out.
 
 ```bash
 curl -fsSLO "https://raw.githubusercontent.com/voidprojectssoftware/protostar-registry/$TAG/scripts/generate-token-certificates.sh"
 bash generate-token-certificates.sh --mode 644 token-certs
 ```
 
-`--mode 644` makes the two `.pfx` files readable by the registry's user (UID 1654), and the script says what it
-set. They are encrypted with the passwords in `token-certs/passwords.env`, which stays mode 600, readable only by
-you. To make the key files readable by the registry's user alone, run
-`sudo bash generate-token-certificates.sh --owner 1654 token-certs` instead: it leaves them mode 600, owned by
-UID 1654, and gives `passwords.env` back to you.
+The key files are readable by every user of the server, and encrypted with passwords that only you can read. To let only the registry's user
+read them, run `sudo bash generate-token-certificates.sh --owner 1654 token-certs` instead.
 
-Download `registry.sh` too, the script that [upgrades, backs up and rolls back](./maintain.md#upgrade-to-a-new-version)
-this server later:
+Download the script that upgrades and backs up this server later:
 
 ```bash
 curl -fsSLO "https://raw.githubusercontent.com/voidprojectssoftware/protostar-registry/$TAG/scripts/registry.sh"
@@ -117,8 +107,7 @@ chmod +x registry.sh
 
 ## 5. Write the settings file
 
-This writes `registry.env` with random passwords for Postgres and the object store and everything the
-registry needs. Only you can read it.
+This makes the passwords for Postgres and the object store, and writes them with everything else into `registry.env`, which only you can read:
 
 ```bash
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
@@ -138,16 +127,15 @@ ConnectionStrings__registrydb=Host=protostar-postgres;Database=registry;Username
 ObjectStore__ServiceUrl=http://protostar-objectstore:9000
 ObjectStore__AccessKey=$OBJECTSTORE_ACCESS_KEY
 ObjectStore__SecretKey=$OBJECTSTORE_SECRET_KEY
-GitHub__ClientId=$GITHUB_CLIENT_ID
-GitHub__ClientSecret=$GITHUB_CLIENT_SECRET
-OpenIddict__Issuer=https://$REGISTRY_ADDRESS:$PORT
+$SIGN_IN_SETTINGS
+PublicOrigin=https://$REGISTRY_ADDRESS:$PORT
 OpenIddict__SigningCertificate__Path=/token-certs/signing.pfx
 OpenIddict__EncryptionCertificate__Path=/token-certs/encryption.pfx
 EOF
 )
 ```
 
-Every setting is described in [Running the registry in production](../deploy/production.md#environment-variables).
+[Settings](../reference/settings.md) describes each of them.
 
 ## 6. Start the registry
 
@@ -167,7 +155,7 @@ docker run -d --name protostar-objectstore --network protostar --restart unless-
   rustfs/rustfs:1.0.5
 ```
 
-Then the registry. `./registry.sh update` runs this same command when you [upgrade](./maintain.md#upgrade-to-a-new-version):
+Then the registry:
 
 ```bash
 cd ~/protostar-registry && . ./settings.sh
@@ -180,61 +168,65 @@ docker run -d --name protostar-registry --network protostar --restart unless-sto
   ghcr.io/voidprojectssoftware/protostar-registry:$TAG
 ```
 
-`--restart unless-stopped` starts all three again when the server reboots.
+All three start again when the server does.
 
 ## 7. Check that it is running
 
 ```bash
 until curl -sk https://localhost:$PORT/health | grep -q Healthy; do sleep 2; done
-curl -sk https://localhost:$PORT/health; echo
 curl -sk https://localhost:$PORT/v1/meta; echo
 curl -sk https://localhost:$PORT/.well-known/openid-configuration | grep -o '"issuer": *"[^"]*"'
 ```
 
-You should see `Healthy`, the version you chose in `/v1/meta`, and
-`"issuer": "https://<your address>:<port>/"`. If the loop never ends, `docker logs protostar-registry` says why:
-a missing setting is named in its last lines.
+You should see the version you chose and `"issuer": "https://<your address>:<port>/"`. If the first line never ends, `docker logs protostar-registry` names
+what is wrong in its last lines.
 
-## 8. Connect a machine
+## 8. Trust the certificate on each machine
 
-Do this on each machine that will use the registry (the server too, if you use Claude Code there).
+Do this on every machine that will use the registry, and on the server too if you use Claude Code there. Copy the certificate over, for example with
+`scp server:protostar-registry/tls/tls.crt protostar-registry.crt`, then:
 
-1. Copy `~/protostar-registry/tls/tls.crt` from the server to the machine, for example with
-   `scp server:protostar-registry/tls/tls.crt protostar-registry.crt`.
-2. Trust it:
-   - **Linux:** the CLI reads extra trusted certificates from `SSL_CERT_DIR`. Run this, and add the `export`
-     line to your `~/.bashrc`:
-     ```bash
-     mkdir -p ~/.protostar-certs && cp protostar-registry.crt ~/.protostar-certs/
-     export SSL_CERT_DIR=$HOME/.protostar-certs:/etc/ssl/certs
-     ```
-   - **macOS:** `security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db protostar-registry.crt`
-   - **Windows (PowerShell):** `Import-Certificate -FilePath protostar-registry.crt -CertStoreLocation Cert:\CurrentUser\Root`
+- **Linux:** run this, and add the `export` line to your `~/.bashrc`:
+  ```bash
+  mkdir -p ~/.protostar-certs && cp protostar-registry.crt ~/.protostar-certs/
+  export SSL_CERT_DIR=$HOME/.protostar-certs:/etc/ssl/certs
+  ```
+- **macOS:** `security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db protostar-registry.crt`
+- **Windows (PowerShell):** `Import-Certificate -FilePath protostar-registry.crt -CertStoreLocation Cert:\CurrentUser\Root`
 
-   On macOS and Windows this also stops the browser's certificate warning on the sign-in page; on Linux the
-   browser may still warn once, and it is safe to continue to your own server.
-3. Sign in, with your own address and port:
-   ```bash
-   protostar auth login --registry https://192.168.1.50:7443
-   ```
-   Your browser goes through the registry to GitHub (GitHub is its only sign-in, so there is no page to choose
-   on). Approve the app the first time, and the CLI prints
-   `Signed in to https://192.168.1.50:7443 as <your GitHub login>.` The registry is now this machine's default.
+On Linux your browser may still warn about the certificate. It is your own server, so it is safe to continue.
 
-   If the CLI says `The SSL connection could not be established`, this machine does not trust the certificate
-   yet: check step 2 (on Linux, that `SSL_CERT_DIR` is exported in this terminal). If GitHub says the
-   `redirect_uri` is not associated with the application, the OAuth app's callback URL is not exactly
-   `https://<address>:<port>/signin-github`.
-4. Back up your sessions, and have new ones backed up as you work:
-   ```bash
-   protostar sessions push
-   protostar setup
-   ```
+## 9. Join and connect
 
-Anyone with a GitHub account who can reach the server can sign in and keep their own sessions there; they
-cannot see yours. Keep the port closed to the internet unless you mean to share it.
+If people need an invite, which they do unless you left out the `GitHub__Registration` line, make your own first. On the server:
+
+```bash
+docker exec protostar-registry dotnet Protostar.Registry.Api.dll create-invite --admin
+```
+
+Open the link it prints, and follow the page. With a password, save the password and the recovery codes in your password manager before you go on: they
+are shown once. You are now the administrator, and can [invite others](./people/invite-people.md) at `https://<your address>:<port>/invites`.
+
+Then connect the machine, with your own address and port:
+
+```bash
+protostar auth login --registry https://192.168.1.50:7443
+protostar sessions push
+protostar setup
+```
+
+Your browser opens for the sign-in, and the terminal then says `Signed in to https://192.168.1.50:7443`. The second command backs up your sessions, and the third has new
+ones backed up as you work.
+
+## If it does not work
+
+| You see | Do |
+|---|---|
+| `The SSL connection could not be established` | This machine does not trust the certificate. On Linux, check that `SSL_CERT_DIR` is set in this terminal |
+| GitHub says the `redirect_uri` is not associated with the application | The OAuth app's callback is not exactly `https://<address>:<port>/signin-github` |
+| The log names `SignIn__Providers` and the registry stops | The release in `TAG` does not have that way to sign in. Use a newer one, or GitHub |
+| `relation "__EFMigrationsHistory" does not exist` in the log of a first start | Nothing. The registry looks for the table before it makes it |
 
 ## Next
 
-- [Upgrade, back up and restore](./maintain.md): set up backups now, before you need them.
-- [Running the registry in production](../deploy/production.md) for every setting.
+[Set up backups](./back-up-and-restore.md) now, before you need them. Keep the port closed to the internet unless you mean to share the registry.
