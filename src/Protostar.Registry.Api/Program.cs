@@ -462,7 +462,8 @@ app.UseBrowserPageHeaders();
 // Around authentication, where the GitHub callback signs in: someone without an account and an invite gets a page, not an account.
 app.UseJoinRefusals();
 
-// With SignIn:Key, a browser that is not signed in goes from /connect/authorize to sign in before OpenIddict looks up the client.
+// With SignIn:Key, the browser's sign-in is read before OpenIddict looks up the client at /connect/authorize and /connect/logout, so it is the
+// request's proof; a browser that is not signed in goes from /connect/authorize to sign in first.
 app.UseSignInBeforeClientLookup();
 
 app.UseAuthentication();

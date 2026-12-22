@@ -307,8 +307,11 @@ Self-hosters leave it unset. Their keys stay in Postgres, nothing is tagged, and
 - **`/health` needs a token** (read-only will do) rather than answering without the database. Answering without it would say "healthy"
   of a registry whose schema or bucket the checks refuse, and the deploy's smoke test exists to notice exactly that. With a token, the checks
   run and a refusal is answered as everywhere else. `/alive` stays open.
-- **The signed-out redirect** at `/connect/authorize` is the same one the endpoint makes, the only provider or the sign-in page, so a
-  GitHub-only registry still goes straight to GitHub. `prompt=none` from a signed-out browser is sent to sign in too, since the registry cannot
+- **The cookie is read before OpenIddict.** OpenIddict handles `/connect/authorize` and `/connect/logout` as authentication starts, before
+  the default scheme reads the cookie, and looks up the client first. So the cookie is read before; without that, the guard refuses even a
+  signed-in browser there. The signed-out redirect is the same one the endpoint makes, the only provider or the sign-in page, so a
+  GitHub-only registry still goes straight to GitHub. A signed-out browser at `/connect/logout` that names a client's address is refused
+  (`proof-required`): nothing is signed in, and the address cannot be checked. The CLI never calls it. `prompt=none` from a signed-out browser is sent to sign in too, since the registry cannot
   check the redirect address it would answer to without the client.
 - **Checked by enumeration.** A scenario asks every endpoint the registry maps, with nothing, made-up cookies and made-up tokens, and
   fails on a connection, a `5xx` or a `proof-required`; another adds a route that forgets and sees it refused. Without the key nothing changes,

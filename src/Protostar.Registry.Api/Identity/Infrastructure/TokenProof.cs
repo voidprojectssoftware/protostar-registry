@@ -57,27 +57,39 @@ public static class TokenProof
                 .SetType(OpenIddictValidationHandlerType.Custom)
                 .Build()));
 
-    /// <summary>Sends a browser that is not signed in from <c>/connect/authorize</c> to sign in, before OpenIddict looks up the client; does nothing without <c>SignIn__Key</c>.</summary>
+    /// <summary>Reads the browser's sign-in before OpenIddict looks up the client at <c>/connect/authorize</c> and <c>/connect/logout</c>, and sends a browser that is not signed in from <c>/connect/authorize</c> to sign in; does nothing without <c>SignIn__Key</c>.</summary>
     /// <remarks>
+    /// <para>
+    /// OpenIddict handles both requests as authentication starts, before the cookie is read, and looks up the client first. Read here, the
+    /// cookie is the request's proof, so a signed-in browser goes on as before.
+    /// </para>
+    /// <para>
     /// <b>Cost:</b> a client that is not registered, or names a redirect address it may not use, is told so after the sign-in, not before. The
-    /// sign-in comes back to the same request, which is then checked as before. Goes after the forwarded headers and before authentication.
+    /// sign-in comes back to the same request, which is then checked as before. A browser that is not signed in and asks <c>/connect/logout</c>
+    /// to send it to a client's address is refused (<c>proof-required</c>): it has nothing to sign out of, and the address cannot be checked.
+    /// Goes after the forwarded headers and before authentication.
+    /// </para>
     /// </remarks>
     public static IApplicationBuilder UseSignInBeforeClientLookup(this WebApplication app) =>
         !app.Services.GetRequiredService<ProofTags>().Required ? app : app.Use(async (context, next) =>
         {
-            if (IsAuthorize(context.Request.Path) &&
-                !(await context.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Succeeded)
+            var path = context.Request.Path;
+            if (Is(path, "/connect/authorize") || Is(path, "/connect/logout"))
             {
-                await AuthEndpoints.SignInFirst(context, context.RequestServices.GetRequiredService<AuthProviders>()).ExecuteAsync(context);
-                return;
+                var signedIn = (await context.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Succeeded;
+                if (!signedIn && Is(path, "/connect/authorize"))
+                {
+                    await AuthEndpoints.SignInFirst(context, context.RequestServices.GetRequiredService<AuthProviders>()).ExecuteAsync(context);
+                    return;
+                }
             }
 
             await next(context);
         });
 
-    // As OpenIddict matches it: the path without case, with or without a trailing slash.
-    private static bool IsAuthorize(PathString path) =>
-        path.StartsWithSegments("/connect/authorize", StringComparison.OrdinalIgnoreCase, out var rest) && (!rest.HasValue || rest == "/");
+    // As OpenIddict matches an endpoint: the path without case, with or without a trailing slash.
+    private static bool Is(PathString path, string endpoint) =>
+        path.StartsWithSegments(endpoint, StringComparison.OrdinalIgnoreCase, out var rest) && (!rest.HasValue || rest == "/");
 
     /// <summary>The reference OpenIddict made, when <paramref name="code"/> ends in a tag this registry made for it; otherwise <c>null</c>.</summary>
     private static string? Untagged(string code, ProofTags tags)
