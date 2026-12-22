@@ -9,15 +9,33 @@ namespace Protostar.Registry.Tests.Search.Domain;
 /// <summary>Contract tests for how long <see cref="SecretRedactor"/> may take, and what it does when a pattern runs out of time.</summary>
 /// <remarks>
 /// Redaction runs inline in chunk appends and redacted reads, so a pattern that backtracks quadratically lets anyone who
-/// can upload text tie up the server's CPU (registry#80: a 400 KB base64url blob took 160 s). Each input here is a
-/// megabyte shaped to make one pattern start and fail an attempt at every position it can. Linear patterns take a
-/// fraction of a second on them; the bound is generous so a slow CI machine does not flake, and a quadratic pattern
-/// would blow it by orders of magnitude.
+/// can upload text tie up the server's CPU (registry#80: a 400 KB base64url blob took 160 s). Each input here is shaped
+/// to make one pattern start and fail an attempt at every position it can. The tests time a megabyte of each shape
+/// against a sixteenth of a megabyte of the same shape and bound the growth, not the time: a linear scan grows about
+/// 16 times, a quadratic one about 256 times, and a busy machine slows both runs alike. A pattern that backtracks for
+/// minutes on the megabyte runs out of <see cref="SecretRedactor.MatchTimeout"/> instead, and the text comes back
+/// unscannable, which fails the test as well. The class runs alone so the rest of the suite does not share its cores.
 /// </remarks>
+[Collection(nameof(RedactorTiming))]
 public sealed class SecretRedactorLinearityTests
 {
     private const int Megabyte = 1_000_000;
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(4);
+    private const int Sixteenth = Megabyte / 16;
+
+    // Linear growth is 16, quadratic 256; this sits between them, a factor of four from each.
+    private const double MostGrowth = 64;
+
+    // Each size is timed this many times, interleaved, and the fastest of each counts: a pause from the scheduler or
+    // the collector lengthens some runs, never shortens one.
+    private const int Runs = 3;
+
+    // Below this the sixteenth counts as this long, so a scan too quick to time steadily cannot make a linear
+    // megabyte look quadratic. A quadratic pattern spends far longer than this on the sixteenth.
+    private static readonly TimeSpan SmallestSixteenth = TimeSpan.FromMilliseconds(2);
+
+    // A backstop for growth that hides under the timeout: no run of a megabyte may take this long, however busy the
+    // machine. Linear runs take a fraction of a second.
+    private static readonly TimeSpan Ceiling = TimeSpan.FromSeconds(30);
 
     private static string Fill(string unit, int length)
     {
@@ -54,58 +72,91 @@ public sealed class SecretRedactorLinearityTests
     ];
 
     // Each shape ends with, or is made of, the words that switch the slow patterns' prefilters on.
-    private static string Adversarial(string shape) => shape switch
+    private static string Adversarial(string shape, int length) => shape switch
     {
-        "base64url" => Base64Url(Megabyte) + " token",
-        "dotted" => Dotted(Megabyte) + " token",
-        "dashed" => Fill("a-", Megabyte) + " token",
-        "token-colons" => Fill("token:", Megabyte),
-        "token-equals" => Fill("token=", Megabyte),
-        "open-quotes" => Fill("password: \"", Megabyte),
-        "escaped-open-quotes" => Fill("\\\"password\\\":\\\"x ", Megabyte),
-        "jwt-starts" => Fill("eyJ-", Megabyte),
-        "openai-starts" => Fill("sk-", Megabyte),
-        "pem-headers" => Fill("-----BEGIN " + "RSA PRIVATE KEY-----", Megabyte),
-        "url-schemes" => Dotted(Megabyte) + "://u:p",
-        "connection-strings" => Fill("password=a;", Megabyte),
-        "bearers" => Fill("Bearer ", Megabyte / 2) + Fill("a-", Megabyte / 2),
-        "name-value-pairs" => Fill("\"name\":\"DB_PASSWORD\",\"value\":\"", Megabyte),
-        "github-starts" => Fill("gh" + "p_", Megabyte),
-        "spaces" => "token" + Fill(" ", Megabyte) + "x",
+        "base64url" => Base64Url(length) + " token",
+        "dotted" => Dotted(length) + " token",
+        "dashed" => Fill("a-", length) + " token",
+        "token-colons" => Fill("token:", length),
+        "token-equals" => Fill("token=", length),
+        "open-quotes" => Fill("password: \"", length),
+        "escaped-open-quotes" => Fill("\\\"password\\\":\\\"x ", length),
+        "jwt-starts" => Fill("eyJ-", length),
+        "openai-starts" => Fill("sk-", length),
+        "pem-headers" => Fill("-----BEGIN " + "RSA PRIVATE KEY-----", length),
+        "url-schemes" => Dotted(length) + "://u:p",
+        "connection-strings" => Fill("password=a;", length),
+        "bearers" => Fill("Bearer ", length / 2) + Fill("a-", length / 2),
+        "name-value-pairs" => Fill("\"name\":\"DB_PASSWORD\",\"value\":\"", length),
+        "github-starts" => Fill("gh" + "p_", length),
+        "spaces" => "token" + Fill(" ", length) + "x",
         _ => throw new ArgumentOutOfRangeException(nameof(shape)),
     };
+
+    /// <summary>
+    /// Times <paramref name="redact"/> on <paramref name="sixteenth"/> and <paramref name="megabyte"/> and fails if the
+    /// megabyte's time grows faster than linearly, if any run of it passes <see cref="Ceiling"/>, or if
+    /// <paramref name="redact"/> says a pattern ran out of time.
+    /// </summary>
+    private static void AssertLinear(string what, string sixteenth, string megabyte, Func<string, bool> redact)
+    {
+        Assert.True(redact(sixteenth), $"The {what} sixteenth came back unscannable.");
+
+        var fastestSixteenth = TimeSpan.MaxValue;
+        var fastestMegabyte = TimeSpan.MaxValue;
+        for (var run = 0; run < Runs; run++)
+        {
+            fastestSixteenth = Min(fastestSixteenth, Time(what, "sixteenth", sixteenth, redact));
+            var took = Time(what, "megabyte", megabyte, redact);
+            Assert.True(took < Ceiling, $"Redacting the {what} megabyte took {took.TotalMilliseconds:F0} ms.");
+            fastestMegabyte = Min(fastestMegabyte, took);
+        }
+
+        var growth = fastestMegabyte / Max(fastestSixteenth, SmallestSixteenth);
+        Assert.True(growth < MostGrowth,
+            $"Redacting the {what} megabyte took {fastestMegabyte.TotalMilliseconds:F1} ms and its sixteenth "
+            + $"{fastestSixteenth.TotalMilliseconds:F1} ms: {growth:F0} times longer for 16 times the text.");
+    }
+
+    private static TimeSpan Time(string what, string size, string text, Func<string, bool> redact)
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        var watch = Stopwatch.StartNew();
+        var scanned = redact(text);
+        watch.Stop();
+        Assert.True(scanned, $"The {what} {size} came back unscannable after {watch.ElapsedMilliseconds} ms.");
+        return watch.Elapsed;
+    }
+
+    private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
+
+    private static TimeSpan Max(TimeSpan a, TimeSpan b) => a > b ? a : b;
 
     [Theory]
     [MemberData(nameof(Shapes))]
     public void A_megabyte_shaped_to_backtrack_is_redacted_in_linear_time(string shape)
     {
-        var text = Adversarial(shape);
-
         // Every pattern runs, whatever the prefilters would skip.
-        var watch = Stopwatch.StartNew();
-        string redacted;
         using (SecretRedactor.WithoutPrefilters())
-            redacted = SecretRedactor.Redact(text);
-        watch.Stop();
-
-        Assert.NotEqual(SecretRedactor.Unscannable, redacted);
-        Assert.True(watch.Elapsed < Bound, $"Redacting the {shape} megabyte took {watch.ElapsedMilliseconds} ms.");
+            AssertLinear(shape, Adversarial(shape, Sixteenth), Adversarial(shape, Megabyte),
+                text => SecretRedactor.Redact(text) != SecretRedactor.Unscannable);
     }
 
     [Fact]
     public void A_gmail_style_response_line_is_redacted_in_linear_time()
     {
         // The issue's sample: a tool result holding a Gmail API response, a megabyte of base64url beside a nextPageToken.
-        var line = "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"{\\\"messages\\\":[{\\\"payload\\\":{\\\"body\\\":{\\\"data\\\":\\\""
-            + Base64Url(Megabyte) + "\\\"}}}],\\\"nextPageToken\\\":\\\"0123456789\\\"}\"}]}}";
-        var output = new ArrayBufferWriter<byte>();
+        static string Line(int length) =>
+            "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"{\\\"messages\\\":[{\\\"payload\\\":{\\\"body\\\":{\\\"data\\\":\\\""
+            + Base64Url(length) + "\\\"}}}],\\\"nextPageToken\\\":\\\"0123456789\\\"}\"}]}}";
 
-        var watch = Stopwatch.StartNew();
-        JsonLineRedactor.Redact(Encoding.UTF8.GetBytes(line), output);
-        watch.Stop();
-
-        Assert.DoesNotContain("unscannable", Encoding.UTF8.GetString(output.WrittenSpan));
-        Assert.True(watch.Elapsed < Bound, $"Redacting the line took {watch.ElapsedMilliseconds} ms.");
+        AssertLinear("Gmail line", Line(Sixteenth), Line(Megabyte), line =>
+        {
+            var output = new ArrayBufferWriter<byte>();
+            JsonLineRedactor.Redact(Encoding.UTF8.GetBytes(line), output);
+            return !Encoding.UTF8.GetString(output.WrittenSpan).Contains("unscannable");
+        });
     }
 
     [Fact]
@@ -144,3 +195,7 @@ public sealed class SecretRedactorLinearityTests
         Assert.Equal("[redacted:unscannable]", lines[1]);
     }
 }
+
+/// <summary>Tests that time the redactor run one at a time and alone, so the rest of the suite does not slow them.</summary>
+[CollectionDefinition(nameof(RedactorTiming), DisableParallelization = true)]
+public sealed class RedactorTiming;
