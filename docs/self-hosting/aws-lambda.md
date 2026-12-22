@@ -120,6 +120,10 @@ These three and `migrate` do not need `SignIn__Key`. If they have one that is ma
 
 ## Make the first account
 
+The first account needs no invite and is the administrator's, but on Lambda the registry has a `SignIn__Key`, so only a GitHub sign-in makes it that way:
+with GitHub, run `protostar auth login --registry <PublicOrigin>` as soon as the function answers. With passkeys or a password, or with
+`SignIn__FirstAccountIsAdministrator=false` (recommended for a registry the internet reaches at once), make an invite for it.
+
 Run this once as a task, as you run `migrate`. It needs the database, the token certificates, `PublicOrigin` and the function's `SignIn__Key`:
 
 ```

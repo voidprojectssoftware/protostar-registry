@@ -6,11 +6,22 @@ sidebar_label: Invite people
 
 # How to invite people
 
-An invite is a link that makes one account, once. You need one for the first person on a new registry, and then for everybody else.
+An invite is a link that makes one account, once. Everybody needs one, except the first person on a new registry.
 
 ## Make the first administrator
 
-On a new registry, run this on the server, in your own terminal:
+On a new registry, the first account is the administrator's and needs no invite. Sign in right after the registry starts, before anybody else
+can reach it:
+
+```bash
+protostar auth login --registry https://registry.example.com
+```
+
+The browser opens the registry's sign-in page, which says the registry has no accounts yet. Make the first account there, with any way in it offers.
+A registry with GitHub alone makes it as you come back from GitHub.
+
+If the registry has `SignIn__FirstAccountIsAdministrator=false`, or a `SignIn__Key` and no GitHub, make an invite for yourself instead. Run this on the
+server, in your own terminal:
 
 ```bash
 docker exec protostar-registry dotnet Protostar.Registry.Api.dll create-invite --admin

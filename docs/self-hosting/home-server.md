@@ -198,13 +198,20 @@ On Linux your browser may still warn about the certificate. It is your own serve
 
 ## 9. Join and connect
 
-If people need an invite, which they do unless you left out the `GitHub__Registration` line, make your own first. On the server:
+The first account on the registry needs no invite and is its administrator. Make it now, before anybody else on your network does:
+
+```bash
+protostar auth login --registry https://192.168.1.50:7443
+```
+
+The sign-in page says the registry has no accounts yet: choose **Make the first account**. With GitHub alone, coming back from GitHub makes it. If you set `SignIn__FirstAccountIsAdministrator=false`,
+make an invite for yourself on the server instead, and open the link it prints:
 
 ```bash
 docker exec protostar-registry dotnet Protostar.Registry.Api.dll create-invite --admin
 ```
 
-Open the link it prints, and follow the page. With a password, save the password and the recovery codes in your password manager before you go on: they
+Follow the page. With a password, save the password and the recovery codes in your password manager before you go on: they
 are shown once. You are now the administrator, and can [invite others](./people/invite-people.md) at `https://<your address>:<port>/invites`.
 
 Then connect the machine, with your own address and port:
