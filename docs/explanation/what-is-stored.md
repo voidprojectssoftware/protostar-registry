@@ -61,7 +61,7 @@ stored original does not change.
 |---|---|
 | You, signed in, or with your access token | Everything of yours, originals included |
 | Another person on the same registry | Nothing of yours. The registry answers as if it did not exist. There is no sharing |
-| An administrator | Nothing of yours. They can invite people, and see who invited whom |
+| An administrator | Nothing of yours. They can invite people, see who invited whom, and choose the administrators. They can also make a recovery link into your account, as the operator can, which signs them in as you |
 | Whoever runs the server, or can reach its database, its store, its settings or a backup | **Everything, of everybody** |
 | An OpenTelemetry collector, if the operator set one | Names, ids, sizes and times, such as skill names and memory file paths. [No content](../reference/telemetry.md#what-is-sent-and-what-never-is) |
 | GitHub, if people sign in with it | That somebody signed in to this registry |

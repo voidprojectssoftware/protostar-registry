@@ -94,6 +94,12 @@ internal sealed class RegistryDocumentTransformer : IOpenApiDocumentTransformer
             },
             new()
             {
+                Name = ApiTags.Administration,
+                Description = "Who am I, and administering the registry from a client: invites, accounts, administrators and recovery links (ADR 0021). " +
+                    "Everything but `GET /v1/account` needs a CLI sign-in with the `registry:admin` scope, from an administrator's account.",
+            },
+            new()
+            {
                 Name = ApiTags.Telemetry,
                 Description = "The OTLP relay: a signed-in client's traces and logs, forwarded to the registry's own collector with the " +
                     "caller's user and machine stamped on them. Offered only when the registry has an OTLP/HTTP endpoint.",
@@ -132,5 +138,6 @@ internal static class ApiTags
     public const string OAuth = "OAuth and OpenID Connect";
     public const string SignIn = "Sign-in pages";
     public const string AccessTokens = "Access tokens";
+    public const string Administration = "Administration";
     public const string Telemetry = "Telemetry";
 }

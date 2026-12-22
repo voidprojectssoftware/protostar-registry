@@ -173,6 +173,10 @@ public static class AuthEndpoints
         if (account.User is not { } user)
             return SignInFirst(context, providers);
 
+        // Administering is given only to an administrator's account, which it is now (ADR 0021). The services ask again on every request.
+        if (request.HasScope(RegistryAuthorization.AdminScope) && !user.IsAdministrator)
+            return Refuse(Errors.AccessDenied, $"This account is not an administrator of the registry, so it cannot be given the {RegistryAuthorization.AdminScope} scope.");
+
         var identity = new ClaimsIdentity(
             authenticationType: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme,
             nameType: Claims.Name,

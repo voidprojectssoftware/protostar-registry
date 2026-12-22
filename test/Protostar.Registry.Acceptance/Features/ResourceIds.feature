@@ -12,6 +12,7 @@ Feature: Every resource the API returns carries its id
     Given a running registry
     Then every object schema a successful answer returns has an "id" property, except these
       | schema                         | why                                                                                              |
+      | AccountListResponse            | envelope: the accounts, each with its id                                                         |
       | AgentListResponse              | envelope: the agents and the removed names                                                       |
       | AgentRemovedItem               | a removed name, not an agent: a tombstone never takes over an id; the agent it named keeps its own |
       | AgentRemovedVersionItem        | a version number and hash inside a removed name                                                  |
@@ -26,8 +27,10 @@ Feature: Every resource the API returns carries its id
       | ConfigurationRemovedItem       | a removed name, not a configuration: a tombstone never takes over an id                          |
       | ConfigurationSourceResponse    | where a configuration version was copied from: a machine and its snapshot version                |
       | CreatedAccessTokenResponse     | envelope: the access token (with its id) and its value, shown once                               |
+      | CreatedRecoveryLinkResponse    | a link shown once, naming its account as accountId; stored only as a hash                        |
       | CurrentAccessTokenResponse     | envelope: the access token (with its id) and the login                                           |
       | EntryDifferenceResponse        | one entry of a computed comparison                                                               |
+      | InviteListResponse             | envelope: the invites, each with its id                                                          |
       | MachineSpecificResponse        | a reason inside a computed comparison                                                            |
       | MemoryCopyView                 | one machine's copy of a memory file, named by machineId inside the file                          |
       | MemoryMoveOrigin               | where a moved memory file was (project and path); the file's id is on the move answer         |
@@ -48,6 +51,7 @@ Feature: Every resource the API returns carries its id
       | ProjectViewResponse            | a folder's view: the project the folder resolves to, named by projectId                          |
       | SecretPatternResponse          | one secret pattern, named by its type, inside the served set                                     |
       | SecretPatternsResponse         | the secret patterns the registry holds values back with, named by their version; stored nowhere  |
+      | SignedOutResponse              | counts of what a recovery link's sign-out-everywhere ended                                       |
       | SkillBulkPushResponse          | envelope: one answer per skill pushed, each with its id                                          |
       | SkillFileResponse              | a file inside a skill version, named by its path                                                 |
       | SkillListResponse              | envelope: the skills and the removed names                                                       |

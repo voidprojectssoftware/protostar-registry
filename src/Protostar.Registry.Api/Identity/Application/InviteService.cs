@@ -127,8 +127,11 @@ public sealed class InviteService
     }
 
     /// <summary>Revokes an invite, whoever made it.</summary>
-    /// <returns>Whether it was revoked; not when it was used first, even at the same moment, or <paramref name="caller"/> is not an administrator.</returns>
-    public async Task<bool> RevokeAsync(RegistryCaller caller, Guid id, CancellationToken cancellationToken)
+    /// <returns>
+    /// Whether it was revoked; not when it was used first, even at the same moment, when no invite has the id, or when <paramref name="caller"/> is
+    /// not an administrator.
+    /// </returns>
+    public async Task<InviteRevocation> RevokeAsync(RegistryCaller caller, Guid id, CancellationToken cancellationToken)
     {
         using var activity = ProtostarTelemetry.StartService<InviteService>();
         activity.Resource(ProtostarAttributes.ResourceKinds.Invite, id: id).Caller(caller);
@@ -137,25 +140,31 @@ public sealed class InviteService
             if (!await IsAdministratorAsync(caller, cancellationToken))
             {
                 activity.Refused("not-an-administrator");
-                return false;
+                return InviteRevocation.NotAnAdministrator;
             }
 
             var invite = await _db.Invites.SingleOrDefaultAsync(i => i.Id == id, cancellationToken);
-            if (invite?.Revoke(DateTimeOffset.UtcNow) != true)
+            if (invite is null)
             {
-                activity.Refused(invite is null ? "not-found" : "invite-over");
-                return false;
+                activity.Refused("not-found");
+                return InviteRevocation.NotFound;
+            }
+
+            if (!invite.Revoke(DateTimeOffset.UtcNow))
+            {
+                activity.Refused("invite-over");
+                return InviteRevocation.Over;
             }
 
             await _db.SaveChangesAsync(cancellationToken);
             activity.Outcome(ProtostarOutcome.Ok);
-            return true;
+            return InviteRevocation.Revoked;
         }
         catch (DbUpdateConcurrencyException)
         {
             // Someone joined with it, or another administrator revoked it, since it was read.
             activity.Refused("invite-over");
-            return false;
+            return InviteRevocation.Over;
         }
         catch (Exception exception)
         {
@@ -184,3 +193,19 @@ public sealed class InviteService
 /// <param name="UsedBy">Who joined with it, or <c>null</c>.</param>
 public sealed record InviteView(
     Guid Id, bool ForAdministrator, DateTimeOffset CreatedAt, string? CreatedBy, DateTimeOffset ExpiresAt, JoinRefusal? Over, string? UsedBy);
+
+/// <summary>What revoking an invite did.</summary>
+public enum InviteRevocation
+{
+    /// <summary>Nobody can join with it now.</summary>
+    Revoked,
+
+    /// <summary>The caller is not an administrator; nothing changed.</summary>
+    NotAnAdministrator,
+
+    /// <summary>No invite has the id.</summary>
+    NotFound,
+
+    /// <summary>It was used, revoked or had expired already.</summary>
+    Over,
+}

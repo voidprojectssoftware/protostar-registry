@@ -90,4 +90,16 @@ internal static partial class IdentityLog
     /// <remarks>The id only. The password it replaced no longer signs in.</remarks>
     [LoggerMessage(Level = LogLevel.Information, Message = "The account {AccountId} has a new password; the one it had no longer signs in.")]
     public static partial void PasswordReplaced(this ILogger logger, Guid accountId);
+
+    /// <remarks>Ids only (ADR 0021).</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "The account {AccountId} was made an administrator by the administrator {AdministratorId}.")]
+    public static partial void AdministratorMade(this ILogger logger, Guid accountId, Guid administratorId);
+
+    /// <remarks>Ids only (ADR 0021).</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "The account {AccountId} is no longer an administrator, by the administrator {AdministratorId}.")]
+    public static partial void AdministratorRemoved(this ILogger logger, Guid accountId, Guid administratorId);
+
+    /// <remarks>A warning, as the link gets into the account. The ids only: never the link (ADR 0021).</remarks>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The administrator {AdministratorId} made a recovery link for the account {AccountId}.")]
+    public static partial void RecoveryLinkMadeByAdministrator(this ILogger logger, Guid accountId, Guid administratorId);
 }

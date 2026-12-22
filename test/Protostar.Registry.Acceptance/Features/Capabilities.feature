@@ -87,6 +87,7 @@ Feature: The registry says which features it serves
       | memory-written-at        |
       | otlp-relay               |
       | userinfo-administrator   |
+      | administration           |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -168,3 +169,4 @@ Feature: The registry says which features it serves
       | memory-written-at        |
       | otlp-relay               |
       | userinfo-administrator   |
+      | administration           |

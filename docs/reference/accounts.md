@@ -29,8 +29,10 @@ The numbers and rules behind signing in. [How sign-in works, and why](../explana
   do not matter when it is typed.
 - **Recovery codes:** eight, shown once when an account without GitHub is made. Each works once. A new set replaces the old.
 - **A change at `/account`** needs a sign-in less than ten minutes old. The last way in to an account cannot be removed.
-- **An administrator** can make, list and revoke invites at `/invites`, and nothing else. The first account on a registry is one, made without an invite
-  (`SignIn__FirstAccountIsAdministrator`, on by default). Any other account is one only when `create-invite --admin` or `make-admin` makes it one.
+- **An administrator** can make, list and revoke invites, at `/invites` or from the CLI, and from the CLI list the accounts, make and remove
+  administrators and make recovery links ([Administration API](./administration-api.md)). A registry always keeps one administrator. The first
+  account on a registry is one, made without an invite (`SignIn__FirstAccountIsAdministrator`, on by default). Any other account is one only when
+  `create-invite --admin`, `make-admin` or another administrator makes it one.
 - **The first account:** while the registry has no account, its sign-in page links to `/join`, which makes the first account without an invite, with
   any provider the registry offers. A GitHub sign-in makes it without that page too. If two people make the first account at the same moment, one
   is the administrator, and the other is told that joining needs an invite now (or joins as an ordinary account where anyone may join). With
@@ -43,9 +45,9 @@ Both are links with a code after a `#`, which browsers do not send, so the code 
 
 | | Made by | Good for | Form |
 |---|---|---|---|
-| Invite | An administrator at `/invites`, signed in with a browser. No access token can | 7 days | `/join#<code>` |
+| Invite | An administrator at `/invites`, or from the CLI with `registry:admin`. No access token can | 7 days | `/join#<code>` |
 | Invite | `create-invite`, on the server | 24 hours | `/join#<code>` |
-| Recovery link | `create-recovery-link`, on the server | 24 hours. A new one replaces the last | `/recover#<code>` |
+| Recovery link | `create-recovery-link`, on the server, or an administrator from the CLI | 24 hours. A new one replaces the last | `/recover#<code>` |
 
 An invite's code has 26 characters, or 42 with a sign-in key. A recovery code or link has 20, or 28. Someone whose browser runs no JavaScript pastes the
 link on the page.
@@ -60,4 +62,6 @@ link on the page.
 
 - An access token has 57 characters, or 89 with a sign-in key. It carries the name of a machine, and a read-only one is refused every change.
 - An MCP client asks for the scope `registry:read` to read, or `registry` to write as well.
+- The CLI asks for `registry:admin` as well to administer. Only an administrator's account is given it, and no other client may ask
+  ([ADR 0021](../architecture/decisions/0021-administering-the-registry-needs-its-own-scope.md)).
 - A revoked access token is refused from its next request. So is a CLI's or MCP client's sign-in that `--sign-out-everywhere` ended.

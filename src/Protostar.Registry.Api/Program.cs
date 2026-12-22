@@ -92,7 +92,8 @@ builder.Services.AddOpenIddict()
         options.AddEventHandler(ClientMetadataDocumentClients.Descriptor)
             .AddEventHandler(ClientMetadataDocumentDiscovery.Descriptor);
 
-        options.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.Email, RegistryAuthorization.FullScope, RegistryAuthorization.ReadScope);
+        options.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.Email, RegistryAuthorization.FullScope, RegistryAuthorization.ReadScope,
+            RegistryAuthorization.AdminScope);
 
         // The one resource (RFC 8707) a token can be issued for is the MCP endpoint, whose identifier is the registry's own origin
         // and so is only known per request. AuthEndpoints checks the resource against it instead of a list fixed at startup.
@@ -165,6 +166,7 @@ builder.Services.AddRegistryForwardedHeaders(builder.Configuration);
 // cookie/GitHub login.
 builder.Services.AddRegistryAuthorization();
 builder.Services.AddScoped<AccessTokenService>();
+builder.Services.AddScoped<AdministrationService>();
 
 // Consent for clients the registry did not seed (#135): their metadata documents, fetched safely and cached, the consents
 // themselves, and the antiforgery tokens of the consent forms, bound to the browser's sign-in.
@@ -530,6 +532,7 @@ app.MapAccountPageEndpoints();
 app.MapInvitePageEndpoints();
 app.MapBrowserPageAssets();
 app.MapAccessTokenEndpoints();
+app.MapAdministrationEndpoints();
 app.MapClientConsentEndpoints();
 app.MapConsentPageEndpoints();
 app.MapSkillEndpoints();
