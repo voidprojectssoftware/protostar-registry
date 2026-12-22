@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.24.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.23.0...v0.24.0) (2026-12-22)
+
+
+### Features
+
+* **apphost:** serve the documentation site with this checkout's docs live ([#307](https://github.com/voidprojectssoftware/protostar-registry/issues/307)) ([c6951ea](https://github.com/voidprojectssoftware/protostar-registry/commit/c6951eaa9523c5a31f0c1f12cc555ec3f66ca697))
+* **identity:** an administrator's API for the CLI, behind a registry:admin scope ([#322](https://github.com/voidprojectssoftware/protostar-registry/issues/322)) ([#323](https://github.com/voidprojectssoftware/protostar-registry/issues/323)) ([0d7a674](https://github.com/voidprojectssoftware/protostar-registry/commit/0d7a6749dc9fcd011d5eaf298ebb4641e6093574))
+* **identity:** the first account on a registry becomes its administrator ([#321](https://github.com/voidprojectssoftware/protostar-registry/issues/321)) ([#324](https://github.com/voidprojectssoftware/protostar-registry/issues/324)) ([4abd205](https://github.com/voidprojectssoftware/protostar-registry/commit/4abd205f8e3626871b47354dc9763ba4bb6190ea))
+
 ## [0.23.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.22.0...v0.23.0) (2026-12-22)
 
 
