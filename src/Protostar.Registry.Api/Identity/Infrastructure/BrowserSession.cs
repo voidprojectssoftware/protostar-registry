@@ -78,7 +78,7 @@ public static class BrowserSession
         };
     }
 
-    /// <summary>Signs the browser in to <paramref name="account"/>, after a way in that names the account itself: a passkey or a recovery code.</summary>
+    /// <summary>Signs the browser in to <paramref name="account"/>, after a way in that names the account itself: a passkey, a password or a recovery code.</summary>
     /// <remarks>
     /// The cookie names the account and its name, and has no <see cref="ClaimTypes.NameIdentifier"/>, which the release before reads as a
     /// GitHub id (<see cref="BrowserSignIn"/>): an instance of that release, still serving during a deploy, fails that request and makes no
@@ -87,7 +87,7 @@ public static class BrowserSession
     /// </remarks>
     /// <param name="context">The request.</param>
     /// <param name="account">The account.</param>
-    /// <param name="passkeyId">The passkey it signed in with, or <c>null</c> for a recovery code.</param>
+    /// <param name="passkeyId">The passkey it signed in with, or <c>null</c> for a password or a recovery code.</param>
     public static Task SignInAsync(HttpContext context, User account, Guid? passkeyId)
     {
         List<Claim> claims = [new(BrowserSignIn.AccountClaim, account.Id.ToString()), new(ClaimTypes.Name, account.Login)];

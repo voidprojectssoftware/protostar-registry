@@ -25,6 +25,13 @@ public sealed class ProofKind
     /// </remarks>
     public static readonly ProofKind Recovery = new("recovery", tagLength: 5);
 
+    /// <summary>A password the registry made (<see cref="GeneratedPassword"/>).</summary>
+    /// <remarks>
+    /// As short as a recovery code's, because a password is sometimes typed on a phone. The tag only saves the lookup: the 128 random bits
+    /// before it are what nobody can guess.
+    /// </remarks>
+    public static readonly ProofKind Password = new("password", tagLength: 5);
+
     /// <summary>An OpenIddict authorization code: a reference to a row, which <c>/connect/token</c> would otherwise look up whatever it is sent.</summary>
     /// <remarks>Nobody types it; it goes from the browser's redirect to the client and back.</remarks>
     public static readonly ProofKind AuthorizationCode = new("authorization-code", tagLength: 16);

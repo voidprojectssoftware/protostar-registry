@@ -6,14 +6,17 @@ using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Identity;
 
-/// <summary>The account page in the browser: the account's passkeys and recovery codes (ADR 0017 sections 4 and 5).</summary>
+/// <summary>The account page in the browser: the account's passkeys or password, and its recovery codes (ADR 0017 sections 2, 4 and 5).</summary>
 /// <remarks>
 /// <para>
 /// It works from the registry's sign-in cookie, as the invites page does, so no access token can change how anyone signs in. Every change is a
 /// <c>POST</c> with an antiforgery token bound to the sign-in (<see cref="BrowserSession"/>), and needs a sign-in less than ten minutes old
 /// (<see cref="RecentSignIn"/>), which <see cref="AccountWaysInService"/> checks.
 /// </para>
-/// <para>A registry without recovery (<see cref="AuthProviders.OffersRecovery"/>) answers every address here <c>404</c>, as it did before.</para>
+/// <para>
+/// A registry without recovery (<see cref="AuthProviders.OffersRecovery"/>) answers every address here <c>404</c>, as it did before. One without
+/// passkeys answers the passkeys' addresses <c>404</c>, and one without a password the password's.
+/// </para>
 /// </remarks>
 public static class AccountPageEndpoints
 {
@@ -34,7 +37,12 @@ public static class AccountPageEndpoints
             .Produces<string>(StatusCodes.Status200OK, "text/html")
             .ProducesRedirect("To the sign-in page, when the browser is not signed in.");
 
-        page.MapPost("/passkeys/options", BeginAddAsync)
+        var passkeys = page.MapGroup("/passkeys")
+            .AddEndpointFilter((context, next) => context.HttpContext.RequestServices.GetRequiredService<AuthProviders>().OffersPasskeys
+                ? next(context)
+                : ValueTask.FromResult<object?>(Results.NotFound()));
+
+        passkeys.MapPost("/options", BeginAddAsync)
             .DisableAntiforgery()
             .WithName("BeginAddingPasskey")
             .WithSummary("Begin adding a passkey to the account")
@@ -43,7 +51,7 @@ public static class AccountPageEndpoints
             .Produces<string>(StatusCodes.Status200OK, "application/json")
             .Produces<string>(StatusCodes.Status400BadRequest, "application/json");
 
-        page.MapPost("/passkeys", AddAsync)
+        passkeys.MapPost("", AddAsync)
             .DisableAntiforgery()
             .WithName("AddPasskey")
             .WithSummary("Add a passkey to the account")
@@ -53,7 +61,7 @@ public static class AccountPageEndpoints
             .Produces<string>(StatusCodes.Status400BadRequest, "text/html")
             .Produces<string>(StatusCodes.Status409Conflict, "text/html");
 
-        page.MapPost("/passkeys/{id:guid}/rename", RenameAsync)
+        passkeys.MapPost("/{id:guid}/rename", RenameAsync)
             .DisableAntiforgery()
             .WithName("RenamePasskey")
             .WithSummary("Rename one of the account's passkeys")
@@ -61,7 +69,7 @@ public static class AccountPageEndpoints
             .ProducesRedirect("Back to the page.")
             .Produces<string>(StatusCodes.Status400BadRequest, "text/html");
 
-        page.MapPost("/passkeys/{id:guid}/remove", RemoveAsync)
+        passkeys.MapPost("/{id:guid}/remove", RemoveAsync)
             .DisableAntiforgery()
             .WithName("RemovePasskey")
             .WithSummary("Remove one of the account's passkeys")
@@ -71,13 +79,27 @@ public static class AccountPageEndpoints
             .Produces<string>(StatusCodes.Status400BadRequest, "text/html")
             .Produces<string>(StatusCodes.Status409Conflict, "text/html");
 
-        page.MapPost("/passkeys/remove-others", RemoveOthersAsync)
+        passkeys.MapPost("/remove-others", RemoveOthersAsync)
             .DisableAntiforgery()
             .WithName("RemoveOtherPasskeys")
             .WithSummary("Remove every passkey but the ones this browser signed in with or added since")
             .WithDescription("Takes the page's form, with its antiforgery token. Needs a sign-in less than ten minutes old. After signing in with a " +
                 "recovery code it removes every passkey made before then; it never removes the account's last way in.")
             .ProducesRedirect("Back to the page.")
+            .Produces<string>(StatusCodes.Status400BadRequest, "text/html")
+            .Produces<string>(StatusCodes.Status409Conflict, "text/html");
+
+        page.MapPost("/password", ReplacePasswordAsync)
+            .AddEndpointFilter((context, next) => context.HttpContext.RequestServices.GetRequiredService<AuthProviders>().OffersPassword
+                ? next(context)
+                : ValueTask.FromResult<object?>(Results.NotFound()))
+            .DisableAntiforgery()
+            .WithName("MakePassword")
+            .WithSummary("Make a new password for the account")
+            .WithDescription("Takes the page's form, with its antiforgery token. Needs a sign-in less than ten minutes old. The password the account had " +
+                "stops working, in the same save that stores the new one. `404` when the registry does not offer a password.")
+            .Produces<string>(StatusCodes.Status200OK, "text/html")
+            .WithResponseDescription(StatusCodes.Status200OK, "A page with the new password, shown this once, in a form that signs in with it.")
             .Produces<string>(StatusCodes.Status400BadRequest, "text/html")
             .Produces<string>(StatusCodes.Status409Conflict, "text/html");
 
@@ -101,7 +123,7 @@ public static class AccountPageEndpoints
         var goOn = GoOn(returnUrl);
         if (await waysIn.ViewAsync(await BrowserAsync(context), cancellationToken) is not { } account)
             return Results.Redirect($"/login?returnUrl={Uri.EscapeDataString(AccountPages.Self(goOn))}");
-        return AccountPages.Show(context, antiforgery, settings.Passkeys!, account, goOn, AccountPages.Notice(done));
+        return AccountPages.Show(context, antiforgery, settings.Passkeys, account, goOn, AccountPages.Notice(done, passkeys: settings.Passkeys is not null));
     }
 
     private static async Task<IResult> BeginAddAsync(HttpContext context, AccountWaysInService waysIn, IAntiforgery antiforgery)
@@ -150,6 +172,21 @@ public static class AccountPageEndpoints
             : await RefusedAsync(context, waysIn, settings, antiforgery, browser, goOn, refusal!.Value);
     }
 
+    private static async Task<IResult> ReplacePasswordAsync(
+        HttpContext context, AccountWaysInService waysIn, SignInSettings settings, IAntiforgery antiforgery, CancellationToken cancellationToken)
+    {
+        if (!await antiforgery.IsRequestValidAsync(context))
+            return AccountPages.Expired(context);
+        var form = await context.Request.ReadFormAsync(cancellationToken);
+        var goOn = GoOn(form[JoinPages.ReturnUrlField]);
+        var browser = await BrowserAsync(context);
+        var (password, login, refusal) = await waysIn.ReplacePasswordAsync(browser, cancellationToken);
+        if (password is null)
+            return await RefusedAsync(context, waysIn, settings, antiforgery, browser, goOn, refusal!.Value);
+        // The page's form signs in with the new password, so a password manager offers to save it; then the account page, or what was waiting.
+        return PasswordPages.Shown(context, login!, password, codes: null, AccountPages.Self(goOn));
+    }
+
     // A change from the page's form: back to the page saying it was done, or the page again saying why not.
     private static async Task<IResult> ChangeAsync(
         HttpContext context, AccountWaysInService waysIn, SignInSettings settings, IAntiforgery antiforgery, string done,
@@ -174,7 +211,7 @@ public static class AccountPageEndpoints
         var status = refusal is WaysInRefusal.Changed or WaysInRefusal.LastWayIn or WaysInRefusal.TooManyPasskeys or WaysInRefusal.PasskeyKnown
             ? StatusCodes.Status409Conflict
             : StatusCodes.Status400BadRequest;
-        return AccountPages.Show(context, antiforgery, settings.Passkeys!, account, goOn, problem: AccountPages.Explain(refusal), status: status);
+        return AccountPages.Show(context, antiforgery, settings.Passkeys, account, goOn, problem: AccountPages.Explain(refusal), status: status);
     }
 
     // The browser's sign-in, as its cookie has it; AccountWaysInService decides whether it still counts.

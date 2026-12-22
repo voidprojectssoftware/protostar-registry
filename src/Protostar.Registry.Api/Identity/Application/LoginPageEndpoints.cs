@@ -76,16 +76,31 @@ public static class LoginPageEndpoints
             ? returnUrl
             : "/";
 
-    private static IResult Chooser(HttpContext context, AuthProviders providers, SignInSettings settings, string returnUrl)
+    /// <summary>The sign-in page: one button for each way in, and the password's form itself.</summary>
+    /// <param name="context">The request.</param>
+    /// <param name="providers">The ways in, in the configured order.</param>
+    /// <param name="settings">The sign-in settings.</param>
+    /// <param name="returnUrl">Where to go on afterwards, a path on this registry.</param>
+    /// <param name="passwordProblem">Why the last password signed nobody in, said beside its field; or <c>null</c>.</param>
+    internal static IResult Chooser(HttpContext context, AuthProviders providers, SignInSettings settings, string returnUrl, string? passwordProblem = null)
     {
         var buttons = new StringBuilder();
         foreach (var provider in providers.All)
         {
+            // The password is typed on this page, in a plain form that works without JavaScript.
+            if (provider.Hint == SignInSettings.Password)
+            {
+                buttons.Append(PasswordPages.SignInForm(context, returnUrl, passwordProblem));
+                if (!providers.OffersPasskeys)
+                    buttons.Append($"<p class=\"note\">Lost your password? <a href=\"{H($"{RecoveryEndpoints.Path}?returnUrl={Uri.EscapeDataString(returnUrl)}")}\">Use a recovery code</a>.</p>");
+                continue;
+            }
+
             // A passkey prompt has to start from a click on the registry's page, so its button is a form the script runs.
             if (provider.Hint == SignInSettings.Passkey)
             {
                 buttons.Append(PasskeyPages.SignInButton(settings.Passkeys!, returnUrl, others: providers.All.Count > 1));
-                buttons.Append($"<p class=\"note\">Lost your passkey? <a href=\"{H($"{RecoveryEndpoints.Path}?returnUrl={Uri.EscapeDataString(returnUrl)}")}\">Use a recovery code</a>.</p>");
+                buttons.Append($"<p class=\"note\">Lost your {(providers.OffersPassword ? "passkey or password" : "passkey")}? <a href=\"{H($"{RecoveryEndpoints.Path}?returnUrl={Uri.EscapeDataString(returnUrl)}")}\">Use a recovery code</a>.</p>");
                 continue;
             }
 
@@ -98,11 +113,13 @@ public static class LoginPageEndpoints
             ? "<p class=\"note\">Development: add <code>&amp;user=NAME</code> to the dev link to sign in as another dev user.</p>"
             : "";
 
-        var invite = settings.InviteOnly || settings.Passkeys is not null
+        var invite = settings.InviteOnly || settings.Passkeys is not null || providers.OffersPassword
             ? $"<p class=\"note\">New here? <a href=\"{H($"{JoinPageEndpoints.Path}?returnUrl={Uri.EscapeDataString(returnUrl)}")}\">Join with an invite</a>.</p>"
             : "";
 
-        return Render(context, "Sign in to protostar", $"<h1>protostar</h1><p>Choose how to sign in.</p>{buttons}{invite}{devNote}", centered: true);
+        var choose = providers.All.Count == 1 && providers.OffersPassword ? "Sign in with the password this registry made for you." : "Choose how to sign in.";
+        return Render(context, "Sign in to protostar", $"<h1>protostar</h1><p>{choose}</p>{buttons}{invite}{devNote}",
+            passwordProblem is null ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest, centered: true);
     }
 
     // The answer to an address that names a way to sign in the registry does not have. Never what it named.

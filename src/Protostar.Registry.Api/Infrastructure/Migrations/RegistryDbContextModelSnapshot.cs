@@ -855,6 +855,33 @@ namespace Protostar.Registry.Api.Migrations
                     b.ToTable("Passkeys");
                 });
 
+            modelBuilder.Entity("Protostar.Registry.Api.Identity.Password", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Hash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Hash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.ToTable("Passwords");
+                });
+
             modelBuilder.Entity("Protostar.Registry.Api.Identity.RecoveryCode", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1907,6 +1934,15 @@ namespace Protostar.Registry.Api.Migrations
                 });
 
             modelBuilder.Entity("Protostar.Registry.Api.Identity.Passkey", b =>
+                {
+                    b.HasOne("Protostar.Registry.Api.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Protostar.Registry.Api.Identity.Password", b =>
                 {
                     b.HasOne("Protostar.Registry.Api.Identity.User", null)
                         .WithMany()

@@ -5,7 +5,7 @@ using static Protostar.Registry.Api.Identity.BrowserPage;
 
 namespace Protostar.Registry.Api.Identity;
 
-/// <summary>The HTML of the account page: the account's passkeys, its recovery codes, and what to do after signing in with a recovery code.</summary>
+/// <summary>The HTML of the account page: the account's passkeys or password, its recovery codes, and what to do after signing in with a recovery code.</summary>
 /// <remarks>
 /// Every form posts with an antiforgery token bound to the sign-in (<see cref="BrowserSession"/>), as the invites' do, and every change needs a
 /// recent sign-in (<see cref="RecentSignIn"/>). Adding a passkey is the pages' script's (<c>data-passkey="create"</c>); without JavaScript a
@@ -19,14 +19,14 @@ public static class AccountPages
     /// <summary>The page.</summary>
     /// <param name="context">The request.</param>
     /// <param name="antiforgery">Makes the forms' token.</param>
-    /// <param name="site">Where the registry's passkeys belong.</param>
+    /// <param name="site">Where the registry's passkeys belong; <c>null</c> when it offers none, and the page then has nothing about passkeys.</param>
     /// <param name="account">What to show.</param>
     /// <param name="returnUrl">What was waiting for a sign-in, to go on with; <c>null</c> for nothing.</param>
     /// <param name="notice">What just happened, or <c>null</c>.</param>
     /// <param name="problem">Why the last change was not made, or <c>null</c>.</param>
     /// <param name="status">The status to answer with.</param>
     public static IResult Show(
-        HttpContext context, IAntiforgery antiforgery, PasskeySite site, AccountView account, string? returnUrl, string? notice = null, string? problem = null,
+        HttpContext context, IAntiforgery antiforgery, PasskeySite? site, AccountView account, string? returnUrl, string? notice = null, string? problem = null,
         int status = StatusCodes.Status200OK)
     {
         var tokens = antiforgery.GetAndStoreTokens(context);
@@ -65,7 +65,7 @@ public static class AccountPages
 
         var others = account.Passkeys.Count(p => !p.KeptByRemoveOthers);
         var kept = account.Passkeys.Count - others;
-        var removeOthers = others == 0 || (kept == 0 && account.GitHubLogin is null) ? "" : $"""
+        var removeOthers = others == 0 || (kept == 0 && account.GitHubLogin is null && account.PasswordMadeAt is null) ? "" : $"""
             <h3>Lost a device?</h3>
             <p>Remove every passkey but {(kept == 1 ? "the one you signed in with or added since" : $"the {kept} you signed in with or added since")}: {others} of them.</p>
             <form method="post" action="{AccountPageEndpoints.Path}/passkeys/remove-others">
@@ -74,7 +74,7 @@ public static class AccountPages
             </form>
             """;
 
-        var add = account.CanAddPasskey ? $"""
+        var add = site is null ? "" : account.CanAddPasskey ? $"""
             <form class="stacked" method="post" action="{AccountPageEndpoints.Path}/passkeys" data-passkey="create" data-adding
               data-options="{AccountPageEndpoints.Path}/passkeys/options" data-origin="{H(site.Origin)}">
               {hidden}
@@ -88,14 +88,26 @@ public static class AccountPages
             """
             : $"<p class=\"muted\">An account can have {AccountWaysIn.MaxPasskeys} passkeys. Remove one to add another.</p>";
 
-        var codes = account.Passkeys.Count == 0 && account.RecoveryCodesMadeAt is null
+        var password = !context.RequestServices.GetRequiredService<AuthProviders>().OffersPassword ? "" : $"""
+            <h2>Password</h2>
+            <p>{(account.PasswordMadeAt is { } passwordMade
+                ? $"Your password was made {When(passwordMade)}. This registry made it; nobody chooses one."
+                : "This account has no password.")}</p>
+            <form method="post" action="{AccountPageEndpoints.Path}/password">
+              {hidden}
+              <button type="submit">{(account.PasswordMadeAt is null ? "Make a password" : "Make a new password")}</button>
+            </form>
+            <p class="muted">You are shown the new password once. {(account.PasswordMadeAt is null ? "" : "The password you have now stops working.")}</p>
+            """;
+
+        var codes = account.Passkeys.Count == 0 && account.RecoveryCodesMadeAt is null && account.PasswordMadeAt is null
             ? $"<p>This account signs in with GitHub{(account.GitHubLogin is { } gitHub ? $" (<strong>{H(gitHub)}</strong>)" : "")}. If you lose that, " +
               "GitHub's own account recovery gets you back in, or the person who runs this registry can make you a recovery link.</p>"
             : $"""
               <p>{(account.RecoveryCodesMadeAt is { } made
                   ? $"{account.RecoveryCodesLeft} of your {RecoveryCode.SetSize} codes are not used yet. They were made {When(made)}."
                   : "You have no recovery codes.")}
-              Each signs you in once if you lose your passkeys.</p>
+              Each signs you in once if you lose your {H(RecoveryPages.WaysIn(context.RequestServices.GetRequiredService<AuthProviders>()))}.</p>
               <form method="post" action="{AccountPageEndpoints.Path}/recovery-codes">
                 {hidden}
                 <button type="submit">Make new recovery codes</button>
@@ -104,7 +116,7 @@ public static class AccountPages
               """;
 
         var recent = account.SignedInRecently ? "" : $"""
-            <p class="warn" role="status">You signed in more than {RecentSignIn.Window.TotalMinutes:0} minutes ago. To change your passkeys or recovery codes,
+            <p class="warn" role="status">You signed in more than {RecentSignIn.Window.TotalMinutes:0} minutes ago. To change how you sign in or your recovery codes,
             <a href="{signInAgain}">sign in again</a> first.</p>
             """;
 
@@ -115,10 +127,13 @@ public static class AccountPages
             {(problem is null ? "" : $"<p class=\"warn\" role=\"alert\">{H(problem)}</p>")}
             {recent}
             {(returnUrl is null ? "" : $"<p><a class=\"provider\" href=\"{H(returnUrl)}\">Continue to what you were signing in to</a></p>")}
-            <h2>Passkeys</h2>
-            {(account.Passkeys.Count == 0 ? "<p>This account has no passkey.</p>" : $"<ul class=\"clients\">{passkeys}</ul>")}
+            {(site is null && account.Passkeys.Count == 0 ? "" : $"""
+                <h2>Passkeys</h2>
+                {(account.Passkeys.Count == 0 ? "<p>This account has no passkey.</p>" : $"<ul class=\"clients\">{passkeys}</ul>")}
+                """)}
             {add}
             {removeOthers}
+            {password}
             <h2>Recovery codes</h2>
             {codes}
             {Script}
@@ -129,10 +144,16 @@ public static class AccountPages
     public const string Recovered =
         "You signed in with a recovery code, which is now used up. Make a new passkey below. Your old passkeys still work: if you lost a device, remove its passkey.";
 
+    /// <summary>What a browser that signed in with a recovery code is told, on a registry that offers a password and no passkeys.</summary>
+    public const string RecoveredWithPassword =
+        "You signed in with a recovery code, which is now used up. Make a new password below: the one you lost stops working.";
+
     /// <summary>What the page says about a change that was made, by the name the address gives it; <c>null</c> for a name it does not know.</summary>
-    public static string? Notice(string? done) => done switch
+    /// <param name="done">The name.</param>
+    /// <param name="passkeys">Whether the registry offers passkeys, which decides what someone who used a recovery code is asked for.</param>
+    public static string? Notice(string? done, bool passkeys = true) => done switch
     {
-        "recovered" => Recovered,
+        "recovered" => passkeys ? Recovered : RecoveredWithPassword,
         "added" => "Your new passkey is added.",
         "renamed" => "Renamed.",
         "removed" => "Removed. That passkey no longer signs in to your account.",
@@ -148,6 +169,7 @@ public static class AccountPages
         WaysInRefusal.TooManyPasskeys => $"Nothing was added: an account can have {AccountWaysIn.MaxPasskeys} passkeys. Remove one first.",
         WaysInRefusal.NothingToRemove => "Nothing was removed: every passkey is one you signed in with or added since.",
         WaysInRefusal.NameInvalid => PasskeyName.Rule,
+        WaysInRefusal.NotOffered => "Nothing was changed: this registry does not offer that way to sign in.",
         WaysInRefusal.Changed => "Nothing was changed: your passkeys or codes changed in another tab or browser just now. Look at them again below.",
         WaysInRefusal.CeremonyOver => "No passkey was added: making it took more than five minutes, or was started in another tab or browser. Try again.",
         WaysInRefusal.NotVerified => "No passkey was added: the registry could not verify the passkey your device made. If your device saved one just now, delete it there.",
