@@ -197,7 +197,8 @@ public sealed class TelemetrySteps
     public async Task ThenAllUnset()
     {
         var server = await ServerSpanAsync();
-        var collected = await CollectedAsync(_ => true);
+        // Waits for a span under the server span, not only the server span itself: they need not arrive in one export (#310).
+        var collected = await CollectedAsync(c => Descendants(c, server).Any());
         var spans = Descendants(collected, server).Prepend(server).ToList();
         Assert.True(spans.Count > 1, $"The server span has nothing under it:\n{Describe(collected)}");
         Assert.True(spans.All(s => s.Status == "Unset"), $"Spans not Unset:\n{Describe(collected)}");
@@ -527,21 +528,17 @@ public sealed class TelemetrySteps
     public async Task ThenMcpServerSpan(string name)
     {
         var agent = Caller.SpanId.ToHexString();
-        var collected = await CollectedAsync(c => c.Trace(Caller.TraceId).Any(s => s.Name == name && s.Kind == "Server"));
+        CollectedSpan? Server(IReadOnlyList<CollectedSpan> trace) => trace.FirstOrDefault(s => s.Name == name && s.Kind == "Server");
+        // The SDK client's own span sits between: the agent's span, then tools/call (Client), then tools/call (Server). The
+        // client's span can reach the collector in a later export than the Server span (#310), so the wait is for the whole
+        // chain: it ends at the agent's span, or at a root, never at a parent not collected yet.
+        var collected = await CollectedAsync(c => c.Trace(Caller.TraceId) is var t && Server(t) is { } s && ChainUp(t, s, agent).Settled);
         var trace = collected.Trace(Caller.TraceId);
-        var span = trace.FirstOrDefault(s => s.Name == name && s.Kind == "Server");
+        var span = Server(trace);
         Assert.True(span is not null, $"No Server span {name} in the agent's trace {Caller.TraceId}. The trace:\n{Describe(collected)}");
         Assert.Equal("Experimental.ModelContextProtocol", span!.Scope);
-        // The SDK client's own span sits between: the agent's span, then tools/call (Client), then tools/call (Server).
-        var chain = new List<string>();
-        for (var at = span; at is not null; at = trace.FirstOrDefault(s => s.SpanId == at.ParentSpanId))
-        {
-            chain.Add(at.Name + " " + at.Kind);
-            if (at.ParentSpanId == agent)
-                return;
-        }
-
-        Assert.Fail($"{name} is not under the agent's span {agent}: {string.Join(" <- ", chain)}");
+        var (chain, reached, _) = ChainUp(trace, span, agent);
+        Assert.True(reached, $"{name} is not under the agent's span {agent}: {string.Join(" <- ", chain.Select(s => s.Name + " " + s.Kind))}. The trace:\n{Describe(collected)}");
     }
 
     [Then("the trace holds {string} under {string}")]
@@ -627,6 +624,28 @@ public sealed class TelemetrySteps
         }
         while (grew);
         return trace.Where(s => s.SpanId != ancestor.SpanId && under.Contains(s.SpanId));
+    }
+
+    /// <summary>The spans from <paramref name="span"/> up through its collected parents, as far as the trace goes.</summary>
+    /// <returns>
+    /// The chain, nearest first; whether it reached a span whose parent is <paramref name="ancestor"/> (a span id, which may
+    /// be a span that is never exported, as the agent's is); and whether it is settled: it reached <paramref name="ancestor"/>
+    /// or a root, so a later export cannot change the answer. A chain that stops at a parent id the collector has not
+    /// written yet is not settled.
+    /// </returns>
+    private static (IReadOnlyList<CollectedSpan> Chain, bool Reached, bool Settled) ChainUp(IReadOnlyList<CollectedSpan> trace, CollectedSpan span, string ancestor)
+    {
+        var chain = new List<CollectedSpan>();
+        for (CollectedSpan? at = span; at is not null && !chain.Contains(at); at = trace.FirstOrDefault(s => s.SpanId == at.ParentSpanId))
+        {
+            chain.Add(at);
+            if (at.ParentSpanId == ancestor)
+                return (chain, true, true);
+            if (at.ParentSpanId.Length == 0)
+                return (chain, false, true);
+        }
+
+        return (chain, false, false);
     }
 
     private static void AssertAttributes(CollectedSpan span, Table table)
