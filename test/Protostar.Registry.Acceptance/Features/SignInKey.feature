@@ -25,7 +25,7 @@ Feature: A registry with a sign-in key recognises what it made without asking it
       Given a registry with no sign-in key
       And alice has signed in with her browser and the CLI, and made the access token "ci"
       When the registry is restarted with the sign-in key "first"
-      Then its log warns that access tokens made without "SignIn:Key" are refused
+      Then its log says that access tokens made without "SignIn:Key" are refused
       And her browser has to sign in again
       And the access token "ci" is refused on the API and on /mcp, with the advice to make a new one
       And her CLI is still signed in
@@ -51,7 +51,7 @@ Feature: A registry with a sign-in key recognises what it made without asking it
       When the registry is restarted with the sign-in key "second", and "first" as the previous one
       Then her browser has to sign in again
       And it takes the access token "ci"
-      And its log warns that access tokens made without "SignIn:Key or SignIn:PreviousKey" are refused
+      And its log says that access tokens made without "SignIn:Key or SignIn:PreviousKey" are refused
 
     Scenario: The old key gone
       Given a registry with the sign-in key "first"

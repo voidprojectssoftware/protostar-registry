@@ -320,7 +320,7 @@ removed, whoever has the old key can wake the database, and passkeys made with i
 
 **Turning the key on refuses access tokens made before it** (registry#283). They have no tag, and accepting them would mean looking up whatever
 anyone sends. A setting to accept them for a while was considered and left out: it would undo the key while it was on, for registries that
-the docs tell to leave the key unset. The registry warns at startup, the refusal says to make a new token, and removing the key
+the docs tell to leave the key unset. The registry says so at startup (at Information since registry#335: every cold start says it), the refusal says to make a new token, and removing the key
 brings the old ones back.
 
 Self-hosters leave it unset. Their keys stay in Postgres, nothing is tagged, and a database that never sleeps loses nothing.

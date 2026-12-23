@@ -41,7 +41,7 @@ If you accept that:
    protostar auth token create --name ci
    ```
 
-While the key is set, the log warns at every start that older access tokens are refused. If it goes badly, remove the key. The old tokens then work again, and the new ones go on working.
+While the key is set, the log says at every start, at Information, that older access tokens are refused. If it goes badly, remove the key. The old tokens then work again, and the new ones go on working.
 
 ## Replace it
 
