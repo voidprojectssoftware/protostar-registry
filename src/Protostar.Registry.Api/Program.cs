@@ -145,6 +145,10 @@ builder.Services.AddOpenIddict()
         options.UseAspNetCore();
     });
 
+// OpenIddict's own request lines ship at Warning (appsettings.json), since they print a request's parameters; this logs each refusal
+// without them (#337).
+builder.Services.AddOpenIddict().AddRefusalLog();
+
 // Cookie carries the interactive sign-in; GitHub is the upstream identity (no passwords here). The
 // Development-only local dev user is registered there too, and nowhere else.
 builder.Services.AddRegistrySignIn(builder.Configuration, builder.Environment);

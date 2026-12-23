@@ -475,6 +475,43 @@ public sealed class TelemetrySteps
         Assert.NotEqual(true, result.IsError);
     }
 
+    [When("alice signs in again with a code verifier that holds the canary, from inside a span of her own")]
+    public async Task WhenSignInWithCanaryVerifier()
+    {
+        // 71 unreserved characters, within PKCE's 43 to 128. The authorization request carries only its hash.
+        var verifier = $"{_canary}.{Guid.NewGuid():N}";
+        await Traced("sign-in", async () =>
+        {
+            await _scenario.IssueTokenAsync("alice", "protostar-cli", "openid profile registry", verifier: verifier);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+    }
+
+    [When("alice asks for tokens with a refresh token that holds the canary, from inside a span of her own")]
+    public async Task WhenRefreshWithCanary()
+    {
+        var response = await Traced("refused refresh", () => Alice.Http.PostAsync("/connect/token", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "refresh_token",
+            ["client_id"] = "protostar-cli",
+            ["refresh_token"] = $"{_canary}.{_canary}",
+        })));
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.BadRequest && body.Contains("invalid_grant", StringComparison.Ordinal),
+            $"/connect/token answered {(int)response.StatusCode}: {body}");
+    }
+
+    [Then("the refused request's trace holds a log record at Information or above that names {string}")]
+    public async Task ThenRefusalLogged(string error)
+    {
+        // The operator's evidence of a refused sign-in (#337): an expired or redeemed refresh token reads as invalid_grant here.
+        static bool Names(CollectedLog log, string error) =>
+            log.SeverityNumber >= 9 && (log.Body.Contains(error, StringComparison.Ordinal) || log.Attributes.Values.Contains(error));
+        var collected = await CollectedAsync(c => c.LogsOf(Caller.TraceId).Any(l => Names(l, error)));
+        Assert.True(collected.LogsOf(Caller.TraceId).Any(l => Names(l, error)),
+            $"No log record at Information or above names {error} in trace {Caller.TraceId}. Its records:\n{string.Join("\n", collected.LogsOf(Caller.TraceId))}");
+    }
+
     [Then("each of those requests left a trace at the collector")]
     public async Task ThenEachLeftATrace()
     {

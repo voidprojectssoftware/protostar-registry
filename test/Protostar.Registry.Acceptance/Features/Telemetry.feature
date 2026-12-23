@@ -79,6 +79,15 @@ Feature: The registry's telemetry: one trace per action, failures findable, no c
     And no exported value holds the canary
     And no exported value holds alice's access tokens
 
+  Scenario: No proof a token request carries leaves the registry, and a refused one is still logged
+    Given a canary made for this run
+    When alice signs in again with a code verifier that holds the canary, from inside a span of her own
+    And alice asks for tokens with a refresh token that holds the canary, from inside a span of her own
+    Then each of those requests left a trace at the collector
+    And the refused request's trace holds a log record at Information or above that names "invalid_grant"
+    And no exported value holds the canary
+    And no console line holds the canary
+
   Scenario: An MCP tool call carries the agent's trace through the registry's MCP span to the service
     Given alice has pushed the skill "mcp-traced-skill"
     And alice is connected over MCP with an access token for it
