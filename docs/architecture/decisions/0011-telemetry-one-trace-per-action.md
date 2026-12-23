@@ -266,6 +266,18 @@ of output allows, and every Error record stays, with its trace and span ids:
   the standard resilience handler, which at Information wrote two `System.Net.Http.HttpClient.*` lines and a `Polly`
   line per export. The shipped `appsettings.json` puts `System.Net.Http.HttpClient` and `Polly` at Warning, so a
   failed or retried call still shows; an operator can lower them again with `Logging__LogLevel__*`.
+- **OpenIddict's request lines: raised, its refusals logged by us (#337).** OpenIddict's server and validation dispatchers
+  log every request and response at Information with its parameters, and redact only those they know (`code`,
+  `refresh_token`, `client_secret`, `access_token` and a few more): a token request's PKCE `code_verifier` went out in
+  clear. Redacting it in the pipeline would mean naming every parameter that is a credential or a proof, now and in
+  each OpenIddict release, inside a structured `Request` object whose `ToString()` OpenIddict owns, and it would still
+  ship each request's other parameters for no reader. So the shipped `appsettings.json` puts `OpenIddict.Server` and
+  `OpenIddict.Validation` at Warning, which drops the lines whole. OpenIddict logs a refusal (an `invalid_grant` for a
+  redeemed or expired refresh token, the evidence of a sign-out) at Information only, so `OpenIddictRefusals` writes
+  one Information line of our own for every error response the server or validation answers: the endpoint, the client
+  id, the grant type, and the error with its description and URI, which are the server's own text. Never a
+  parameter's value. A scenario signs in with a canary as the `code_verifier`, refreshes with a canary as the refresh
+  token, and asserts the refusal's line is in that trace and the canary in no exported value or console line.
 
 Two scenarios prove it: an EF save that Postgres refuses with a fresh canary as its error (a trigger), and an append
 whose object store host does not resolve. Each asserts the failure is an Error trace with Kestrel's boundary Error

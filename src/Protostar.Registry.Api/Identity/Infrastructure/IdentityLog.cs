@@ -8,6 +8,15 @@ internal static partial class IdentityLog
     [LoggerMessage(Level = LogLevel.Information, Message = "Fetching the client metadata document {ClientId} failed.")]
     public static partial void ClientMetadataDocumentNotFetched(this ILogger logger, Exception exception, Uri clientId);
 
+    /// <remarks>
+    /// OpenIddict's own request lines ship at Warning, because they print a request's parameters (#337); this is their refusal, without
+    /// them. Not a fault: an expired, redeemed or revoked refresh token is answered <c>invalid_grant</c> here. The client id is public.
+    /// </remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "OpenIddict refused a request at {Endpoint} from client {ClientId} (grant type {GrantType}): " +
+        "{Error}, {ErrorDescription} {ErrorUri}")]
+    public static partial void OpenIddictRefused(this ILogger logger, string endpoint, string? clientId, string? grantType, string error,
+        string? errorDescription, string? errorUri);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Sign-in offers {Providers}. Registration is open: any account these providers sign in may join.")]
     public static partial void SignInOffered(this ILogger logger, string providers);
 

@@ -79,6 +79,9 @@ public sealed partial class InviteSteps(RegistryScenario scenario) : IAsyncDispo
             AddKey();
         _settings["GitHub:Registration"] = "invite";
         _settings["Logging:LogLevel:Default"] = "Trace";
+        // OpenIddict ships at Warning (#337); everything means its request lines too, as an operator could set them.
+        _settings["Logging:LogLevel:OpenIddict.Server"] = "Trace";
+        _settings["Logging:LogLevel:OpenIddict.Validation"] = "Trace";
         _settings["OTEL_EXPORTER_OTLP_ENDPOINT"] = _telemetry.Url;
         _settings["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf";
         _settings["OTEL_BSP_SCHEDULE_DELAY"] = "100";
@@ -552,6 +555,8 @@ public sealed partial class InviteSteps(RegistryScenario scenario) : IAsyncDispo
         _telemetry = new RecordingOtlpEndpoint();
         await _telemetry.StartAsync(answers: true);
         settings["Logging:LogLevel:Default"] = "Trace";
+        settings["Logging:LogLevel:OpenIddict.Server"] = "Trace";
+        settings["Logging:LogLevel:OpenIddict.Validation"] = "Trace";
         settings["OTEL_EXPORTER_OTLP_ENDPOINT"] = _telemetry.Url;
         settings["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf";
         _command = await scenario.RunCommandLineAsync(command.Split(' '), settings);

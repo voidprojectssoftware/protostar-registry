@@ -214,7 +214,9 @@ Every action is one trace, from the CLI through the registry (ADR 0011, epic pro
   holds the exception's `ToString()`; `ForeignExceptionMessages.Redact`). A library's own `exception` span event
   (HttpClient's, Npgsql's) loses the message as it is recorded (`ForeignExceptionSpanEvents`). Outside Development the
   console writes JSON lines with `TraceId` and `SpanId`. `System.Net.Http.HttpClient` and `Polly` ship at Warning in
-  `appsettings.json`, so the OTLP exporter's own requests do not log each export.
+  `appsettings.json`, so the OTLP exporter's own requests do not log each export. `OpenIddict.Server` and
+  `OpenIddict.Validation` ship at Warning too, because they log each request with its parameters (a PKCE
+  `code_verifier` in clear, #337); `OpenIddictRefusals` logs each refusal they answer, without the parameters.
 - **The object store is reached through `IBlobStore` only,** which resolves to `TracedBlobStore` over the adapter
   `ObjectStore:Provider` names, `S3BlobStore` or `FileSystemBlobStore` (`AddObjectStore`, ADR 0013): one span per call,
   for S3 a Client span `S3.{Operation}` with `aws.s3.bucket` and `aws.s3.key`, for the filesystem an Internal span
@@ -235,9 +237,9 @@ Every action is one trace, from the CLI through the registry (ADR 0011, epic pro
   `Telemetry.feature` (11.4) runs the API on Kestrel exporting to a real OpenTelemetry Collector container (pinned by
   digest, `Support/TelemetryCollector`) and reads its OTLP JSON back (`Support/CollectedTelemetry`): it fails when a
   request's span tree loses a level, a failure is not Error with an `exception` event and an Error log in the same
-  trace, a library's message is exported, or any exported value holds a canary or a token. A new scenario selects by
-  its own trace id (several hosts share the collector and the process's listeners), and waits with
-  `CollectedTelemetry.WaitForAsync`, never a sleep.
+  trace, a library's message is exported, or any exported value holds a canary or a token (a token request's
+  `code_verifier` among them). A new scenario selects by its own trace id (several hosts share the collector and the
+  process's listeners), and waits with `CollectedTelemetry.WaitForAsync`, never a sleep.
 
 ## API capabilities
 

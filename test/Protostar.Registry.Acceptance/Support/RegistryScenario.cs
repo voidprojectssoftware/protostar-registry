@@ -410,12 +410,13 @@ public sealed class RegistryScenario
 
     /// <summary>Signs <paramref name="login"/> in with the browser for <paramref name="clientId"/> (code flow with PKCE) and returns the access token.</summary>
     /// <param name="resource">The <c>resource</c> (RFC 8707) to send to both endpoints, or <c>null</c> for none, as the CLI signs in.</param>
-    public async Task<string> IssueTokenAsync(string login, string clientId, string scope, string? resource = null)
+    /// <param name="verifier">The PKCE code verifier (43 to 128 unreserved characters), or <c>null</c> for a random one.</param>
+    public async Task<string> IssueTokenAsync(string login, string clientId, string scope, string? resource = null, string? verifier = null)
     {
         using var browser = await CreateBrowserAsync(login);
 
         const string redirectUri = "http://127.0.0.1/callback";
-        var verifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        verifier ??= Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
         var challenge = Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
         var authorize = QueryHelpers.AddQueryString("/connect/authorize", new Dictionary<string, string?>
         {
