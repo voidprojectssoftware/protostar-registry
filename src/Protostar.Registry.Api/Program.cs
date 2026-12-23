@@ -20,6 +20,10 @@ using Protostar.Registry.Api.Telemetry;
 using Scalar.AspNetCore;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
+// An exception that stops startup ends the process with exit code 1 and its message on standard error, not the runtime's
+// abort, which reads as a native crash (exit 139 in the image, where dotnet is PID 1; registry#330).
+UnhandledExceptionExit.Install();
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults(ApiInfo.Version);
