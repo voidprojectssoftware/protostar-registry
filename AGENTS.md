@@ -71,6 +71,10 @@ Never edit, squash or remove a migration that has shipped in a release. Any rele
 latest, with no intermediate versions to install first; a migration changed after it shipped would differ from what
 existing databases ran. If that ever has to change, it needs an ADR, and `scripts/registry.sh` must enforce the upgrade
 path. CI refuses a branch that changes one (`scripts/check-shipped-migrations.sh`; run it locally before pushing).
+The one kind of edit it lets through is pinned there file by file: an edit that changes nothing a database did when it
+ran the migration, such as the `;` closing a `Sql()` statement that `migrate --script` needs (registry#327).
+Close every statement in a `Sql()` call with `;`: the idempotent script wraps each migration's SQL in a `DO` block, and
+Migrations.feature applies that script with psql.
 
 A migration that moves where blob references are kept needs two releases, because instances of the release before it keep
 running, sweeping and compacting until the deploy replaces them. `OrphanChunkBlobSweep` and `TranscriptCompactor` stop when
