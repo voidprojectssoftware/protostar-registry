@@ -120,7 +120,7 @@ public sealed class RegistryScenario
         if (!_databaseCreated)
             await CreateDatabaseAsync();
         _settings = settings ?? new Dictionary<string, string>();
-        _factory = new RegistryFactory(Database, _objectStore, services, settings, kestrel);
+        _factory = Started(new RegistryFactory(Database, _objectStore, services, settings, kestrel));
         _factory.StartServer();
     }
 
@@ -188,9 +188,25 @@ public sealed class RegistryScenario
         Action<Microsoft.Extensions.DependencyInjection.IServiceCollection>? services = null, IReadOnlyDictionary<string, string>? settings = null)
     {
         _ = Factory;
-        _secondFactory = new RegistryFactory(Database, _objectStore, services, settings);
+        _secondFactory = Started(new RegistryFactory(Database, _objectStore, services, settings));
         _secondFactory.StartServer();
     }
+
+    private readonly List<RegistryFactory> _everyFactory = [];
+
+    private RegistryFactory Started(RegistryFactory factory)
+    {
+        _everyFactory.Add(factory);
+        return factory;
+    }
+
+    /// <summary>
+    /// Every log entry of every registry this scenario started, restarted ones included, whose exception is a query warning
+    /// <see cref="QueryWarningsThrow"/> turned into one: a query the registry ran where the exception was caught and logged instead of failing
+    /// the request.
+    /// </summary>
+    public IReadOnlyList<CapturedLogEntry> CaughtQueryWarnings() =>
+        _everyFactory.SelectMany(f => f.Logs.Entries).Where(e => QueryWarningsThrow.IsOne(e.Exception)).ToList();
 
     /// <summary>The registries <see cref="StartTogetherAsync"/> started, in the order it made them.</summary>
     public IReadOnlyList<RegistryFactory> TogetherFactories => _together;
@@ -212,7 +228,7 @@ public sealed class RegistryScenario
             await CreateDatabaseAsync();
         await _objectStore.CreateBucketAsync();
         _settings = settings ?? new Dictionary<string, string>();
-        var factories = Enumerable.Range(0, count).Select(_ => new RegistryFactory(Database, _objectStore, null, settings)).ToList();
+        var factories = Enumerable.Range(0, count).Select(_ => Started(new RegistryFactory(Database, _objectStore, null, settings))).ToList();
         _together.AddRange(factories);
         using var ready = new Barrier(count);
         var starts = factories.Select(factory => Task.Run(() =>

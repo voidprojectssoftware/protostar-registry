@@ -189,8 +189,7 @@ public sealed class MemoryService
         for (var attempt = 1; ; attempt++)
         {
             var file = await _db.MemoryFiles
-                .Include(f => f.Versions)
-                .Include(f => f.Copies)
+                .WithVersionsAndCopies()
                 .SingleOrDefaultAsync(f => f.OwnerId == ownerId && f.ProjectId == projectId && f.Path == path, cancellationToken);
             if (file is null && request.BaseVersion is not null)
                 return MemoryResult<MemoryWriteResult>.UnknownFile($"Project {name} has no memory file {path.Value} to edit. Create it instead.");
@@ -263,8 +262,7 @@ public sealed class MemoryService
             return MemoryResult<MemoryDeleteResult>.UnknownProject($"No project {projectId}.");
 
         var file = await _db.MemoryFiles
-            .Include(f => f.Versions)
-            .Include(f => f.Copies)
+            .WithVersionsAndCopies()
             .SingleOrDefaultAsync(f => f.OwnerId == ownerId && f.ProjectId == projectId && f.Path == valid, cancellationToken);
         if (file is null)
             return MemoryResult<MemoryDeleteResult>.UnknownFile($"Project {name} has no memory file {valid.Value}.");
@@ -450,14 +448,14 @@ public sealed class MemoryService
         {
             if (await LocateAsync(caller, id, cancellationToken) is not { } found)
                 return MemoryResult<MemoryMoveResult>.UnknownFile($"No memory file {id}.");
-            var file = await _db.MemoryFiles.Include(f => f.Versions).Include(f => f.Copies).SingleAsync(f => f.Id == found.Id, cancellationToken);
+            var file = await _db.MemoryFiles.WithVersionsAndCopies().SingleAsync(f => f.Id == found.Id, cancellationToken);
             var path = newPath ?? file.Path;
             if (file.ProjectId == to.Id && file.Path == path)
                 return MemoryResult<MemoryMoveResult>.Invalid($"{path.Value} is already in {to.Name}. Name another project, or another path with path.");
             if (file.IsErased)
                 return MemoryResult<MemoryMoveResult>.UnknownFile($"{file.Path.Value} in {found.ProjectName} was erased with every version: there is nothing of it to move.");
 
-            var there = await _db.MemoryFiles.Include(f => f.Versions).Include(f => f.Copies)
+            var there = await _db.MemoryFiles.WithVersionsAndCopies()
                 .SingleOrDefaultAsync(f => f.OwnerId == ownerId && f.ProjectId == to.Id && f.Path == path, cancellationToken);
             if (there is not null && !request.Merge)
                 return MemoryResult<MemoryMoveResult>.PathTaken(
@@ -555,8 +553,7 @@ public sealed class MemoryService
         for (var attempt = 1; ; attempt++)
         {
             var existing = await _db.MemoryFiles
-                .Include(f => f.Versions)
-                .Include(f => f.Copies)
+                .WithVersionsAndCopies()
                 .Where(f => f.OwnerId == ownerId && f.ProjectId == projectId && wanted.Contains(f.Path))
                 .ToDictionaryAsync(f => f.Path.Value, StringComparer.Ordinal, cancellationToken);
 
@@ -586,8 +583,7 @@ public sealed class MemoryService
     private async Task RefileStandInCopiesAsync(Guid ownerId, Guid projectId, Guid machineId, string harnessFolder, string folder, CancellationToken cancellationToken)
     {
         var files = await _db.MemoryFiles
-            .Include(f => f.Versions)
-            .Include(f => f.Copies)
+            .WithVersionsAndCopies()
             .Where(f => f.OwnerId == ownerId && f.ProjectId == projectId && f.Copies.Any(c => c.MachineId == machineId && c.Folder == harnessFolder))
             .ToListAsync(cancellationToken);
         foreach (var file in files)
@@ -601,8 +597,7 @@ public sealed class MemoryService
     {
         var wanted = sent.Select(s => s.Path).Concat(gone).ToList();
         var existing = await _db.MemoryFiles
-            .Include(f => f.Versions)
-            .Include(f => f.Copies)
+            .WithVersionsAndCopies()
             .Where(f => f.OwnerId == ownerId && f.ProjectId == projectId && wanted.Contains(f.Path))
             .ToDictionaryAsync(f => f.Path.Value, StringComparer.Ordinal, cancellationToken);
 
@@ -716,8 +711,10 @@ public sealed class MemoryService
         var query = _db.MemoryFiles.AsNoTracking().Where(f => f.OwnerId == ownerId && f.ProjectId == projectId);
         if (only is { } id)
             query = query.Where(f => f.Id == id);
-        // Projected, so listing never loads file content.
-        var files = await query
+        // Projected, so listing never loads file content. One query, not split (registry#335): the rows are narrow, without content, so
+        // repeating each version once per copy (a file has few copies) costs less than a round trip per collection, and a listing read in
+        // one statement shows the versions and copies of one moment.
+        var files = await query.AsSingleQuery()
             .Select(f => new
             {
                 f.Id,

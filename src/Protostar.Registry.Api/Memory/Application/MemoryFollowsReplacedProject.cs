@@ -41,7 +41,7 @@ public sealed class MemoryFollowsReplacedProject : IDomainEventHandler<ProjectRe
     private async Task MoveFilesAsync(ProjectReplaced domainEvent, CancellationToken cancellationToken)
     {
         var (owner, standIn, replacement) = (domainEvent.OwnerId, domainEvent.ProjectId, domainEvent.ReplacementId);
-        var moving = await _db.MemoryFiles.Include(f => f.Versions).Include(f => f.Copies)
+        var moving = await _db.MemoryFiles.WithVersionsAndCopies()
             .Where(f => f.OwnerId == owner && f.ProjectId == standIn)
             .ToListAsync(cancellationToken);
         if (moving.Count == 0)

@@ -87,6 +87,7 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
         {
             services.AddTransient<IStartupFilter, AcceptanceSignIn>();
             InstanceLocalKeyStorage.AddTo(services);
+            QueryWarningsThrow.AddTo(services);
             _services?.Invoke(services);
         });
     }
