@@ -5,8 +5,8 @@ namespace Protostar.Registry.Api.Infrastructure;
 /// <para>
 /// Left to itself the runtime prints the exception and aborts with SIGABRT: exit code 134, or 139 in the registry's image,
 /// where <c>dotnet</c> is PID 1, which ignores SIGABRT and so ends on SIGSEGV. Both read as a crash in native code. With
-/// this, a registry that refused to start says so with exit code 1, in a container or out of one, whatever starts it
-/// (Docker, ECS, Kubernetes, the Lambda Web Adapter).
+/// this, a registry that could not start says so with <see cref="ExitCode"/>, 70, in a container or out of one, whatever
+/// starts it (Docker, ECS, Kubernetes, the Lambda Web Adapter).
 /// </para>
 /// <para>
 /// The exception is not swallowed: its message and stack trace reach standard error as the one line the runtime would have
@@ -16,8 +16,13 @@ namespace Protostar.Registry.Api.Infrastructure;
 /// </remarks>
 public static class UnhandledExceptionExit
 {
-    /// <summary>The exit code: the registry refused to start, or stopped on an exception nothing handled.</summary>
-    public const int ExitCode = 1;
+    /// <summary>The exit code: the registry stopped on an exception nothing handled, at startup or later.</summary>
+    /// <remarks>
+    /// 70 is EX_SOFTWARE in sysexits.h. Not 1, which the registry's own refusals and commands use for a failure they
+    /// explain (an unknown <c>Database:Migrate</c>, a sweep that stopped early), so an operator, and the tests, can still
+    /// tell those from an exception. Below 128, so it never reads as a signal.
+    /// </remarks>
+    public const int ExitCode = 70;
 
     private static int _installed;
 
