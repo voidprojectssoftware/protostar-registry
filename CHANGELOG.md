@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.25.1](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.25.0...v0.25.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **memory:** a change to a memory file saved over one stored meanwhile is refused and made again ([#341](https://github.com/voidprojectssoftware/protostar-registry/issues/341)) ([#342](https://github.com/voidprojectssoftware/protostar-registry/issues/342)) ([0ea356a](https://github.com/voidprojectssoftware/protostar-registry/commit/0ea356af4038339810ce9dcacbaae6d19796b74a))
+* quiet the registry's three warnings from a hosted sync ([#335](https://github.com/voidprojectssoftware/protostar-registry/issues/335)) ([#339](https://github.com/voidprojectssoftware/protostar-registry/issues/339)) ([57b7825](https://github.com/voidprojectssoftware/protostar-registry/commit/57b7825f6a279751b792d063a10fffc3dc0484e2))
+* **telemetry:** no token request's code_verifier in the logs ([#337](https://github.com/voidprojectssoftware/protostar-registry/issues/337)) ([#338](https://github.com/voidprojectssoftware/protostar-registry/issues/338)) ([3ead2ee](https://github.com/voidprojectssoftware/protostar-registry/commit/3ead2ee98a3eb773eaf49c66e3ceb8c7e58776e8))
+
 ## [0.25.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.24.2...v0.25.0) (2026-12-23)
 
 
