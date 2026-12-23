@@ -56,10 +56,11 @@ if (args is ["migrate" or AccountCommands.CreateInvite or AccountCommands.MakeAd
 // Postgres + EF Core. Aspire injects the "registrydb" connection string. UseOpenIddict() adds
 // OpenIddict's tables (applications, authorizations, scopes, tokens) to the same context.
 // LogHandledFailuresAtDebug keeps failures EF and the services recover from (insert races, the migrations
-// history probe on an empty database) out of the Error log.
+// history probe on an empty database) out of the Error log. MemoryFileRowGuard makes every save that changes a memory file
+// check the file's row version (ADR 0023).
 builder.AddNpgsqlDbContext<RegistryDbContext>(
     "registrydb",
-    configureDbContextOptions: options => options.UseOpenIddict().LogHandledFailuresAtDebug());
+    configureDbContextOptions: options => options.UseOpenIddict().LogHandledFailuresAtDebug().AddInterceptors(new MemoryFileRowGuard()));
 
 // Token signing and encryption keys. Loaded before anything else is built so a production host without them
 // stops here with a message naming the settings, instead of failing on the first token request.

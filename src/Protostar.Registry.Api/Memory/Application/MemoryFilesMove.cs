@@ -11,7 +11,9 @@ namespace Protostar.Registry.Api.Memory;
 /// as it is (<see cref="MemoryFile.MoveTo"/>), keeping its id, versions and copies. A path it already has, typically
 /// <c>MEMORY.md</c>, cannot be a second file (the unique owner, project and path index), so the destination's file takes the
 /// moving one in (<see cref="MemoryFile.Absorb"/>), keeping every version of both, and the moving one is deleted with its search
-/// entries. The caller saves, so everything lands in one transaction.
+/// entries. The caller saves, so everything lands in one transaction. Both sides are loaded as they were at one moment, and the save
+/// checks each file's row version (ADR 0023), so a push stored to either side meanwhile refuses the save instead of being deleted with
+/// the moved file; the caller treats that as a lost race (<see cref="MemoryRace.Lost"/>).
 /// </remarks>
 internal static class MemoryFilesMove
 {
@@ -23,9 +25,10 @@ internal static class MemoryFilesMove
             return FolderMemoryMoved.None;
 
         var paths = moving.Select(f => f.Path).ToList();
-        var there = await db.MemoryFiles.WithVersionsAndCopies()
-            .Where(f => f.OwnerId == ownerId && f.ProjectId == to && paths.Contains(f.Path))
-            .ToDictionaryAsync(f => f.Path.Value, StringComparer.Ordinal, cancellationToken);
+        var there = (await db.MemoryFiles
+                .Where(f => f.OwnerId == ownerId && f.ProjectId == to && paths.Contains(f.Path))
+                .LoadWholeAsync(db, cancellationToken))
+            .ToDictionary(f => f.Path.Value, StringComparer.Ordinal);
 
         var now = DateTimeOffset.UtcNow;
         var moved = new List<MovedMemoryFile>();
@@ -69,9 +72,9 @@ public sealed class MemoryFollowsLinkedFolder : IFolderMemory
         if (from == toProjectId || !ProjectIdentity.TryParseFolderKey(folderKey, out var machineId, out var folder))
             return FolderMemoryMoved.None;
 
-        var files = await _db.MemoryFiles.WithVersionsAndCopies()
+        var files = await _db.MemoryFiles
             .Where(f => f.OwnerId == ownerId && f.ProjectId == from)
-            .ToListAsync(cancellationToken);
+            .LoadWholeAsync(_db, cancellationToken);
         var moving = all ? files : files.Where(f => f.HeldOnlyBy(machineId, folder)).ToList();
         return await MemoryFilesMove.IntoAsync(_db, ownerId, moving, toProjectId, cancellationToken);
     }
