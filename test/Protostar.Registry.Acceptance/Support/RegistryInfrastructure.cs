@@ -83,6 +83,19 @@ public static class RegistryInfrastructure
     public static string ConnectionString(string database) =>
         new NpgsqlConnectionStringBuilder(Postgres.GetConnectionString()) { Database = database }.ConnectionString;
 
+    /// <summary>Runs <paramref name="script"/> against <paramref name="database"/> with psql inside the Postgres container, as an operator applies a script.</summary>
+    /// <remarks>psql stops at the first error (<c>ON_ERROR_STOP</c>) and then exits non-zero.</remarks>
+    /// <returns>psql's exit code, and its standard output and error together.</returns>
+    public static async Task<(long ExitCode, string Output)> RunPsqlAsync(string database, string script)
+    {
+        var path = $"/tmp/{Guid.NewGuid():N}.sql";
+        await Postgres.CopyAsync(System.Text.Encoding.UTF8.GetBytes(script), path);
+        var username = new NpgsqlConnectionStringBuilder(Postgres.GetConnectionString()).Username!;
+        var result = await Postgres.ExecAsync(
+            ["psql", "--no-psqlrc", "--set", "ON_ERROR_STOP=1", "--username", username, "--dbname", database, "--file", path]);
+        return (result.ExitCode ?? -1, result.Stdout + result.Stderr);
+    }
+
     /// <summary>A connection string for the server's maintenance database, to create and drop scenario databases from.</summary>
     public static string AdminConnectionString => ConnectionString("postgres");
 
