@@ -20,6 +20,9 @@ internal static partial class InfrastructureLog
     [LoggerMessage(Level = LogLevel.Information, Message = "The database is up to date; nothing to apply.")]
     public static partial void NothingToMigrate(this ILogger logger);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Another copy of the registry is checking or migrating the schema; waiting for it to finish.")]
+    public static partial void WaitingForMigrationLock(this ILogger logger);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Applied {Count} migration(s): {Migrations}.")]
     public static partial void MigrationsApplied(this ILogger logger, int count, string migrations);
 

@@ -485,9 +485,10 @@ app.UseUploadLimits();
 // Prepare the schema before serving as Database:Migrate says (apply by default), in every environment but the
 // database-free test host. It runs
 // before app.Run starts the hosted services (the client seeders, the orphan sweep), so they always see the
-// current schema. EF Core takes a database lock for the duration, so two instances starting together do not
-// both migrate; the registry runs as one instance anyway (docs/explanation/keeping-data-safe.md). A database a newer build
-// migrated is refused, untouched, with a non-zero exit (SchemaMigration). With Startup:Checks=first-use, StartupGate
+// current schema. With apply, a Postgres advisory lock is held from the newer-schema check until the migrations have
+// committed (MigrationLock), so copies starting together take turns: one migrates, the others wait for it and find nothing
+// pending. EF Core's own lock does not do this on Postgres, because it ends with each migration's commit (registry#317).
+// A database a newer build migrated is refused, untouched, with a non-zero exit (SchemaMigration). With Startup:Checks=first-use, StartupGate
 // runs this and the next check instead, before the first connection and the first call to the store.
 if (!checksOnFirstUse && !app.Environment.IsEnvironment("Testing") && !await SchemaMigration.PrepareForStartAsync(app.Services, migrationMode))
     return 1;

@@ -31,6 +31,11 @@ public enum MigrationMode
 /// The check costs one read of the history table, which <c>MigrateAsync</c> makes anyway. The script and the
 /// migration run in-process, so neither needs the .NET SDK or <c>dotnet ef</c> in the image.
 /// </para>
+/// <para>
+/// Applying (<see cref="MigrationMode.Apply"/> and the <c>migrate</c> command) holds <see cref="MigrationLock"/> from before the check
+/// until the migration has committed, so copies that start together migrate one at a time and the later ones find nothing left to
+/// apply. EF Core's own lock does not cover that on Postgres (registry#317). Validating and the script only read, and take no lock.
+/// </para>
 /// </remarks>
 public static class SchemaMigration
 {
@@ -72,14 +77,18 @@ public static class SchemaMigration
 
         var database = scope.GetRequiredService<RegistryDbContext>().Database;
         var logger = Logger(scope);
-        if (!await RefuseNewerSchemaAsync(database, logger, cancellationToken))
-            return false;
-
         if (mode == MigrationMode.Apply)
         {
+            // The check and the migration under one lock, so a copy that waited sees what the one before it did (MigrationLock).
+            await using var migrationLock = await MigrationLock.AcquireAsync(scope, logger, cancellationToken);
+            if (!await RefuseNewerSchemaAsync(database, logger, cancellationToken))
+                return false;
             await database.MigrateAsync(cancellationToken);
             return true;
         }
+
+        if (!await RefuseNewerSchemaAsync(database, logger, cancellationToken))
+            return false;
 
         var pending = (await database.GetPendingMigrationsAsync(cancellationToken)).ToList();
         if (pending.Count == 0)
@@ -120,6 +129,7 @@ public static class SchemaMigration
         await using var scope = services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<RegistryDbContext>().Database;
         var logger = Logger(scope.ServiceProvider);
+        await using var migrationLock = await MigrationLock.AcquireAsync(scope.ServiceProvider, logger, cancellationToken);
         if (!await RefuseNewerSchemaAsync(database, logger, cancellationToken))
             return 1;
 

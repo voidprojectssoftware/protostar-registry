@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -17,6 +18,7 @@ public sealed class MigrationSteps
     private Exception? _startFailure;
     private string? _rowCountsBeforeStart;
     private IReadOnlyList<string>? _migrationsBeforeStart;
+    private IReadOnlyList<Exception?>? _togetherFailures;
 
     public MigrationSteps(RegistryScenario scenario) => _scenario = scenario;
 
@@ -74,6 +76,53 @@ public sealed class MigrationSteps
         {
             _startFailure = failure;
         }
+    }
+
+    [When("{int} registries start against it together")]
+    public async Task WhenRegistriesStartTogether(int count) =>
+        _togetherFailures = await _scenario.StartTogetherAsync(count, new Dictionary<string, string>
+        {
+            // EF logs each migration it applies at Information, so the scenario can count who applied what.
+            ["Logging:LogLevel:Microsoft.EntityFrameworkCore.Migrations"] = "Information",
+        });
+
+    [Then("every one of them started")]
+    public async Task ThenEveryOneOfThemStarted()
+    {
+        var factories = _scenario.TogetherFactories;
+        for (var i = 0; i < factories.Count; i++)
+        {
+            Assert.True(_togetherFailures![i] is null, $"Registry {i + 1} of {factories.Count} failed to start: {_togetherFailures[i]}");
+            Assert.True(factories[i].Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStarted.IsCancellationRequested,
+                $"Registry {i + 1} of {factories.Count} returned before serving:\n{string.Join("\n", factories[i].Logs.Entries)}");
+            using var http = factories[i].CreateClient();
+            var response = await http.GetAsync("/health");
+            Assert.True(response.IsSuccessStatusCode, $"Registry {i + 1} of {factories.Count}: /health answered {(int)response.StatusCode}.");
+        }
+    }
+
+    [Then("every migration the registry ships is applied, by exactly one of them")]
+    public Task ThenEveryMigrationIsAppliedOnce() => AssertAppliedOnceAsync(_scenario.ShippedMigrations());
+
+    [Then("every migration after the first is applied, by exactly one of them")]
+    public Task ThenEveryMigrationAfterTheFirstIsAppliedOnce() => AssertAppliedOnceAsync(_scenario.ShippedMigrations().Skip(1).ToList());
+
+    private async Task AssertAppliedOnceAsync(IReadOnlyList<string> expected)
+    {
+        Assert.Equal(_scenario.ShippedMigrations(), await _scenario.AppliedMigrationsAsync());
+        var applying = _scenario.TogetherFactories
+            .SelectMany(factory => factory.Logs.Entries)
+            .Where(entry => entry.EventId.Id == RelationalEventId.MigrationApplying.Id)
+            .Select(entry => expected.FirstOrDefault(entry.Message.Contains) ?? entry.Message)
+            .ToList();
+        Assert.Equal(expected.Order(StringComparer.Ordinal), applying.Order(StringComparer.Ordinal));
+    }
+
+    [Then("none of them logged an error while starting")]
+    public void ThenNoneOfThemLoggedAnError()
+    {
+        var errors = _scenario.TogetherFactories.SelectMany(factory => factory.Logs.Entries).Where(entry => entry.Level >= LogLevel.Error).ToList();
+        Assert.True(errors.Count == 0, "Starting together logged errors:\n" + string.Join("\n", errors));
     }
 
     [Then("the registry refuses to start, naming {string}")]
