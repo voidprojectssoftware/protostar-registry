@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.2](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.24.1...v0.24.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* migrate --script applies: close AccountsWithoutGitHub's UPDATE with ';' ([#327](https://github.com/voidprojectssoftware/protostar-registry/issues/327)) ([#331](https://github.com/voidprojectssoftware/protostar-registry/issues/331)) ([16364bb](https://github.com/voidprojectssoftware/protostar-registry/commit/16364bbc351f062d5e1cd4df756f4c846f91d5a2))
+
 ## [0.24.1](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.24.0...v0.24.1) (2026-12-23)
 
 
