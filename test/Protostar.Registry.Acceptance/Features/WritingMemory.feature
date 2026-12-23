@@ -22,6 +22,33 @@ Feature: Editing memory from the CLI never loses an edit made elsewhere
     Then one edit is stored as version 2
     And the other is refused as stale with current version 2
 
+  Rule: whatever moment the other edit is stored at, the edit that read the note before it is refused (registry#341)
+
+    Each of these holds one edit at a point in the database, stores the other edit meanwhile, then lets the first go on.
+
+    Scenario: An edit held after reading the note's row, before its versions, is refused as stale
+      When alice's edit of "port.md" from version 1 to read "from the laptop" is held between reading the note and its versions
+      And alice's other edit of "port.md" from version 1 to read "from the desktop" is answered meanwhile
+      And the held edit goes on
+      Then one edit is stored as version 2
+      And the other is refused as stale with current version 2
+
+    Scenario: An edit held just before it saves is refused as stale
+      When alice's edit of "port.md" from version 1 to read "from the laptop" is held just before it saves
+      And alice's other edit of "port.md" from version 1 to read "from the desktop" is answered meanwhile
+      And the held edit goes on
+      Then one edit is stored as version 2
+      And the other is refused as stale with current version 2
+
+    Scenario: An edit back to an earlier version, held just before it saves, is refused as stale
+      Given alice has edited "port.md" from version 1 to read "port 5678"
+      When alice's edit of "port.md" from version 2 to read "port 1234" is held just before it saves
+      And alice's other edit of "port.md" from version 2 to read "port 9999" is answered meanwhile
+      And the held edit goes on
+      Then one edit is stored as version 3
+      And the other is refused as stale with current version 3
+      And downloading her memory serves "port.md" at version 3 reading "port 9999", based on version 2
+
   Scenario: Creating a note that exists is refused
     When alice creates "port.md" reading "port 9999"
     Then the create is refused because the file exists at version 1
