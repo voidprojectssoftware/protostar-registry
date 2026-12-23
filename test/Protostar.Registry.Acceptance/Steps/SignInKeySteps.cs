@@ -63,6 +63,9 @@ public sealed class SignInKeySteps(RegistryScenario scenario) : IAsyncDisposable
             ["OTEL_BLRP_SCHEDULE_DELAY"] = "100",
             ["Logging:LogLevel:Default"] = "Trace",
             ["Logging:LogLevel:Microsoft.AspNetCore"] = "Trace",
+            // OpenIddict ships at Warning (#337); everything means its request lines too.
+            ["Logging:LogLevel:OpenIddict.Server"] = "Trace",
+            ["Logging:LogLevel:OpenIddict.Validation"] = "Trace",
         });
     }
 

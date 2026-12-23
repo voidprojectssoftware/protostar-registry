@@ -44,6 +44,9 @@ public sealed class AdministrationSteps(RegistryScenario scenario, ScenarioInfo 
         {
             CapturedConsole.Install();
             settings["Logging:LogLevel:Default"] = "Trace";
+            // OpenIddict ships at Warning (#337); everything means its request lines too, as an operator could set them.
+            settings["Logging:LogLevel:OpenIddict.Server"] = "Trace";
+            settings["Logging:LogLevel:OpenIddict.Validation"] = "Trace";
         }
 
         return scenario.StartAsync(settings: settings);
