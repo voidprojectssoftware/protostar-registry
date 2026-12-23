@@ -4,8 +4,8 @@ Feature: Editing memory from the CLI never loses an edit made elsewhere
   So that two machines editing one note at once never silently drop one of the edits
 
   memory create and memory edit write a file by project id, with no checkout of the project needed. An edit names
-  the version it was made from, which must still be current. Two edits from the same version at once race on the
-  next version number in Postgres, which is why this is a whole-stack claim.
+  the version it was made from, which must still be current. Two edits from the same version at once race in Postgres,
+  on the next version number and on the note's row version (ADR 0023), which is why this is a whole-stack claim.
 
   Background:
     Given a running registry
