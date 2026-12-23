@@ -88,6 +88,7 @@ Feature: The registry says which features it serves
       | otlp-relay               |
       | userinfo-administrator   |
       | administration           |
+      | account-closing          |
     And every capability the meta lists has a check of its feature
 
   Scenario Outline: The feature behind each listed capability works
@@ -170,3 +171,4 @@ Feature: The registry says which features it serves
       | otlp-relay               |
       | userinfo-administrator   |
       | administration           |
+      | account-closing          |

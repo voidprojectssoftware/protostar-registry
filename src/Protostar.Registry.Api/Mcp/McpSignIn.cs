@@ -106,6 +106,12 @@ public sealed class McpTokenHandler : McpAuthenticationHandler
         if (!result.Principal.HasAudience(McpResource.Of(Request, _configuration)))
             return AuthenticateResult.Fail("The token was not issued for the MCP endpoint.");
 
+        // The account is looked up on every request: a closed account's client is refused from its next request (ADR 0022). An access token's
+        // account is looked up by AccessTokenHandler, above.
+        if (!await ClosedAccount.IsOpenAsync(
+            Context.RequestServices.GetRequiredService<Infrastructure.RegistryDbContext>(), result.Principal.GetClaim(OpenIddictConstants.Claims.Subject), Context.RequestAborted))
+            return AuthenticateResult.Fail(ClosedAccount.TokenRefusal);
+
         // An access token is a signed JWT, good until it expires unless something is looked up. The sign-in it came from is: a
         // client whose consent the user revoked (ClientConsentService) is refused from its next request, not an hour later.
         if (result.Principal.GetAuthorizationId() is { } authorizationId)

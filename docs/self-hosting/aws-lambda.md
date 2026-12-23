@@ -137,6 +137,9 @@ From then on, invite people at `<PublicOrigin>/invites`. `make-admin <account>` 
 **If somebody is locked out,** `create-recovery-link <account>` runs the same way too, with the same care about its log. With `--sign-out-everywhere`, run it only after a deploy has finished. See
 [How to get somebody back into their account](./people/recover-an-account.md).
 
+**If somebody leaves,** close their account from the CLI (`protostar registry accounts close <account>`), or run `close-account <account>` the same
+way, after a deploy has finished. See [How to close an account when somebody leaves](./people/close-an-account.md).
+
 ## Send telemetry
 
 A function that is frozen never sends what waits in a batch, so `Telemetry__FlushEachRequest=true` sends it after each response. It needs a collector or a small forwarder on loopback, in the same image: the registry refuses to

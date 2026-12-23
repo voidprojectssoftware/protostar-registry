@@ -6,9 +6,10 @@ slug: /api/administration
 
 # Administration API
 
-The endpoints the CLI administers a registry with: who am I, invites, accounts, administrators and recovery links. Why it needs a scope of
-its own: [ADR 0021](../architecture/decisions/0021-administering-the-registry-needs-its-own-scope.md). A registry that serves them lists
-`administration` in [`GET /v1/meta`](./capabilities.md).
+The endpoints the CLI administers a registry with: who am I, invites, accounts, administrators, recovery links and closing accounts. Why it
+needs a scope of its own: [ADR 0021](../architecture/decisions/0021-administering-the-registry-needs-its-own-scope.md). A registry that serves
+them lists `administration` in [`GET /v1/meta`](./capabilities.md), and `account-closing` when it can close accounts
+([ADR 0022](../architecture/decisions/0022-a-closed-account-keeps-its-data-and-nothing-signs-in-to-it.md)).
 
 ## Who may call them
 
@@ -40,18 +41,20 @@ Times are ISO 8601 with an offset. Ids are UUIDs.
   "name": "ada",
   "gitHubLogin": "ada",
   "isAdministrator": true,
-  "joinedAt": "2026-12-22T10:15:00+00:00"
+  "joinedAt": "2026-12-22T10:15:00+00:00",
+  "closedAt": null
 }
 ```
 
-`name` is the name the account is known by. `gitHubLogin` is `null` for an account without GitHub.
+`name` is the name the account is known by. `gitHubLogin` is `null` for an account without GitHub. `closedAt` is when an administrator closed
+the account, `null` while it is open; a registry without `account-closing` leaves it out. A closed account's own token never gets this far.
 
 ## Accounts
 
 `GET /v1/accounts` → `200`, every account, oldest first.
 
 ```json
-{ "accounts": [ { "id": "...", "name": "ada", "gitHubLogin": "ada", "isAdministrator": true, "joinedAt": "..." } ] }
+{ "accounts": [ { "id": "...", "name": "ada", "gitHubLogin": "ada", "isAdministrator": true, "joinedAt": "...", "closedAt": null } ] }
 ```
 
 `PUT /v1/accounts/{id}/administrator`, no body → `200`, the account as above, now with `"isAdministrator": true`. Unchanged when it already was.
@@ -61,7 +64,32 @@ Times are ISO 8601 with an offset. Ids are UUIDs.
 | Refusal | `type` |
 |---|---|
 | `404` no account has the id | `unknown-account` |
-| `409` the account is the last administrator's (`DELETE` only) | `last-administrator` |
+| `409` the account is the last open administrator's (`DELETE` only) | `last-administrator` |
+
+A closed administrator is not counted: taking administering away from one is never refused.
+
+## Closing an account
+
+For when somebody leaves. Needs `account-closing` in `/v1/meta`.
+
+`PUT /v1/accounts/{id}/closed`, no body → `200`, the account, now with `closedAt` set. From then on:
+
+- Nothing signs in to it: a passkey, its password, GitHub, a recovery code and a recovery link are each refused, with a page that says the
+  account is closed. None of them is used up.
+- Everything it holds stops at once: every browser sign-in, the CLI's access and refresh tokens, MCP clients' tokens and its access tokens. The
+  registry looks the account up on each request, and also ends these sign-ins and tokens, so opening the account again brings none of them
+  back.
+- Its data stays. Closing is not a delete.
+
+Closing a closed account changes nothing, and answers it with the time it was first closed.
+
+`DELETE /v1/accounts/{id}/closed` → `200`, the account with `"closedAt": null`. Its ways in sign in to it again; its owner signs in again and
+makes new access tokens. Unchanged when it is open.
+
+| Refusal | `type` |
+|---|---|
+| `404` no account has the id | `unknown-account` |
+| `409` the account is the last open administrator's (`PUT` only), the caller's own included | `last-administrator` |
 
 ## Recovery links
 
@@ -90,6 +118,7 @@ account was ended, as `create-recovery-link --sign-out-everywhere` does.
 |---|---|
 | `404` no account has the id | `unknown-account` |
 | `409` the registry offers neither passkeys nor a password | `recovery-not-offered` |
+| `409` the account is closed | `account-closed` |
 
 ## Invites
 
@@ -139,4 +168,5 @@ Every `type` above is under `https://protostar.dev/problems/`.
 ## Secrets
 
 An invite's link and a recovery link are in the response only. The registry keeps a hash of the code, and writes neither the link nor the
-code to a log, a span or the console. A recovery link made this way is logged at Warning with the ids of the account and the administrator.
+code to a log, a span or the console. A recovery link made this way is logged at Warning with the ids of the account and the administrator,
+and so is closing an account.

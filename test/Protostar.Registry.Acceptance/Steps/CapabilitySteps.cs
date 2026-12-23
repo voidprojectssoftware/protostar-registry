@@ -101,6 +101,7 @@ public sealed class CapabilitySteps
             ["secret-patterns"] = UseSecretPatternsAsync,
             ["memory-written-at"] = UseMemoryWrittenAtAsync,
             ["administration"] = UseAdministrationAsync,
+            ["account-closing"] = UseAccountClosingAsync,
             ["otlp-relay"] = UseOtlpRelayAsync,
             ["userinfo-administrator"] = UseUserInfoAdministratorAsync,
         };
@@ -933,6 +934,18 @@ public sealed class CapabilitySteps
         Assert.Contains("scope=\"registry:admin\"", refused.Headers.WwwAuthenticate.ToString());
         Assert.Equal("https://protostar.dev/problems/admin-scope-required",
             (await refused.Content.ReadFromJsonAsync<JsonObject>())!["type"]!.GetValue<string>());
+    }
+
+    // Who am I says the account is open; closing one refuses a sign-in without registry:admin, saying which scope to ask for.
+    private static async Task UseAccountClosingAsync(RegistryUser user)
+    {
+        var account = await user.GetJsonAsync("/v1/account");
+        Assert.True(account.AsObject().ContainsKey("closedAt"));
+        Assert.Null(account["closedAt"]);
+        var refused = await user.Http.PutAsync($"/v1/accounts/{account["id"]!.GetValue<Guid>()}/closed", null);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Contains("scope=\"registry:admin\"", refused.Headers.WwwAuthenticate.ToString());
+        Assert.Null((await user.GetJsonAsync("/v1/account"))["closedAt"]);
     }
 
     private async Task UseClientConsentsAsync(RegistryUser user)

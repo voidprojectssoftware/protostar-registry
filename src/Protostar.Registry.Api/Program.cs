@@ -42,13 +42,15 @@ var migrationModeRead = SchemaMigration.TryReadMode(builder.Configuration, out v
 var command = args is
     ["migrate" or "sweep-orphan-blobs" or "reparse-sessions" or "reindex-search" or "compact-sessions"
         or ObjectStoreOwnership.AdoptCommand or ObjectStoreOwnership.AdoptFolderCommand
-        or AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink, ..] ? args[0] : null;
+        or AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink
+        or AccountCommands.CloseAccount or AccountCommands.ReopenAccount, ..] ? args[0] : null;
 var checksOnFirstUse = StartupGate.ChecksOnFirstUse(builder.Configuration) && command is null;
 if (command is not null)
     OperatorCommand.ExportWithoutRetries(builder.Services);
 
 // `migrate --script` writes SQL to stdout and `create-invite` and `create-recovery-link` a link, so these commands keep every log line on stderr.
-if (args is ["migrate" or AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink, ..])
+if (args is ["migrate" or AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink or AccountCommands.CloseAccount
+    or AccountCommands.ReopenAccount, ..])
     builder.Services.Configure<ConsoleLoggerOptions>(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 
 // Postgres + EF Core. Aspire injects the "registrydb" connection string. UseOpenIddict() adds
@@ -438,7 +440,9 @@ if (args is ["compact-sessions", ..])
 // Operator entry point: `create-invite [--admin] [--url ORIGIN]` prints an invite's link, which is how a registry that needs invites gets its
 // first administrator, and `make-admin ACCOUNT` makes someone who has an account one (AccountCommands, ADR 0017 section 3).
 // `create-recovery-link ACCOUNT [--sign-out-everywhere]` prints a link that signs in to the account once, for someone who lost every way in (section 4).
-if (args is [AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink, ..])
+// `close-account ACCOUNT` closes an account when somebody leaves, and `reopen-account ACCOUNT` opens it again (ADR 0022).
+if (args is [AccountCommands.CreateInvite or AccountCommands.MakeAdmin or AccountCommands.CreateRecoveryLink or AccountCommands.CloseAccount
+    or AccountCommands.ReopenAccount, ..])
     return await OperatorCommand.RunAsync(
         app.Services, args[0], () => AccountCommands.RunAsync(app.Services, migrationMode, args, Console.Out, Console.Error));
 

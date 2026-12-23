@@ -25,6 +25,7 @@ Anything else means refused or failed, with the reason on standard error or in t
 | [`create-invite`](#create-invite) | Prints a link that makes one account |
 | [`make-admin`](#make-admin) | Makes an existing account an administrator |
 | [`create-recovery-link`](#create-recovery-link) | Prints a link that signs in to an account once |
+| [`close-account`, `reopen-account`](#close-account-reopen-account) | Closes an account when somebody leaves, and opens it again |
 | [`adopt-object-store`](#adopt-object-store) | Takes the configured bucket or folder as this database's own |
 | [`compact-sessions`](#compact-sessions) | Stores sessions in less space |
 | [`sweep-orphan-blobs`](#sweep-orphan-blobs) | Deletes session content that nothing uses |
@@ -35,7 +36,7 @@ What each one checks before it starts:
 | Command | Schema, as `Database__Migrate` says | Object store is this database's |
 |---|---|---|
 | `migrate` | applies pending migrations whatever the setting says | not looked at |
-| `create-invite`, `make-admin`, `create-recovery-link` | yes: `apply` migrates first | not looked at |
+| `create-invite`, `make-admin`, `create-recovery-link`, `close-account`, `reopen-account` | yes: `apply` migrates first | not looked at |
 | `adopt-object-store` | yes | this is the command that decides it |
 | `compact-sessions`, `reparse-sessions` | yes | yes |
 | `sweep-orphan-blobs` | checks, and never migrates, also with `apply` | yes, and never takes one that has no marker |
@@ -83,6 +84,21 @@ create-recovery-link <account> [--sign-out-everywhere] [--url https://registry.e
 Prints one link to standard output, as `create-invite` does, and takes an account as `make-admin` does. The link signs in once, within 24 hours,
 and replaces the account's earlier one. `--sign-out-everywhere` also signs out every browser of the account and revokes its CLI and MCP sign-ins and
 its access tokens. Needs the registry's `SignIn__Key` when it has one. Refused on a registry that offers neither passkeys nor a password.
+
+A closed account gets no link: the command changes nothing and says to run `reopen-account` first.
+
+### close-account, reopen-account
+
+```
+close-account <account>
+reopen-account <account>
+```
+
+Take an account as `make-admin` does. `close-account` closes it, as an administrator does from the CLI: nothing signs in to it from then on, and
+every browser, CLI and MCP sign-in and access token it had is ended. Its data stays. It refuses the registry's last open administrator: run
+`make-admin` for another account first. `reopen-account` opens it again, and its ways in sign in to it; what it held before stays ended. Each says
+what it did on standard error and exits with 0, also when the account was already as asked
+([ADR 0022](../architecture/decisions/0022-a-closed-account-keeps-its-data-and-nothing-signs-in-to-it.md)).
 
 ### adopt-object-store
 

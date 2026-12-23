@@ -54,4 +54,5 @@ Revoke it at `/invites`. An invite that was used stays in the list with who used
 
 An administrator [cannot read other people's data](../../explanation/what-is-stored.md#who-can-read-what). From the CLI an administrator can also
 make a recovery link into someone's account ([Administration API](../../reference/administration-api.md)). For someone who is locked out, see
-[How to get somebody back into their account](./recover-an-account.md).
+[How to get somebody back into their account](./recover-an-account.md). For someone who leaves, see
+[How to close an account when somebody leaves](./close-an-account.md).

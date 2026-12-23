@@ -102,4 +102,20 @@ internal static partial class IdentityLog
     /// <remarks>A warning, as the link gets into the account. The ids only: never the link (ADR 0021).</remarks>
     [LoggerMessage(Level = LogLevel.Warning, Message = "The administrator {AdministratorId} made a recovery link for the account {AccountId}.")]
     public static partial void RecoveryLinkMadeByAdministrator(this ILogger logger, Guid accountId, Guid administratorId);
+
+    /// <remarks>A warning, as it ends everything the account holds. Ids only (ADR 0022).</remarks>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The account {AccountId} was closed by the administrator {AdministratorId}.")]
+    public static partial void AccountClosed(this ILogger logger, Guid accountId, Guid administratorId);
+
+    /// <remarks>Ids only (ADR 0022).</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "The account {AccountId} was opened again by the administrator {AdministratorId}.")]
+    public static partial void AccountReopened(this ILogger logger, Guid accountId, Guid administratorId);
+
+    /// <remarks>Ids only (ADR 0022).</remarks>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The account {AccountId} was closed by the operator's command.")]
+    public static partial void AccountClosedByOperator(this ILogger logger, Guid accountId);
+
+    /// <remarks>Ids only (ADR 0022).</remarks>
+    [LoggerMessage(Level = LogLevel.Information, Message = "The account {AccountId} was opened again by the operator's command.")]
+    public static partial void AccountReopenedByOperator(this ILogger logger, Guid accountId);
 }

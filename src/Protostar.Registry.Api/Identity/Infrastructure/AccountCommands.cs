@@ -2,7 +2,7 @@ using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Identity;
 
-/// <summary>The operator's commands for accounts: <c>create-invite</c>, <c>make-admin</c> and <c>create-recovery-link</c> (ADR 0017 sections 3 and 4).</summary>
+/// <summary>The operator's commands for accounts: <c>create-invite</c>, <c>make-admin</c>, <c>create-recovery-link</c>, <c>close-account</c> and <c>reopen-account</c> (ADR 0017 sections 3 and 4, ADR 0022).</summary>
 /// <remarks>
 /// <c>create-invite</c> and <c>create-recovery-link</c> write their link, a secret, to standard output and nothing else there, so a script can take
 /// it. Everything else goes to standard error, log lines included. A link never goes through the logger, whose lines are exported with the
@@ -19,6 +19,12 @@ public static class AccountCommands
     /// <summary>Makes a link that signs in to an account once: <c>create-recovery-link ACCOUNT [--sign-out-everywhere] [--url https://registry.example.com]</c>.</summary>
     public const string CreateRecoveryLink = "create-recovery-link";
 
+    /// <summary>Closes an account when somebody leaves, and ends everything it holds: <c>close-account ACCOUNT</c>.</summary>
+    public const string CloseAccount = "close-account";
+
+    /// <summary>Opens a closed account again: <c>reopen-account ACCOUNT</c>.</summary>
+    public const string ReopenAccount = "reopen-account";
+
     /// <summary>Runs one of them after preparing the schema as <paramref name="mode"/> says, and returns the exit code.</summary>
     /// <param name="services">The host's services.</param>
     /// <param name="mode">What to do about the schema first, as for serving.</param>
@@ -33,6 +39,9 @@ public static class AccountCommands
             [MakeAdmin, var account] when !account.StartsWith('-') && account.Trim().Length > 0 => await MakeAdminAsync(services, mode, account.Trim(), messages),
             [MakeAdmin, ..] => Usage(messages, $"{MakeAdmin} ACCOUNT, where ACCOUNT is the name the account is known by or its id"),
             [CreateRecoveryLink, .. var options] => await CreateRecoveryLinkAsync(services, mode, options, output, messages),
+            [CloseAccount or ReopenAccount, var account] when !account.StartsWith('-') && account.Trim().Length > 0 =>
+                await CloseOrReopenAsync(services, mode, args[0] == CloseAccount, account.Trim(), messages),
+            [CloseAccount or ReopenAccount, ..] => Usage(messages, $"{args[0]} ACCOUNT, where ACCOUNT is the name the account is known by or its id"),
             _ => Usage(messages, $"{MakeAdmin} ACCOUNT, where ACCOUNT is the name the account is known by or its id"),
         };
     }
@@ -69,6 +78,12 @@ public static class AccountCommands
             return 1;
         await using var scope = services.CreateAsyncScope();
         var made = await scope.ServiceProvider.GetRequiredService<RecoveryService>().MakeLinkForOperatorAsync(account, signOutEverywhere, CancellationToken.None);
+        if (made.AccountClosed)
+        {
+            await messages.WriteLineAsync($"Nothing was changed. {Describe(made.Named[0])} is closed, so nothing signs in to it. Run {ReopenAccount} first.");
+            return 1;
+        }
+
         if (made.Secret is not { } secret)
         {
             await messages.WriteLineAsync(made.Named.Count == 0
@@ -154,6 +169,43 @@ public static class AccountCommands
         foreach (var user in named)
             await messages.WriteLineAsync($"  {Describe(user)}");
         return 1;
+    }
+
+    private static async Task<int> CloseOrReopenAsync(IServiceProvider services, MigrationMode mode, bool close, string account, TextWriter messages)
+    {
+        if (!await SchemaMigration.PrepareForStartAsync(services, mode))
+            return 1;
+        await using var scope = services.CreateAsyncScope();
+        var administration = scope.ServiceProvider.GetRequiredService<AdministrationService>();
+        var done = close
+            ? await administration.CloseForOperatorAsync(account, CancellationToken.None)
+            : await administration.ReopenForOperatorAsync(account, CancellationToken.None);
+        if (done.Named is not [var user])
+        {
+            await messages.WriteLineAsync(done.Named.Count == 0
+                ? "Nothing was changed. No account is known by that name or id."
+                : $"Nothing was changed. More than one account is known by that name. Run {(close ? CloseAccount : ReopenAccount)} again with the id of the right one:");
+            foreach (var named in done.Named)
+                await messages.WriteLineAsync($"  {Describe(named)}");
+            return 1;
+        }
+
+        if (done.Refusal == AdministrationRefusal.LastAdministrator)
+        {
+            await messages.WriteLineAsync($"Nothing was changed. {Describe(user)} is the registry's last open administrator. Run {MakeAdmin} for another account first.");
+            return 1;
+        }
+
+        await messages.WriteLineAsync((close, done.Changed) switch
+        {
+            (true, true) => $"{Describe(user)} is closed. Nothing signs in to it, and every browser, client sign-in and access token it had was ended. " +
+                $"Its data stays. {ReopenAccount} opens it again. If a deploy is in progress, an instance of the earlier release that is still serving " +
+                "does not check this: run the command again once the deploy has finished.",
+            (true, false) => $"{Describe(user)} was closed already. Nothing was changed.",
+            (false, true) => $"{Describe(user)} is open again. Its ways in sign in to it; what it held before it was closed stays ended.",
+            (false, false) => $"{Describe(user)} is open. Nothing was changed.",
+        });
+        return 0;
     }
 
     private static string Describe(User user) =>

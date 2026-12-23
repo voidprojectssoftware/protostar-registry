@@ -53,6 +53,17 @@ operator makes a link on the server. The operator could change the database anyw
 A recovery code does not remove the old passkeys. Most people who use one have forgotten a device, not lost it. For a stolen device there is a separate, harsher
 option that ends every sign-in the account has. On a registry with passkeys or passwords, each API request made with a CLI's sign-in therefore costs one lookup, so that an ended sign-in is refused at once.
 
+## When somebody leaves
+
+An administrator closes their account. Ending its sign-ins is not enough on its own: a passkey or a GitHub account would sign in again a moment
+later. So a closed account refuses every way in, and the registry looks the account up on each request made with any of its credentials, so an
+access token that has not run out stops at once too. The lookup costs one query on a registry that looked up nothing for a CLI's sign-in before.
+
+Closing is not a delete. Everything the account holds stays, and so do its ways in, because the person may come back, or the account may have been
+closed by mistake. Opening it again lets those ways in back, but not the sign-ins and tokens it had: closing ended them, so nothing a former
+colleague kept on a laptop wakes up again. A registry always keeps one open administrator
+([ADR 0022](../architecture/decisions/0022-a-closed-account-keeps-its-data-and-nothing-signs-in-to-it.md)).
+
 ## The key that lets the database sleep
 
 A registry normally looks up everything it is given. A stranger who sends a made-up cookie or token makes it open a database connection. That is no

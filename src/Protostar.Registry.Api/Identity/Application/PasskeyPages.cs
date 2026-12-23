@@ -118,6 +118,7 @@ public static class PasskeyPages
             PasskeyRefusal.Unknown => ("This registry does not know that passkey",
                 "The passkey you chose is not one of this registry's. It may be for another registry, or for an account that is gone. " +
                 "Try again and choose another passkey, or sign in another way."),
+            PasskeyRefusal.AccountClosed => (ClosedAccount.Title, ClosedAccount.Explanation),
             PasskeyRefusal.NotVerified => ("That passkey could not be checked",
                 "The registry could not verify what your passkey signed, so you were not signed in. Try again. If it keeps happening, " +
                 "sign in another way and tell the person who runs this registry: its log has the reason."),
@@ -132,7 +133,7 @@ public static class PasskeyPages
             <a class="provider" href="{H($"/login?returnUrl={goOn}")}">Try again</a>
             {join}
             <p class="note">Trying again goes on with what you were signing in to. If an app or a terminal has stopped waiting, start again there.</p>
-            """, refusal == PasskeyRefusal.Unknown ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest, centered: true);
+            """, refusal is PasskeyRefusal.Unknown or PasskeyRefusal.AccountClosed ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest, centered: true);
     }
 
     /// <summary>What a browser is shown when the state of its join ceremony did not open: there is no invite to go on with.</summary>

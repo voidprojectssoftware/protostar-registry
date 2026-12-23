@@ -46,6 +46,8 @@ Feature: A container signs in with an access token
       | PUT    | /v1/accounts/{id:guid}/administrator         | admin     |
       | DELETE | /v1/accounts/{id:guid}/administrator         | admin     |
       | POST   | /v1/accounts/{id:guid}/recovery-link         | admin     |
+      | PUT    | /v1/accounts/{id:guid}/closed                | admin     |
+      | DELETE | /v1/accounts/{id:guid}/closed                | admin     |
       | GET    | /v1/invites                                  | admin     |
       | POST   | /v1/invites                                  | admin     |
       | DELETE | /v1/invites/{id:guid}                        | admin     |

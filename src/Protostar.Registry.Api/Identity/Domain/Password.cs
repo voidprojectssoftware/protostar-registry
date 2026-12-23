@@ -46,4 +46,7 @@ public enum PasswordRefusal
 {
     /// <summary>It is not a password this registry has: made up, mistyped, or replaced by a newer one.</summary>
     Unknown,
+
+    /// <summary>It is an account's password, and an administrator closed the account (ADR 0022).</summary>
+    AccountClosed,
 }

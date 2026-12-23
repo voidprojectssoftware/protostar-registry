@@ -57,7 +57,7 @@ The root span's status is Error when the exit code is not 0. A command that cras
 | Time it adds | About 0.15 seconds with a collector that answers, 0.25 with one that refuses, and at most `Telemetry__CommandFlushTimeout` with one that never answers. Nothing is retried |
 | `SIGTERM` | What was recorded so far is sent within the same limit, the root span with status Error and the description `SIGTERM`. The process then ends with 143. Spans still open are not sent |
 | `SIGKILL` | Nothing is sent |
-| Never sent | The invite or recovery link a command makes, and the account given to `make-admin` or `create-recovery-link` |
+| Never sent | The invite or recovery link a command makes, and the account given to `make-admin`, `create-recovery-link`, `close-account` or `reopen-account` |
 | Not sent | A setting that stops the registry before it is built, such as a missing token certificate. Only the console has it |
 
 ## The relay for CLIs

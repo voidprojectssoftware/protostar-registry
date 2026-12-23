@@ -99,6 +99,7 @@ public static class RecoveryPages
     {
         RecoveryRefusal.Used => "This code was used already. Each code signs in once: use another.",
         RecoveryRefusal.Expired => "This recovery link is more than 24 hours old. Ask the person who runs this registry for a new one.",
+        RecoveryRefusal.AccountClosed => ClosedAccount.Explanation,
         _ => "This is not a recovery code of this registry's, or it was replaced by a newer one. Check that you copied all of it.",
     };
 }

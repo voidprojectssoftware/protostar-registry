@@ -7,7 +7,7 @@ using Protostar.Registry.Api.Skills;
 
 namespace Protostar.Registry.Api.Identity;
 
-/// <summary>The administrator's API, which the CLI calls: who am I, invites, accounts, administrators and recovery links (ADR 0021).</summary>
+/// <summary>The administrator's API, which the CLI calls: who am I, invites, accounts, administrators, recovery links and closing accounts (ADR 0021, ADR 0022).</summary>
 /// <remarks>
 /// Everything but <c>GET /v1/account</c> needs a signed-in client's token with <see cref="RegistryAuthorization.AdminScope"/>
 /// (<see cref="RegistryAuthorization.AdministratorPolicy"/>), and an account that is an administrator's when the request is made, which the
@@ -71,11 +71,35 @@ public static class AdministrationEndpoints
             .WithDescription("A link that signs in to the account once, within 24 hours, and asks for a new passkey or password; the account's earlier link " +
                 "stops working. **This is the only time the link is shown.** With `signOutEverywhere`, every browser, client sign-in and access token of " +
                 "the account is ended too. `409` `" + AdministrationProblemTypes.RecoveryNotOffered + "` on a registry that offers neither passkeys " +
-                "nor a password. `404` `" + AdministrationProblemTypes.UnknownAccount + "` when no account has the id." + AdminOnly)
+                "nor a password, `409` `" + AdministrationProblemTypes.AccountClosed + "` for a closed account. `404` `" + AdministrationProblemTypes.UnknownAccount +
+                "` when no account has the id." + AdminOnly)
             .Produces<CreatedRecoveryLinkResponse>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
+
+        accounts.MapPut("/{id:guid}/closed", CloseAccountAsync)
+            .WithName("CloseAccount")
+            .WithSummary("Close an account")
+            .WithDescription("For when somebody leaves. Nothing signs in to the account from now on, by any way in, and everything it already holds stops " +
+                "working at once: its browsers' sign-ins, its access tokens, its clients' sign-ins and their refresh and access tokens, MCP clients' too. " +
+                "Its data stays, and so do its ways in, for when it is opened again; closing is not a delete. Changes nothing when it is closed already. " +
+                "A registry always keeps one open administrator: `409` `" + AdministrationProblemTypes.LastAdministrator + "` for the last one. `404` `" +
+                AdministrationProblemTypes.UnknownAccount + "` when no account has the id." + AdminOnly)
+            .Produces<AccountResponse>()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        accounts.MapDelete("/{id:guid}/closed", ReopenAccountAsync)
+            .WithName("ReopenAccount")
+            .WithSummary("Open a closed account again")
+            .WithDescription("Its ways in sign in to it again, and it has everything it had. What it held before it was closed stays ended: its owner signs in " +
+                "again, and makes new access tokens. Changes nothing when it is open. `404` `" + AdministrationProblemTypes.UnknownAccount +
+                "` when no account has the id." + AdminOnly)
+            .Produces<AccountResponse>()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
 
         var invites = app.MapGroup("/v1/invites")
             .DisableAntiforgery()
@@ -141,6 +165,24 @@ public static class AdministrationEndpoints
         if (RegistryCaller.From(user) is not { } caller)
             return Results.Unauthorized();
         var result = await service.RemoveAdministratorAsync(caller, id, cancellationToken);
+        return result.Account is { } account ? Results.Ok(AccountResponse.From(account)) : Problem(result.Refusal!.Value);
+    }
+
+    private static async Task<IResult> CloseAccountAsync(
+        [Description("The account's id.")] Guid id, ClaimsPrincipal user, AdministrationService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+        var result = await service.CloseAccountAsync(caller, id, cancellationToken);
+        return result.Account is { } account ? Results.Ok(AccountResponse.From(account)) : Problem(result.Refusal!.Value);
+    }
+
+    private static async Task<IResult> ReopenAccountAsync(
+        [Description("The account's id.")] Guid id, ClaimsPrincipal user, AdministrationService service, CancellationToken cancellationToken)
+    {
+        if (RegistryCaller.From(user) is not { } caller)
+            return Results.Unauthorized();
+        var result = await service.ReopenAccountAsync(caller, id, cancellationToken);
         return result.Account is { } account ? Results.Ok(AccountResponse.From(account)) : Problem(result.Refusal!.Value);
     }
 
@@ -214,6 +256,8 @@ public static class AdministrationEndpoints
             type: type ?? AdministrationProblemTypes.UnknownAccount, title: type is null ? "No account has that id." : "No invite has that id."),
         AdministrationRefusal.LastAdministrator => Results.Problem(statusCode: StatusCodes.Status409Conflict,
             type: AdministrationProblemTypes.LastAdministrator, title: "This is the registry's last administrator. Make another account an administrator first."),
+        AdministrationRefusal.AccountClosed => Results.Problem(statusCode: StatusCodes.Status409Conflict,
+            type: AdministrationProblemTypes.AccountClosed, title: "That account is closed, so nothing signs in to it. Open it again first."),
         AdministrationRefusal.RecoveryNotOffered => Results.Problem(statusCode: StatusCodes.Status409Conflict,
             type: AdministrationProblemTypes.RecoveryNotOffered,
             title: "This registry offers neither passkeys nor a password, so a recovery link would sign in to nothing that lasts. " +
@@ -244,6 +288,9 @@ public static class AdministrationProblemTypes
     /// <summary>The account is the last administrator's (status <c>409</c>).</summary>
     public const string LastAdministrator = "https://protostar.dev/problems/last-administrator";
 
+    /// <summary>The account is closed, so a recovery link would sign in to nothing (status <c>409</c>).</summary>
+    public const string AccountClosed = "https://protostar.dev/problems/account-closed";
+
     /// <summary>The registry offers no way in that a recovery link could lead to (status <c>409</c>).</summary>
     public const string RecoveryNotOffered = "https://protostar.dev/problems/recovery-not-offered";
 }
@@ -254,9 +301,11 @@ public static class AdministrationProblemTypes
 /// <param name="GitHubLogin">Its GitHub login, or <c>null</c> for an account without GitHub.</param>
 /// <param name="IsAdministrator">Whether it administers the registry.</param>
 /// <param name="JoinedAt">When it was made.</param>
-public sealed record AccountResponse(Guid Id, string Name, string? GitHubLogin, bool IsAdministrator, DateTimeOffset JoinedAt)
+/// <param name="ClosedAt">When an administrator closed it, or <c>null</c> while it is open. Only an administrator sees a closed account.</param>
+public sealed record AccountResponse(Guid Id, string Name, string? GitHubLogin, bool IsAdministrator, DateTimeOffset JoinedAt, DateTimeOffset? ClosedAt)
 {
-    internal static AccountResponse From(AdministeredAccount view) => new(view.Id, view.Name, view.GitHubLogin, view.IsAdministrator, view.JoinedAt);
+    internal static AccountResponse From(AdministeredAccount view) =>
+        new(view.Id, view.Name, view.GitHubLogin, view.IsAdministrator, view.JoinedAt, view.ClosedAt);
 }
 
 /// <summary>The registry's accounts.</summary>

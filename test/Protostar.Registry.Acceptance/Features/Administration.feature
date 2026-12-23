@@ -1,10 +1,10 @@
 @sign-in-key
 Feature: An administrator manages the registry from the CLI
   As the administrator of a registry
-  I want to invite people, see the accounts, choose the administrators and let someone back in, from the CLI
+  I want to invite people, see the accounts, choose the administrators, let someone back in and close an account, from the CLI
   So that I never need a shell on the server, or a browser page, to run my registry
 
-  The administrator's API (ADR 0021, registry#322). Who am I is for any token. Everything else needs the CLI's sign-in with the
+  The administrator's API (ADR 0021, registry#322; closing an account: ADR 0022, registry#315, and ClosingAccounts.feature). Who am I is for any token. Everything else needs the CLI's sign-in with the
   registry:admin scope, which only an administrator's account is given, and the account has to be an administrator's when the
   request is made. The registry here offers a password and GitHub, and anyone with GitHub may join, so it offers recovery.
 
@@ -24,6 +24,8 @@ Feature: An administrator manages the registry from the CLI
         | PUT    | /v1/accounts/{carol}/administrator      | 200           | 403 scope         | 403 scope        | 403 administrator    | 403 token    | 401      |
         | DELETE | /v1/accounts/{carol}/administrator      | 200           | 403 scope         | 403 scope        | 403 administrator    | 403 token    | 401      |
         | POST   | /v1/accounts/{carol}/recovery-link      | 201           | 403 scope         | 403 scope        | 403 administrator    | 403 token    | 401      |
+        | PUT    | /v1/accounts/{carol}/closed             | 200           | 403 scope         | 403 scope        | 403 administrator    | 403 token    | 401      |
+        | DELETE | /v1/accounts/{carol}/closed             | 200           | 403 scope         | 403 scope        | 403 administrator    | 403 token    | 401      |
         | GET    | /v1/invites                             | 200           | 403 scope         | 403 scope        | 403 administrator    | 403 token    | 401      |
         | POST   | /v1/invites                             | 201           | 403 scope         | 403 scope        | 403 administrator    | 403 token    | 401      |
         | DELETE | /v1/invites/{invite}                    | 204           | 403 scope         | 403 scope        | 403 administrator    | 403 token    | 401      |
@@ -80,6 +82,10 @@ Feature: An administrator manages the registry from the CLI
     Scenario: Two administrators remove each other at once, 8 times
       Given "carol" is an administrator, signed in to the CLI with the registry:admin scope
       Then 8 times, when "ada" and "carol" remove each other at once, exactly one of them is removed and the other is refused
+
+    Scenario: Two administrators close each other's accounts at once, 8 times
+      Given "carol" is an administrator, signed in to the CLI with the registry:admin scope
+      Then 8 times, when "ada" and "carol" close each other's accounts at once, exactly one of them is closed and the other is refused
 
   Rule: an invite's link and a recovery link go only to the administrator
 

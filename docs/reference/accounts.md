@@ -30,13 +30,18 @@ The numbers and rules behind signing in. [How sign-in works, and why](../explana
 - **Recovery codes:** eight, shown once when an account without GitHub is made. Each works once. A new set replaces the old.
 - **A change at `/account`** needs a sign-in less than ten minutes old. The last way in to an account cannot be removed.
 - **An administrator** can make, list and revoke invites, at `/invites` or from the CLI, and from the CLI list the accounts, make and remove
-  administrators and make recovery links ([Administration API](./administration-api.md)). A registry always keeps one administrator. The first
+  administrators, make recovery links and close and open accounts ([Administration API](./administration-api.md)). A registry always keeps one
+  open administrator. The first
   account on a registry is one, made without an invite (`SignIn__FirstAccountIsAdministrator`, on by default). Any other account is one only when
   `create-invite --admin`, `make-admin` or another administrator makes it one.
 - **The first account:** while the registry has no account, its sign-in page links to `/join`, which makes the first account without an invite, with
   any provider the registry offers. A GitHub sign-in makes it without that page too. If two people make the first account at the same moment, one
   is the administrator, and the other is told that joining needs an invite now (or joins as an ordinary account where anyone may join). With
   `SignIn__Key`, the registry looks nothing up for a request that carries nothing it made, so only GitHub makes the first account without an invite.
+- **A closed account** keeps everything it holds and its ways in, and nothing signs in to it: not a passkey, a password, GitHub, a recovery code or
+  a recovery link. An administrator closes one from the CLI, or the operator with `close-account`, and opens it again the same ways
+  ([ADR 0022](../architecture/decisions/0022-a-closed-account-keeps-its-data-and-nothing-signs-in-to-it.md)). The last open administrator cannot
+  be closed, and a closed administrator does not count as one.
 - **`/connect/userinfo`** answers `is_administrator`, `true` or `false`, so a client can tell whoever signed in that they are the administrator.
 
 ## Invites and recovery links
@@ -64,4 +69,5 @@ link on the page.
 - An MCP client asks for the scope `registry:read` to read, or `registry` to write as well.
 - The CLI asks for `registry:admin` as well to administer. Only an administrator's account is given it, and no other client may ask
   ([ADR 0021](../architecture/decisions/0021-administering-the-registry-needs-its-own-scope.md)).
-- A revoked access token is refused from its next request. So is a CLI's or MCP client's sign-in that `--sign-out-everywhere` ended.
+- A revoked access token is refused from its next request. So is a CLI's or MCP client's sign-in that `--sign-out-everywhere` ended, and every
+  token of an account that is closed, whether or not it has run out.
