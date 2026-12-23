@@ -192,6 +192,45 @@ public sealed class RegistryScenario
         _secondFactory.StartServer();
     }
 
+    /// <summary>The registries <see cref="StartTogetherAsync"/> started, in the order it made them.</summary>
+    public IReadOnlyList<RegistryFactory> TogetherFactories => _together;
+
+    private readonly List<RegistryFactory> _together = [];
+
+    /// <summary>Starts <paramref name="count"/> registries over this scenario's database and object store at the same moment, as a deployment of several copies does.</summary>
+    /// <remarks>
+    /// Each host is built first, then all of them are released together to run Program, which prepares the schema before it
+    /// serves. A start that throws is returned, not thrown, so a scenario can say which copies failed and why. The bucket is made
+    /// first (<see cref="ScenarioObjectStore.CreateBucketAsync"/>), as these scenarios are about the database.
+    /// </remarks>
+    /// <param name="count">How many registries to start.</param>
+    /// <param name="settings">Settings to add or override on every one of them; <c>null</c> for none.</param>
+    /// <returns>For each registry, in order, the exception its start threw, or <c>null</c>.</returns>
+    public async Task<IReadOnlyList<Exception?>> StartTogetherAsync(int count, IReadOnlyDictionary<string, string>? settings = null)
+    {
+        if (!_databaseCreated)
+            await CreateDatabaseAsync();
+        await _objectStore.CreateBucketAsync();
+        _settings = settings ?? new Dictionary<string, string>();
+        var factories = Enumerable.Range(0, count).Select(_ => new RegistryFactory(Database, _objectStore, null, settings)).ToList();
+        _together.AddRange(factories);
+        using var ready = new Barrier(count);
+        var starts = factories.Select(factory => Task.Run(() =>
+        {
+            ready.SignalAndWait();
+            try
+            {
+                factory.StartServer();
+                return null;
+            }
+            catch (Exception failure)
+            {
+                return failure;
+            }
+        }));
+        return await Task.WhenAll(starts);
+    }
+
     /// <summary>A browser (no automatic redirects) on <paramref name="factory"/>'s TestServer that keeps its cookies in <paramref name="cookies"/>.</summary>
     /// <remarks>
     /// Two of these over one <see cref="CookieContainer"/>, one per instance, are one browser whose requests a load balancer
@@ -408,6 +447,8 @@ public sealed class RegistryScenario
             await _factory.DisposeAsync();
         if (_secondFactory is not null)
             await _secondFactory.DisposeAsync();
+        foreach (var factory in _together)
+            await factory.DisposeAsync();
         _objectStore.Remove();
         if (!_databaseCreated)
             return;

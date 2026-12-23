@@ -1,3 +1,6 @@
+using Amazon.Runtime;
+using Amazon.S3;
+
 namespace Protostar.Registry.Acceptance.Support;
 
 /// <summary>Where one scenario's registry keeps blobs: its own bucket on the shared RustFS, or its own temporary folder.</summary>
@@ -46,6 +49,21 @@ public sealed class ScenarioObjectStore
             ["ObjectStore:SecretKey"] = RegistryInfrastructure.SecretKey,
             ["ObjectStore:Bucket"] = Bucket,
         };
+
+    /// <summary>Creates this scenario's bucket ahead of the registry, when the provider is <c>s3</c>; does nothing on <c>filesystem</c>.</summary>
+    /// <remarks>
+    /// For registries that start at the same moment: each would otherwise create the bucket on first use, and RustFS can answer a list
+    /// in a bucket another client is still creating with Access Denied. That race is the object store's, not the one a scenario is about.
+    /// </remarks>
+    public async Task CreateBucketAsync()
+    {
+        if (Provider == "filesystem")
+            return;
+        using var s3 = new AmazonS3Client(
+            new BasicAWSCredentials(RegistryInfrastructure.AccessKey, RegistryInfrastructure.SecretKey),
+            new AmazonS3Config { ServiceURL = RegistryInfrastructure.ObjectStoreUrl, ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
+        await s3.PutBucketAsync(Bucket);
+    }
 
     /// <summary>Removes the scenario's folder; a bucket is left to go with the RustFS container.</summary>
     public void Remove()

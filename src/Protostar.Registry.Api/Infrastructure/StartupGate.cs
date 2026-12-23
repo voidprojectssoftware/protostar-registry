@@ -136,7 +136,7 @@ public sealed class StartupGate(
                     return NotCompleted(activity, null);
             }
 
-            await OpenIddictClientSeeder.SeedAsync(services.GetRequiredService<IOpenIddictApplicationManager>(), stopping);
+            await OpenIddictClientSeeder.SeedAsync(services, stopping);
             _open = true;
             activity.Outcome(ProtostarOutcome.Ok);
             return null;
