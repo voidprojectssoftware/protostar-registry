@@ -11,7 +11,7 @@ namespace Protostar.Registry.Api.Identity;
 
 /// <summary>Authenticates an <see cref="AccessToken"/> sent as <c>Authorization: Bearer protostar_pat_...</c>.</summary>
 /// <remarks>
-/// Looks the token up on every request, so a revocation applies to the next one. A revoked, an expired and an unknown token
+/// Looks the token up on every request, with its owner's account, so a revocation or a closed account applies to the next one. A revoked, an expired and an unknown token
 /// fail the same way. The value is never logged or put into a message. With a <see cref="SignInKey"/>, one without this registry's tag is
 /// refused before that, and is told so: that says how it was made, not whether it exists.
 /// </remarks>
@@ -26,6 +26,7 @@ public sealed class AccessTokenHandler : AuthenticationHandler<AuthenticationSch
 
     private readonly RegistryDbContext _db;
     private readonly ProofTags _tags;
+    private bool _closed;
 
     public AccessTokenHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, RegistryDbContext db, ProofTags tags)
@@ -55,9 +56,18 @@ public sealed class AccessTokenHandler : AuthenticationHandler<AuthenticationSch
             return AuthenticateResult.Fail("The access token was not made with this registry's sign-in key.");
 
         var hash = AccessTokenSecret.HashOf(presented);
-        var token = await _db.AccessTokens.AsNoTracking().SingleOrDefaultAsync(t => t.Hash == hash, Context.RequestAborted);
-        if (token is null || !token.IsUsable(DateTimeOffset.UtcNow))
+        // The owner's account is asked in the same query, on every request: a closed account's token is refused from then on (ADR 0022).
+        var found = await _db.AccessTokens.AsNoTracking()
+            .Where(t => t.Hash == hash)
+            .Select(t => new { Token = t, Open = _db.Users.Any(u => u.Id == t.OwnerId && u.ClosedAt == null) })
+            .SingleOrDefaultAsync(Context.RequestAborted);
+        if (found is not { Token: var token } || !token.IsUsable(DateTimeOffset.UtcNow))
             return AuthenticateResult.Fail("The access token is not usable.");
+        if (!found.Open)
+        {
+            _closed = true;
+            return AuthenticateResult.Fail(ClosedAccount.TokenRefusal);
+        }
 
         var identity = new ClaimsIdentity(SchemeName, Claims.Name, Claims.Role);
         identity.SetClaim(Claims.Subject, token.OwnerId.ToString())
@@ -73,7 +83,7 @@ public sealed class AccessTokenHandler : AuthenticationHandler<AuthenticationSch
         return Results.Problem(
             statusCode: StatusCodes.Status401Unauthorized,
             type: AccessTokenProblemTypes.Refused,
-            title: RefusedTitle(Presented(Request), _tags)).ExecuteAsync(Context);
+            title: _closed ? ClosedAccount.TokenRefusal : RefusedTitle(Presented(Request), _tags)).ExecuteAsync(Context);
     }
 
     // Only a read-only token is refused where the API policy applies; everywhere else it is for being a token at all.

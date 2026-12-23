@@ -12,7 +12,8 @@ namespace Protostar.Registry.Api.Identity;
 /// audience, and today the only one is the MCP endpoint (ADR 0007), so a token held by an MCP client is good at <c>/mcp</c> and
 /// nowhere else. A sign-in without a resource, which is every CLI sign-in, has no audience and is accepted as before.
 /// A token with an audience is answered <c>401 invalid_token</c> (RFC 6750); other challenges and refusals go to OpenIddict, as they did
-/// when the API used its scheme directly. On a registry that offers recovery, a token whose sign-in was revoked is answered the same way.
+/// when the API used its scheme directly. On a registry that offers recovery, a token whose sign-in was revoked is answered the same way, and on every
+/// registry a token whose account is closed (ADR 0022).
 /// </remarks>
 public sealed class ApiSignInTokenHandler : AuthenticationHandler<AuthenticationSchemeOptions>
 {
@@ -39,6 +40,15 @@ public sealed class ApiSignInTokenHandler : AuthenticationHandler<Authentication
         {
             _refusal = "The token was issued for another resource, such as the MCP endpoint.";
             return AuthenticateResult.Fail("The token was issued for another resource.");
+        }
+
+        // The account is looked up on every request, whatever the registry offers: a closed account's token is refused from its next request, not
+        // when it runs out (ADR 0022). The token has proved itself above, so with a sign-in key the request may open a connection for this.
+        if (!await ClosedAccount.IsOpenAsync(
+            Context.RequestServices.GetRequiredService<Infrastructure.RegistryDbContext>(), result.Principal.GetClaim(OpenIddictConstants.Claims.Subject), Context.RequestAborted))
+        {
+            _refusal = ClosedAccount.TokenRefusal;
+            return AuthenticateResult.Fail(_refusal);
         }
 
         // An access token is a signed JWT, good until it expires unless something is looked up. Where the operator can end every sign-in of an

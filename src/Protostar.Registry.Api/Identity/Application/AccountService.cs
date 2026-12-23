@@ -224,7 +224,7 @@ public sealed class AccountService
 
     /// <summary>The account a signed-in browser acts as, or neither an account nor a refusal when its cookie names none, so the browser has to sign in.</summary>
     /// <remarks>
-    /// A cookie from before the account's sessions were ended (<see cref="User.SessionsEndedAt"/>) names no account.
+    /// A cookie from before the account's sessions were ended (<see cref="User.SessionsEndedAt"/>), or of a closed account, names no account.
     /// A cookie from before cookies named the account is handled as every cookie was then: the account is found by the GitHub id,
     /// takes the cookie's names, and is made when that sign-in never got as far as making it. Unless joining needs an invite: such a
     /// cookie carries none.
@@ -241,7 +241,7 @@ public sealed class AccountService
                 { GitHub: { } profile } => (await FindOrCreateAsync(profile, null, cancellationToken)).Result,
                 _ => new AccountResult(null, null),
             };
-            // A cookie from before the operator ended the account's sessions is a browser that has to sign in again.
+            // A cookie from before the operator ended the account's sessions, or of a closed account, is a browser that has to sign in again.
             if (result.User is { } user && !user.CountsSignInAt(browser.SignedInAt))
                 result = new AccountResult(null, null);
             Record(activity, result, created: false);
@@ -340,7 +340,7 @@ public sealed class AccountService
         return _db.Users.AnyAsync(u => u.ChosenName == key || u.Login.ToLower() == key, cancellationToken);
     }
 
-    // The account a cookie names, unless the operator ended its sessions after the cookie's sign-in (User.CountsSignInAt, in SQL).
+    // The account a cookie names, unless it is closed or the operator ended its sessions after the cookie's sign-in (User.CountsSignInAt, in SQL).
     private IQueryable<User>? Of(BrowserSignIn browser)
     {
         var accounts = browser switch
@@ -350,7 +350,7 @@ public sealed class AccountService
             _ => null,
         };
         var signedInAt = browser.SignedInAt;
-        return accounts?.Where(u => u.SessionsEndedAt == null || (signedInAt != null && u.SessionsEndedAt < signedInAt));
+        return accounts?.Where(u => u.ClosedAt == null && (u.SessionsEndedAt == null || (signedInAt != null && u.SessionsEndedAt < signedInAt)));
     }
 
     private async Task<(AccountResult Result, bool Created)> FindOrCreateAsync(GitHubProfile profile, string? inviteCode, CancellationToken cancellationToken)
@@ -411,6 +411,9 @@ public sealed class AccountService
         {
             if (await _db.Users.FirstOrDefaultAsync(u => u.GitHubId == profile.Id, cancellationToken) is not { } account)
                 return null;
+            // GitHub signs nobody in to a closed account, and nothing about it changes (ADR 0022).
+            if (account.IsClosed)
+                return new AccountResult(null, JoinRefusal.AccountClosed);
             account.RefreshFromGitHub(profile);
             await _db.SaveChangesAsync(cancellationToken);
             return new AccountResult(account, null);

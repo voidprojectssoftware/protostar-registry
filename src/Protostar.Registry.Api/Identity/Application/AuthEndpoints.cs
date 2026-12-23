@@ -222,7 +222,7 @@ public static class AuthEndpoints
 
     // The CancellationToken parameter also keeps this handler from matching the bare RequestDelegate
     // overload (which would silently discard the returned IResult).
-    private static async Task<IResult> ExchangeAsync(HttpContext context, CancellationToken cancellationToken)
+    private static async Task<IResult> ExchangeAsync(HttpContext context, RegistryDbContext db, CancellationToken cancellationToken)
     {
         var request = GetServerRequest(context);
 
@@ -247,6 +247,19 @@ public static class AuthEndpoints
                     [OpenIddictServerAspNetCoreConstants.Properties.Error] = Errors.InvalidGrant,
                     [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] =
                         "The token is no longer valid.",
+                }));
+        }
+
+        // A code or a refresh token of a closed account gets nothing, whether or not closing it revoked them (ADR 0022). The code or token proved
+        // itself above, so with a sign-in key the request may look the account up.
+        if (!await ClosedAccount.IsOpenAsync(db, result.Principal.GetClaim(Claims.Subject), cancellationToken))
+        {
+            return Results.Forbid(
+                authenticationSchemes: [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme],
+                properties: new AuthenticationProperties(new Dictionary<string, string?>
+                {
+                    [OpenIddictServerAspNetCoreConstants.Properties.Error] = Errors.InvalidGrant,
+                    [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = ClosedAccount.TokenRefusal,
                 }));
         }
 
@@ -364,6 +377,9 @@ public static class AuthEndpoints
         var subject = result.Principal.GetClaim(Claims.Subject)!;
         if (!Guid.TryParse(subject, out var id) || await db.Users.FindAsync(id) is not { } user)
             return Results.Ok(new UserInfoResponse { Subject = subject });
+        // A closed account's token is refused here too, as everywhere else (ADR 0022).
+        if (user.IsClosed)
+            return Results.Challenge(authenticationSchemes: [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
 
         return Results.Ok(new UserInfoResponse
         {

@@ -128,4 +128,7 @@ public enum JoinRefusal
 
     /// <summary>The passkey they made is one the registry has already: it signs in to an account that exists.</summary>
     PasskeyKnown,
+
+    /// <summary>They have an account, and an administrator closed it (ADR 0022): nothing signs in to it, and no other account is made for them.</summary>
+    AccountClosed,
 }

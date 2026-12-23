@@ -61,6 +61,17 @@ public sealed class User
     /// </remarks>
     public Guid? WaysInVersion { get; private set; }
 
+    /// <summary>When an administrator closed the account, or <c>null</c> while it is open (ADR 0022).</summary>
+    /// <remarks>
+    /// A closed account keeps everything it holds, and nothing signs in to it: no way in, no browser, no token. The registry asks on each request,
+    /// not only at sign-in, so a token that has not run out stops at once. <c>null</c> on every account an instance of the release before this
+    /// column makes.
+    /// </remarks>
+    public DateTimeOffset? ClosedAt { get; private set; }
+
+    /// <summary>Whether an administrator closed the account (<see cref="ClosedAt"/>).</summary>
+    public bool IsClosed => ClosedAt is not null;
+
     /// <summary>The GitHub login to tell a client about, or <c>null</c> for an account without GitHub.</summary>
     public string? GitHubName => GitHubId is null ? null : GitHubLogin ?? Login;
 
@@ -78,9 +89,9 @@ public sealed class User
     /// <param name="now">When it was made.</param>
     public static User Named(Guid id, AccountName name, DateTimeOffset now) => new() { Id = id, Login = name.Value, ChosenName = name.Key, CreatedAt = now };
 
-    /// <summary>Whether a browser that signed in at <paramref name="signedInAt"/> is still signed in to this account.</summary>
+    /// <summary>Whether a browser that signed in at <paramref name="signedInAt"/> is still signed in to this account; never, once it is closed.</summary>
     /// <param name="signedInAt">When its sign-in happened, as its cookie says; <c>null</c> for a cookie from before cookies said so.</param>
-    public bool CountsSignInAt(DateTimeOffset? signedInAt) => SessionsEndedAt is not { } ended || signedInAt is { } at && at > ended;
+    public bool CountsSignInAt(DateTimeOffset? signedInAt) => !IsClosed && (SessionsEndedAt is not { } ended || signedInAt is { } at && at > ended);
 
     /// <summary>Ends every browser sign-in to the account made until now. The operator's command ends its other sign-ins and tokens beside it.</summary>
     public void EndSessions(DateTimeOffset now) => SessionsEndedAt = DateTimeOffset.FromUnixTimeMilliseconds(now.ToUnixTimeMilliseconds());
@@ -92,17 +103,44 @@ public sealed class User
     public void MakeAdministrator() => IsAdministrator = true;
 
     /// <summary>Takes administering away from the account, unless it is the last administrator's.</summary>
-    /// <param name="administrators">How many accounts are administrators' now, this one included when it is one.</param>
+    /// <param name="administrators">How many open accounts are administrators' now, this one included when it is one.</param>
     /// <returns>Whether the account is not an administrator's now; <c>false</c>, and nothing changed, when it was the last one (ADR 0021).</returns>
-    /// <remarks>The count has to hold until the change is saved, or two administrators removing each other at once could leave none.</remarks>
+    /// <remarks>
+    /// The count has to hold until the change is saved, or two administrators removing each other at once could leave none. A closed account
+    /// administers nothing, so it is not counted, and taking administering away from one is never refused (ADR 0022).
+    /// </remarks>
     public bool RemoveAdministrator(int administrators)
     {
-        if (IsAdministrator && administrators <= 1)
+        if (IsAdministrator && !IsClosed && administrators <= 1)
             return false;
 
         IsAdministrator = false;
         return true;
     }
+
+    /// <summary>Closes the account, when somebody leaves, unless it is the last open administrator's (ADR 0022).</summary>
+    /// <param name="openAdministrators">How many open accounts are administrators' now, this one included when it is one.</param>
+    /// <param name="now">When.</param>
+    /// <returns>Whether the account is closed now; <c>false</c>, and nothing changed, when it is the last open administrator's.</returns>
+    /// <remarks>
+    /// Its data stays, and its ways in too, for when it is opened again. Every browser sign-in made until now ends with it (<see cref="EndSessions"/>),
+    /// so opening it again does not bring an old cookie back. Closing a closed account changes nothing. The count has to hold until the change is
+    /// saved, as for <see cref="RemoveAdministrator"/>.
+    /// </remarks>
+    public bool Close(int openAdministrators, DateTimeOffset now)
+    {
+        if (IsClosed)
+            return true;
+        if (IsAdministrator && openAdministrators <= 1)
+            return false;
+
+        ClosedAt = DateTimeOffset.FromUnixTimeMilliseconds(now.ToUnixTimeMilliseconds());
+        EndSessions(now);
+        return true;
+    }
+
+    /// <summary>Opens a closed account again: its ways in sign in to it as before. Its sign-ins and tokens from before it was closed stay ended.</summary>
+    public void Reopen() => ClosedAt = null;
 
     /// <summary>Takes the names and avatar GitHub has now, on a sign-in with the account's own GitHub account.</summary>
     /// <exception cref="InvalidOperationException"><paramref name="profile"/> is another GitHub account's.</exception>

@@ -82,6 +82,10 @@ public sealed class PasskeyService
                 return Refused(PasskeyRefusal.NotVerified);
             }
 
+            // Said only to whoever holds the passkey, once it verified. Nothing is saved: the passkey signs in again when the account is opened (ADR 0022).
+            if (found.Account.IsClosed)
+                return Refused(PasskeyRefusal.AccountClosed);
+
             if (!found.Passkey.Use(verified.Passkey.SignCount, verified.Passkey.IsBackedUp, ceremony.BegunAt))
                 return Refused(PasskeyRefusal.CeremonyOver);
             try
@@ -236,6 +240,9 @@ public enum PasskeyRefusal
 
     /// <summary>The answer did not verify against the ceremony and the passkey.</summary>
     NotVerified,
+
+    /// <summary>The passkey verified, and an administrator closed its account (ADR 0022).</summary>
+    AccountClosed,
 }
 
 /// <summary>How joining with a passkey ended.</summary>

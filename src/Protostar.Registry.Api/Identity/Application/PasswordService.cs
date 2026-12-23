@@ -45,6 +45,12 @@ public sealed class PasswordService
                 .SingleOrDefaultAsync(cancellationToken);
             if (found is null)
                 return Refused(PasswordRefusal.Unknown);
+            // Said only to whoever has the password (ADR 0022).
+            if (found.IsClosed)
+            {
+                activity.Owner(found.Id);
+                return Refused(PasswordRefusal.AccountClosed);
+            }
 
             _logger.SignedInWithPassword(found.Id);
             activity.Owner(found.Id).Outcome(ProtostarOutcome.Ok);

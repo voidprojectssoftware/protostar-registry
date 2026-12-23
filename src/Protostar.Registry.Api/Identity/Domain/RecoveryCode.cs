@@ -105,4 +105,7 @@ public enum RecoveryRefusal
 
     /// <summary>It is an operator's link more than <see cref="RecoveryCode.LinkLifetime"/> old.</summary>
     Expired,
+
+    /// <summary>It works, but an administrator closed its account (ADR 0022). It is not used up.</summary>
+    AccountClosed,
 }

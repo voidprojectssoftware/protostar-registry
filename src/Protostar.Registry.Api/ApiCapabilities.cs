@@ -521,6 +521,15 @@ internal static class ApiCapabilities
     public const string Administration = "administration";
 
     /// <summary>
+    /// An administrator closes an account when somebody leaves, and opens it again (ADR 0022, registry#315): <c>PUT /v1/accounts/{id}/closed</c>
+    /// closes it, never the last open administrator's (<c>409 last-administrator</c>), and <c>DELETE /v1/accounts/{id}/closed</c> opens it. Both
+    /// need what the rest of <see cref="Administration"/> needs, and answer the account, which carries <c>closedAt</c> (<c>null</c> while open), as
+    /// every account in <c>GET /v1/accounts</c> and <c>GET /v1/account</c> does. Nothing signs in to a closed account, and every token it holds is
+    /// refused from its next request. <c>POST /v1/accounts/{id}/recovery-link</c> for a closed account: <c>409 account-closed</c>.
+    /// </summary>
+    public const string AccountClosing = "account-closing";
+
+    /// <summary>
     /// The OTLP relay (registry#175): <c>POST /v1/telemetry/v1/traces</c> and <c>/v1/telemetry/v1/logs</c> take an OTLP/HTTP export request
     /// (<c>application/x-protobuf</c> or <c>application/json</c>, optionally gzip) from any signed-in caller, read-only access tokens included,
     /// answer <c>202</c> once it is queued, and forward it to the registry's own collector with <c>protostar.owner.id</c> and
@@ -586,6 +595,7 @@ internal static class ApiCapabilities
         OtlpRelay,
         UserInfoAdministrator,
         Administration,
+        AccountClosing,
     ];
 
     /// <summary>The capabilities this registry serves as configured: <see cref="All"/>, without <see cref="OtlpRelay"/> when it relays no telemetry.</summary>

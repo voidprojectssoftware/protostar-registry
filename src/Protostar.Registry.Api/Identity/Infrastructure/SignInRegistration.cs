@@ -36,6 +36,7 @@ public static class SignInRegistration
         services.AddSingleton<PasskeyCeremonies>();
         services.AddScoped<PasskeyService>();
         services.AddScoped<RecoveryService>();
+        services.AddScoped<AccountSignOut>();
         services.AddScoped<PasswordService>();
         services.AddScoped<AccountWaysInService>();
         services.AddHostedService<SignInStartupLog>();

@@ -44,6 +44,7 @@ public static class PasswordPages
     /// <summary>What the sign-in page says about a password that signed nobody in.</summary>
     public static string Explain(PasswordRefusal refusal, string? typed) => string.IsNullOrWhiteSpace(typed)
         ? "Type or paste your password first."
+        : refusal == PasswordRefusal.AccountClosed ? ClosedAccount.Explanation
         : "That is not a password of this registry's, or it was replaced by a newer one. Check that you copied all of it.";
 
     /// <summary>A new password, shown in this answer and never again, in a form that signs in with it.</summary>

@@ -107,6 +107,15 @@ public static class JoinPages
         context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(JoinPages).FullName!).SignInGivenNoAccount(refusal);
 
         var goOn = Uri.EscapeDataString(LoginPageEndpoints.LocalReturnUrl(returnUrl));
+        if (refusal == JoinRefusal.AccountClosed)
+        {
+            return Render(context, ClosedAccount.Title, $"""
+                <h1>{H(ClosedAccount.Title)}</h1>
+                <p>The GitHub account <strong>{H(login)}</strong> signs in to an account on this registry that is closed. {H(ClosedAccount.Explanation)}</p>
+                <a class="provider" href="{H($"/login?returnUrl={goOn}")}">Sign in with another account</a>
+                """, StatusCodes.Status403Forbidden, centered: true);
+        }
+
         var (title, reason) = refusal == JoinRefusal.InviteRequired
             ? ("You need an invite", "Joining this registry needs an invite.")
             : ("This invite does not work", Explain(refusal));

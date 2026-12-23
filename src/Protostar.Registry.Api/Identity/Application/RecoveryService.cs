@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using OpenIddict.Abstractions;
 using Protostar.Registry.Api.Infrastructure;
 
 namespace Protostar.Registry.Api.Identity;
@@ -16,20 +15,17 @@ public sealed class RecoveryService
 {
     private readonly RegistryDbContext _db;
     private readonly AccountService _accounts;
-    private readonly IOpenIddictAuthorizationManager _authorizations;
-    private readonly IOpenIddictTokenManager _tokens;
+    private readonly AccountSignOut _signOut;
     private readonly ProofTags _tags;
     private readonly TimeProvider _time;
     private readonly ILogger<RecoveryService> _logger;
 
     public RecoveryService(
-        RegistryDbContext db, AccountService accounts, IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, ProofTags tags,
-        IServiceProvider services, ILogger<RecoveryService> logger)
+        RegistryDbContext db, AccountService accounts, AccountSignOut signOut, ProofTags tags, IServiceProvider services, ILogger<RecoveryService> logger)
     {
         _db = db;
         _accounts = accounts;
-        _authorizations = authorizations;
-        _tokens = tokens;
+        _signOut = signOut;
         _tags = tags;
         _time = services.GetService<TimeProvider>() ?? TimeProvider.System;
         _logger = logger;
@@ -59,6 +55,9 @@ public sealed class RecoveryService
             var now = _time.GetUtcNow();
             if (found.Code.RefusalAt(now) is { } refusal)
                 return Refused(refusal);
+            // Shown only to someone who has a code that works, and the code stays unused for when the account is opened again (ADR 0022).
+            if (found.Account.IsClosed)
+                return Refused(RecoveryRefusal.AccountClosed);
             found.Code.Use(now);
             try
             {
@@ -110,32 +109,25 @@ public sealed class RecoveryService
             }
 
             activity.Owner(user.Id);
+            // Nothing signs in to a closed account, so a link would only mislead whoever is given it (ADR 0022).
+            if (user.IsClosed)
+            {
+                activity.Refused("account-closed");
+                return new RecoveryLink(named, null, null, null, AccountClosed: true);
+            }
+
             var now = _time.GetUtcNow();
             // Only the newest link works: one made earlier, used or not, is deleted in the save that stores this one.
             _db.RecoveryCodes.RemoveRange(await _db.RecoveryCodes.Where(c => c.UserId == user.Id && c.Kind == RecoveryKind.Link).ToListAsync(cancellationToken));
             var (link, secret) = RecoveryCode.LinkForOperator(user, now, _tags);
             _db.RecoveryCodes.Add(link);
 
+            // With --sign-out-everywhere, the link is saved with the browsers' and access tokens' end.
             SignedOut? signedOut = null;
             if (signOutEverywhere)
-            {
-                // Browsers first, in the save with the link: a cookie from before now names no account from the moment it commits.
-                user.EndSessions(now);
-                var accessTokens = await _db.AccessTokens.Where(t => t.OwnerId == user.Id && t.RevokedAt == null).ToListAsync(cancellationToken);
-                foreach (var token in accessTokens)
-                    token.Revoke(now);
-                await _db.SaveChangesAsync(cancellationToken);
-
-                // Then the clients: their sign-ins, and every code, refresh token and access token issued under them.
-                var subject = user.Id.ToString();
-                var clientSignIns = await _authorizations.RevokeBySubjectAsync(subject, cancellationToken);
-                var clientTokens = await _tokens.RevokeBySubjectAsync(subject, cancellationToken);
-                signedOut = new SignedOut(accessTokens.Count, clientSignIns, clientTokens);
-            }
+                signedOut = await _signOut.EndEverywhereAsync(user, now, cancellationToken);
             else
-            {
                 await _db.SaveChangesAsync(cancellationToken);
-            }
 
             _logger.RecoveryLinkMade(user.Id, signOutEverywhere);
             activity.ResourceId(link.Id).Outcome(ProtostarOutcome.Created);
@@ -154,7 +146,8 @@ public sealed class RecoveryService
 /// <param name="Secret">The link's code, to print once; <c>null</c> when none was made.</param>
 /// <param name="ExpiresAt">When the link stops working.</param>
 /// <param name="SignedOut">What <c>--sign-out-everywhere</c> ended, or <c>null</c> without it.</param>
-public sealed record RecoveryLink(IReadOnlyList<User> Named, RecoverySecret? Secret, DateTimeOffset? ExpiresAt, SignedOut? SignedOut);
+/// <param name="AccountClosed">Whether no link was made because the one account it named is closed.</param>
+public sealed record RecoveryLink(IReadOnlyList<User> Named, RecoverySecret? Secret, DateTimeOffset? ExpiresAt, SignedOut? SignedOut, bool AccountClosed = false);
 
 /// <summary>What ending every sign-in of an account ended, besides its browsers'.</summary>
 /// <param name="AccessTokens">The access tokens revoked.</param>

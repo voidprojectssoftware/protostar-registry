@@ -933,6 +933,9 @@ namespace Protostar.Registry.Api.Migrations
                         .HasMaxLength(39)
                         .HasColumnType("character varying(39)");
 
+                    b.Property<DateTimeOffset?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
