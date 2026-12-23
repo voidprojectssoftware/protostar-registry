@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.24.1](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.24.0...v0.24.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* copies of the registry that start together migrate once and all serve ([#326](https://github.com/voidprojectssoftware/protostar-registry/issues/326)) ([8060db8](https://github.com/voidprojectssoftware/protostar-registry/commit/8060db83c60ec617aba945d35b6370c893ff0e3e)), closes [#317](https://github.com/voidprojectssoftware/protostar-registry/issues/317)
+* **projects:** store no git remote's user part with a session ([#312](https://github.com/voidprojectssoftware/protostar-registry/issues/312)) ([#325](https://github.com/voidprojectssoftware/protostar-registry/issues/325)) ([7324733](https://github.com/voidprojectssoftware/protostar-registry/commit/73247334e3dd5119f5097d8c65e3d0bef662c0ca))
+
 ## [0.24.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.23.0...v0.24.0) (2026-12-22)
 
 
