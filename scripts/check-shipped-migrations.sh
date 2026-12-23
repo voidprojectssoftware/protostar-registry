@@ -4,9 +4,10 @@
 #   scripts/check-shipped-migrations.sh [<tag>]
 #
 # Every migration file in the newest release tag (or <tag>) must still be in the working tree, byte for byte as it
-# shipped: a database that ran the shipped migration would never see the edit, so any release could no longer upgrade
-# straight to the latest. Files added since the tag pass. The model snapshot is not a migration (every new migration
-# rewrites it), so it is not compared. Exits 1 naming each edited, deleted or renamed migration.
+# shipped, but for the few edits allowed_edits pins below: a database that ran the shipped migration would never see
+# the edit, so any release could no longer upgrade straight to the latest. Files added since the tag pass. The model
+# snapshot is not a migration (every new migration rewrites it), so it is not compared. Exits 1 naming each edited,
+# deleted or renamed migration.
 set -euo pipefail
 
 migrations="src/Protostar.Registry.Api/Infrastructure/Migrations"
@@ -37,8 +38,19 @@ git rev-parse --verify --quiet "$tag^{commit}" >/dev/null || {
   exit 1
 }
 
+# The only edits allowed to a shipped migration, each pinned to the exact file it shipped as and the exact file it may
+# become ("path shipped-blob edited-blob"), so any other change to that file still fails. One belongs here only when it
+# changes nothing a database that ran the shipped file would have done differently.
+#   AccountsWithoutGitHub (registry#327): a ';' closing its UPDATE. The statement is the same, so a database that ran it
+#   is as this build would leave it, and EF records a migration by id, not content. Without the ';' the block
+#   `migrate --script` wraps the statement in is a syntax error.
+allowed_edits="
+src/Protostar.Registry.Api/Infrastructure/Migrations/20261221173014_AccountsWithoutGitHub.cs a50e4ac888d05c6232b01c1ea1af6687fd20544f e827dbb4f112779ed065d104ddc6d9c229df9a82
+"
+
 failures=0
 checked=0
+allowed=0
 while IFS= read -r file; do
   [ "$file" = "$snapshot" ] && continue
   checked=$((checked + 1))
@@ -46,6 +58,11 @@ while IFS= read -r file; do
     echo "::error file=$file::$file shipped in $tag and is gone (deleted or renamed)"
     failures=$((failures + 1))
   elif [ "$(git hash-object "$file")" != "$(git rev-parse "$tag:$file")" ]; then
+    if printf '%s\n' "$allowed_edits" | grep -qxF "$file $(git rev-parse "$tag:$file") $(git hash-object "$file")"; then
+      echo "check-shipped-migrations: $file differs from $tag by an allowed edit (see allowed_edits)"
+      allowed=$((allowed + 1))
+      continue
+    fi
     echo "::error file=$file::$file shipped in $tag and has changed"
     git --no-pager diff --stat "$tag" -- "$file" || true
     failures=$((failures + 1))
@@ -64,4 +81,4 @@ EOF
   exit 1
 fi
 
-echo "check-shipped-migrations: the $checked migration files shipped in $tag are unchanged"
+echo "check-shipped-migrations: the $checked migration files shipped in $tag are unchanged, but for $allowed allowed edit(s)"

@@ -87,3 +87,26 @@ Feature: The registry builds its schema on an empty database
       When the registry starts against it with Database:Migrate set to "sometimes"
       Then the registry refuses to start, naming "apply, validate or off"
       And the database is exactly as it was before the start
+
+  Rule: the script migrate --script prints applies, and applies again with no change (registry#327)
+
+    `migrate --script` prints EF's idempotent script for a deployment that migrates as its own step: each migration is
+    wrapped in a block that checks the history table first, and the operator applies it with psql. A statement in a
+    migration's own SQL that is not closed by a ';' breaks the block it is wrapped in, though the registry's own migrate
+    runs it fine, so these scenarios apply every migration through the script.
+
+    Scenario: The script for an empty database builds the whole schema
+      Given an empty database
+      When the operator applies what "migrate --script" prints for it with psql
+      Then psql applied it without an error
+      And the database records every migration the registry ships
+      And "migrate --script" now says the database is up to date
+      And applying the same script again with psql changes nothing
+
+    Scenario: The script for a database at v0.12.0 brings it up to date
+      Given a database migrated to "20261214114314_VersionProvenance", the last migration v0.12.0 shipped
+      When the operator applies what "migrate --script" prints for it with psql
+      Then psql applied it without an error
+      And the database records every migration the registry ships
+      And "migrate --script" now says the database is up to date
+      And applying the same script again with psql changes nothing

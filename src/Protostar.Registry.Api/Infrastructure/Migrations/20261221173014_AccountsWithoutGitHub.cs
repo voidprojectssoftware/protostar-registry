@@ -26,7 +26,7 @@ namespace Protostar.Registry.Api.Infrastructure.Migrations
 
             // Every account so far was made by GitHub and is named by its GitHub login. An instance of the release before, still
             // serving while this runs, goes on inserting accounts without this column: they are read as User.GitHubName says.
-            migrationBuilder.Sql("""UPDATE "Users" SET "GitHubLogin" = "Login" """);
+            migrationBuilder.Sql("""UPDATE "Users" SET "GitHubLogin" = "Login";""");
         }
 
         /// <inheritdoc />
