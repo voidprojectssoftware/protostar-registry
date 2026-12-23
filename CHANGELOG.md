@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.25.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.24.2...v0.25.0) (2026-12-23)
+
+
+### Features
+
+* **identity:** an administrator closes an account and opens it again ([#315](https://github.com/voidprojectssoftware/protostar-registry/issues/315)) ([#334](https://github.com/voidprojectssoftware/protostar-registry/issues/334)) ([a859055](https://github.com/voidprojectssoftware/protostar-registry/commit/a8590554d2f215a474d820287495ae87d204edda))
+
+
+### Bug Fixes
+
+* a startup failure exits 70 with its exception logged, not 139 ([#330](https://github.com/voidprojectssoftware/protostar-registry/issues/330)) ([#333](https://github.com/voidprojectssoftware/protostar-registry/issues/333)) ([cd818dd](https://github.com/voidprojectssoftware/protostar-registry/commit/cd818dda4c3c4e56460e8f1cccada7420a95072e))
+
 ## [0.24.2](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.24.1...v0.24.2) (2026-12-23)
 
 
