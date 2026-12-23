@@ -32,6 +32,7 @@ Feature: Editing memory from the CLI never loses an edit made elsewhere
       And the held edit goes on
       Then one edit is stored as version 2
       And the other is refused as stale with current version 2
+      And the registry logged no errors
 
     Scenario: An edit held just before it saves is refused as stale
       When alice's edit of "port.md" from version 1 to read "from the laptop" is held just before it saves
@@ -39,6 +40,7 @@ Feature: Editing memory from the CLI never loses an edit made elsewhere
       And the held edit goes on
       Then one edit is stored as version 2
       And the other is refused as stale with current version 2
+      And the registry logged no errors
 
     Scenario: An edit back to an earlier version, held just before it saves, is refused as stale
       Given alice has edited "port.md" from version 1 to read "port 5678"
@@ -48,6 +50,7 @@ Feature: Editing memory from the CLI never loses an edit made elsewhere
       Then one edit is stored as version 3
       And the other is refused as stale with current version 3
       And downloading her memory serves "port.md" at version 3 reading "port 9999", based on version 2
+      And the registry logged no errors
 
   Scenario: Creating a note that exists is refused
     When alice creates "port.md" reading "port 9999"
