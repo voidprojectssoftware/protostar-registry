@@ -47,3 +47,16 @@ Feature: A change to a memory note that loses a race is made again over what won
     Then the held merge is answered 200
     And "MEMORY.md" in "/home/alice/b" has a version reading "notes of a, and more"
     And the registry logged no errors
+
+  Scenario: Placing a folder that refiles a copy while a push from that checkout is stored keeps what the push stored
+    The placed push changes only a copy of "a.md" (the stand-in's copy is refiled under the checkout), not the file's row, so
+    only a save that writes the row anyway can see that the push changed the file meanwhile.
+
+    Given alice's laptop has backed up "a.md" reading "one" in "/home/alice/a"
+    And alice's laptop has backed up "a.md" reading "one, as the old notes had it" from the harness folder "-mnt-old-notes", which nobody has placed
+    When her laptop's push of "b.md" reading "new" in "/home/alice/a", placing the harness folder "-mnt-old-notes", is held just before it refiles a copy
+    And her laptop's push of "a.md" reading "two" in "/home/alice/a" is answered meanwhile
+    And the held request goes on
+    Then the held push answers "created" for "b.md"
+    And "a.md" in "/home/alice/a" is at version 3 reading "two"
+    And the registry logged no errors

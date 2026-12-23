@@ -40,7 +40,9 @@ as it was at one moment. A request that loses either check reads again and decid
 - **Every change writes the row.** The check happens only when the row is written. Most behaviors of `MemoryFile` set `UpdatedAt`, but not
   all (refiling a stand-in's copy changes only the copy), so `MemoryFileRowGuard`, a save interceptor, marks the row of any unchanged file
   whose versions or copies changed as written, with the value it has. It is a rule of the unit of work, so a behavior added later is
-  covered without remembering it.
+  covered without remembering it. Without it, a push that places a folder and refiles the stand-in's copy over the checkout's copy, held
+  while that checkout pushes a new version, points the copy back at the stand-in's older version (MemoryRaces.feature, the refiling
+  scenario): only the copy row is written, and nothing checks it.
 - **A load for a change is one moment.** `MemoryFileQueries.LoadWholeAsync` keeps split queries (a version holds its content, and one
   query over two collections would repeat each version once per copy), then reads each row version again. Since every change writes the
   row, an unchanged row version means nothing changed the file between the statements. A changed one throws `MemoryFileReadRaceException`.

@@ -32,6 +32,22 @@ public sealed class MemoryRaceSteps
         _folders[folder] = (commit, projectId);
     }
 
+    [Given("alice's laptop has backed up {string} reading {string} from the harness folder {string}, which nobody has placed")]
+    public async Task GivenBackedUpFromHarnessFolder(string path, string text, string harnessFolder)
+    {
+        var response = await PushAsync(await Alice.EnsureMachineAsync(), null, path, text, harnessFolder);
+        Assert.True(response.IsSuccessStatusCode, $"Pushing from the harness folder answered {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+    }
+
+    // Placing the folder replaces its stand-in, whose save inserts the stand-in's copy; the push's own save then updates a copy to
+    // refile it, which is the save held here.
+    [When("her laptop's push of {string} reading {string} in {string}, placing the harness folder {string}, is held just before it refiles a copy")]
+    public async Task WhenPlacingPushHeld(string path, string text, string folder, string harnessFolder)
+    {
+        var laptop = await Alice.EnsureMachineAsync();
+        await HoldAsync(sql => sql.Contains("UPDATE \"MemoryFileCopies\"", StringComparison.Ordinal), () => PushAsync(laptop, folder, path, text, harnessFolder));
+    }
+
     [When("her desktop's push of {string} reading {string} in {string} is held between reading the note and its versions")]
     public async Task WhenDesktopPushHeld(string path, string text, string folder)
     {
@@ -143,11 +159,12 @@ public sealed class MemoryRaceSteps
     private Task<HttpResponseMessage> EraseAsync(string path, string folder) =>
         Alice.Http.DeleteAsync($"/v1/memory/{_folders[folder].ProjectId}/files?path={Uri.EscapeDataString(path)}&allVersions=true");
 
-    private Task<HttpResponseMessage> PushAsync(Guid machineId, string folder, string path, string text) =>
+    private Task<HttpResponseMessage> PushAsync(Guid machineId, string? folder, string path, string text, string? harnessFolder = null) =>
         Alice.Http.PostAsJsonAsync("/v1/memory", new
         {
             machineId,
-            project = RegistryUser.GitFolder(folder, _folders[folder].Commit),
+            project = folder is null ? null : RegistryUser.GitFolder(folder, _folders[folder].Commit),
+            harnessFolder = harnessFolder is null ? null : new { harness = RegistryUser.Harness, name = harnessFolder },
             files = new[] { new { path, content = Encoding.UTF8.GetBytes(text) } },
         });
 
