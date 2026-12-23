@@ -25,7 +25,7 @@ Feature: A registry that checks on first use opens no database connection until 
         | POST /mcp without a token                         | 6        | 0         |
         | GET /health                                       | 7        | 2         |
         | GET /v1/skills with a made-up access token        | 7        | 2         |
-        | GET /v1/projects with alice's token               | 9        | 4         |
+        | GET /v1/projects with alice's token               | 10       | 5         |
         | GET /login with alice's cookie                    | 6        | 2         |
         | GET /login with a made-up cookie                  | 7        | 3         |
         | GET the CLI's sign-in, signed out                 | 7        | 3         |
@@ -61,16 +61,16 @@ Feature: A registry that checks on first use opens no database connection until 
         | POST /connect/token with a made-up code                  | 5        | 0         |
         | POST /connect/token with alice's access token as a code  | 5        | 0         |
         | POST /connect/token with a made-up refresh token         | 5        | 0         |
-        | POST /connect/token with alice's refresh token           | 11       | 7         |
+        | POST /connect/token with alice's refresh token           | 12       | 8         |
         | GET /connect/userinfo with a made-up JWT                 | 5        | 0         |
         | GET /connect/userinfo with alice's token                 | 7        | 3         |
         | GET /connect/logout                                      | 5        | 0         |
         | GET /v1/skills without a token                           | 5        | 0         |
         | GET /v1/skills with a made-up JWT                        | 5        | 0         |
-        | GET /v1/projects with alice's token                      | 9        | 5         |
+        | GET /v1/projects with alice's token                      | 10       | 6         |
         | POST /mcp without a token                                | 5        | 0         |
         | POST /mcp with a made-up JWT                             | 5        | 0         |
-        | POST /mcp with alice's MCP token                         | 6        | 2         |
+        | POST /mcp with alice's MCP token                         | 7        | 3         |
         | GET /login with alice's cookie                           | 5        | 0         |
         | GET /login with a made-up cookie                         | 5        | 0         |
         | GET /login with an altered cookie                        | 5        | 0         |
@@ -109,14 +109,14 @@ Feature: A registry that checks on first use opens no database connection until 
         | POST /join/password with text that is no invite          | 5        | 0         |
         | POST /join/password with a made-up tagged invite         | 5        | 0         |
 
-    # Listing projects opens 3 connections of its own.
+    # Listing projects opens 3 connections of its own, and checking that alice's account is open 1 more (ADR 0022).
     Scenario: Requests that arrive together share one run of the checks
       Given a database and object store the registry has used, and alice's token and browser
       And a new instance that checks on first use
       When 12 of alice's requests arrive at once
       Then all of them are answered
       And the store's marker was read once
-      And the database saw 37 connections
+      And the database saw 49 connections
       And none of them stays open, which would keep it awake
 
   Rule: with a sign-in key, a request without proof opens no connection, whatever it asks for

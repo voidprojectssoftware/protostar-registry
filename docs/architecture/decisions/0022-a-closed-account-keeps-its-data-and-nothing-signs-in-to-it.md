@@ -92,7 +92,8 @@ Every close and reopen is logged with the account's and the administrator's ids 
 - Their skills, agents, memory, sessions and configurations stay, under the same id. Opening the account gives them back.
 - A deploy in progress: an instance of the release before this one does not know the column, and lets a closed account in until the deploy ends.
   The operator's command says so, as `--sign-out-everywhere` does. After the deploy, the revocation done at closing still holds.
-- One more query per request made with a client's JWT.
+- One more query, so one more database connection on Lambda, per request made with a client's JWT, an MCP client's token or a refresh
+  token (`StartupOnFirstUse.feature` counts them). A request without proof still opens none.
 
 ## Options considered
 
