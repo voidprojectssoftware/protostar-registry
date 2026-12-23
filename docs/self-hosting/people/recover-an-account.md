@@ -25,6 +25,8 @@ docker exec protostar-registry dotnet Protostar.Registry.Api.dll create-recovery
 
 Give the link to that person only. It signs in to the account once, within 24 hours. A new link replaces the last.
 
+A closed account gets no link: [open it again](./close-an-account.md#if-they-come-back) first.
+
 ## If a device was stolen
 
 ```bash
@@ -42,3 +44,6 @@ Then have the person, at `/account`:
 4. Make new access tokens for their containers and CI.
 
 If the page asks them to sign in again, more than ten minutes have passed. That is expected.
+
+If the person has left rather than lost a device, [close the account](./close-an-account.md) instead: a recovery link ends their sign-ins, but
+their passkey signs in again afterwards.

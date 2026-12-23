@@ -399,6 +399,26 @@ public sealed class AdministrationSteps(RegistryScenario scenario, ScenarioInfo 
         }
     }
 
+    [Then("{int} times, when {string} and {string} close each other's accounts at once, exactly one of them is closed and the other is refused")]
+    public async Task ThenCloseEachOther(int times, string first, string second)
+    {
+        for (var i = 0; i < times; i++)
+        {
+            // Both open administrators again, with their sign-ins as they were: closing one ended its CLI sign-in, so each round signs in anew.
+            await scenario.ExecuteAsync($"""UPDATE "Users" SET "IsAdministrator" = ("Id" IN ('{_ids[first]}', '{_ids[second]}')), "ClosedAt" = NULL""");
+            foreach (var person in new[] { first, second })
+                _admin[person] = Client(await scenario.IssueTokenAsync(person, "protostar-cli", AdminScopes));
+            var answers = await Task.WhenAll(
+                _admin[first].PutAsync($"/v1/accounts/{_ids[second]}/closed", null),
+                _admin[second].PutAsync($"/v1/accounts/{_ids[first]}/closed", null));
+            // The second to take the lock finds itself closed (401 or 403, as its request may already be past the token's check), or, had it been
+            // first, the last open administrator (409).
+            Assert.Single(answers, a => a.StatusCode == HttpStatusCode.OK);
+            Assert.Single(answers, a => a.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.Conflict);
+            Assert.Equal("1", (await scenario.QueryAsync("""SELECT count(*)::text FROM "Users" WHERE "IsAdministrator" AND "ClosedAt" IS NULL"""))[0][0]);
+        }
+    }
+
     // ── recovery links ────────────────────────────────────────────────────────────
 
     [When("{string} makes a recovery link for {string} that signs her out everywhere")]
