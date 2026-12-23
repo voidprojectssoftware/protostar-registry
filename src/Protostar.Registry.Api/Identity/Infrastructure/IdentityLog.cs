@@ -55,10 +55,12 @@ internal static partial class IdentityLog
     public static partial void SignInGivenNoAccount(this ILogger logger, JoinRefusal refusal);
 
     /// <remarks>
-    /// A warning because it is the only notice an operator gets who turned the key on for a registry with users: which tokens have no
-    /// tag cannot be told from what the database holds.
+    /// Information, not a warning (registry#335). It is said at every start because which tokens have no tag cannot be told from what the
+    /// database holds, and a start may not look anyway (ADR 0017 section 8). So it cannot tell the first start with the key, when it
+    /// matters, from every start after, and on Lambda every cold start would repeat a warning that matters once. Whoever presents such
+    /// a token is told at once, by the refusal, to make a new one.
     /// </remarks>
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Access tokens made without {Settings} are refused, because a sign-in key is set. " +
+    [LoggerMessage(Level = LogLevel.Information, Message = "Access tokens made without {Settings} are refused, because a sign-in key is set. " +
         "Whoever has one from before then makes a new one. Browsers signed in before then sign in again.")]
     public static partial void SignInKeySet(this ILogger logger, string settings);
 

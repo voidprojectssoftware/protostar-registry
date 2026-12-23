@@ -23,7 +23,7 @@ internal static class MemoryFilesMove
             return FolderMemoryMoved.None;
 
         var paths = moving.Select(f => f.Path).ToList();
-        var there = await db.MemoryFiles.Include(f => f.Versions).Include(f => f.Copies)
+        var there = await db.MemoryFiles.WithVersionsAndCopies()
             .Where(f => f.OwnerId == ownerId && f.ProjectId == to && paths.Contains(f.Path))
             .ToDictionaryAsync(f => f.Path.Value, StringComparer.Ordinal, cancellationToken);
 
@@ -69,7 +69,7 @@ public sealed class MemoryFollowsLinkedFolder : IFolderMemory
         if (from == toProjectId || !ProjectIdentity.TryParseFolderKey(folderKey, out var machineId, out var folder))
             return FolderMemoryMoved.None;
 
-        var files = await _db.MemoryFiles.Include(f => f.Versions).Include(f => f.Copies)
+        var files = await _db.MemoryFiles.WithVersionsAndCopies()
             .Where(f => f.OwnerId == ownerId && f.ProjectId == from)
             .ToListAsync(cancellationToken);
         var moving = all ? files : files.Where(f => f.HeldOnlyBy(machineId, folder)).ToList();

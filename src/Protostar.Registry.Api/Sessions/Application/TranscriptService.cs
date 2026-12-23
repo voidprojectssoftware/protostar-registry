@@ -384,7 +384,9 @@ public sealed class TranscriptService
                 && !_db.TranscriptChunks.Any(o => o.BlobKey == c.BlobKey && o.Id != c.Id))
             .GroupBy(c => 1)
             .Select(g => new { Chunks = g.Count(), Bytes = g.Sum(c => (long)c.Length) })
-            .FirstOrDefaultAsync(cancellationToken);
+            // Single, not First (registry#335): grouping by a constant gives one row or none, and First over the grouped query is a First
+            // with no filter or order, which EF warns about at every append.
+            .SingleOrDefaultAsync(cancellationToken);
         return loose is not null && ChunkCompactionPolicy.IsDue(loose.Chunks, loose.Bytes);
     }
 

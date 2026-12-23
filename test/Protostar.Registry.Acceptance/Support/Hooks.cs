@@ -27,5 +27,12 @@ public sealed class ScenarioHooks
     public ScenarioHooks(RegistryScenario scenario) => _scenario = scenario;
 
     [AfterScenario]
-    public Task DisposeRegistryAsync() => _scenario.DisposeAsync();
+    public async Task DisposeRegistryAsync()
+    {
+        await _scenario.DisposeAsync();
+        // A query warning the registry caught and logged fails the scenario too (QueryWarningsThrow): an append's compaction check, for
+        // one, logs its failure and goes on, so the request that ran the query succeeds.
+        if (_scenario.CaughtQueryWarnings() is [var first, ..] caught)
+            throw new InvalidOperationException($"The registry caught {caught.Count} EF Core query warning(s) turned into exceptions. The first: {first}", first.Exception);
+    }
 }

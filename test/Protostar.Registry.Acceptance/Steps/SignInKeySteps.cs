@@ -141,9 +141,10 @@ public sealed class SignInKeySteps(RegistryScenario scenario) : IAsyncDisposable
     public void ThenTheSameMachine() =>
         Assert.Equal(_replaced!["accessToken"]!["machineId"]!.GetValue<Guid>(), Assert.Single(_tokens).Value["accessToken"]!["machineId"]!.GetValue<Guid>());
 
-    [Then("its log warns that access tokens made without {string} are refused")]
-    public void ThenTheLogWarns(string settings) =>
-        Assert.Single(scenario.Factory.Logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains($"Access tokens made without {settings} are refused"));
+    // At Information, not Warning: every cold start says it, and it matters only at the first with the key (registry#335).
+    [Then("its log says that access tokens made without {string} are refused")]
+    public void ThenTheLogSays(string settings) =>
+        Assert.Single(scenario.Factory.Logs.Entries, e => e.Level == LogLevel.Information && e.Message.Contains($"Access tokens made without {settings} are refused"));
 
     [Then("no Data Protection key was ever put in the database")]
     public async Task ThenNoKeyInTheDatabase() => Assert.Empty(await scenario.QueryAsync("""SELECT "Id" FROM "DataProtectionKeys" """));
@@ -237,6 +238,8 @@ public sealed class SignInKeySteps(RegistryScenario scenario) : IAsyncDisposable
     private async Task RestartAsync(Dictionary<string, string> settings)
     {
         await scenario.StopAsync();
+        // The registry's own Information lines too, such as the one saying which access tokens the key refuses.
+        settings["Logging:LogLevel:Protostar"] = "Information";
         _settings = settings;
         await scenario.StartAsync(settings: settings);
     }
