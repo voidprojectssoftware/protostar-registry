@@ -40,6 +40,32 @@ public sealed class WritingMemorySteps
             _answers.Add((answer.StatusCode, (await answer.Content.ReadFromJsonAsync<JsonObject>())!));
     }
 
+    [Given("{word} has edited {string} from version {int} to read {string}")]
+    public async Task GivenHasEdited(string login, string path, int baseVersion, string text)
+    {
+        var answer = await _scenario.User(login).WriteMemoryAsync(_projectId, path, text, baseVersion);
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+    }
+
+    [When("{word}'s edit of {string} from version {int} to read {string} is held between reading the note and its versions")]
+    public Task WhenEditHeldBetweenFileAndVersions(string login, string path, int baseVersion, string text) =>
+        HoldAsync(login, path, baseVersion, text, CommandGate.BetweenFileAndVersions);
+
+    [When("{word}'s edit of {string} from version {int} to read {string} is held just before it saves")]
+    public Task WhenEditHeldBeforeSave(string login, string path, int baseVersion, string text) =>
+        HoldAsync(login, path, baseVersion, text, CommandGate.BeforeMemorySave);
+
+    [When("{word}'s other edit of {string} from version {int} to read {string} is answered meanwhile")]
+    public Task WhenOtherEditAnswered(string login, string path, int baseVersion, string text) => SendAsync(login, path, text, baseVersion);
+
+    [When("the held edit goes on")]
+    public async Task WhenTheHeldEditGoesOn()
+    {
+        _scenario.Factory.Commands.Release();
+        var answer = await _held!.WaitAsync(TimeSpan.FromSeconds(60));
+        _answers.Add((answer.StatusCode, (await answer.Content.ReadFromJsonAsync<JsonObject>())!));
+    }
+
     [Then("the edit is stored as version {int}")]
     [Then("one edit is stored as version {int}")]
     public void ThenOneEditIsStored(int version)
@@ -70,6 +96,18 @@ public sealed class WritingMemorySteps
         var refused = Assert.Single(_answers, a => a.Status == HttpStatusCode.Conflict);
         Assert.Equal(type, refused.Body["type"]!.GetValue<string>());
         Assert.Equal(current, refused.Body["currentVersion"]!.GetValue<int>());
+    }
+
+    private Task<HttpResponseMessage>? _held;
+
+    private async Task HoldAsync(string login, string path, int baseVersion, string text, Func<string, bool> at)
+    {
+        var user = _scenario.User(login);
+        await user.EnsureMachineAsync();
+        var held = _scenario.Factory.Commands.HoldNext(at);
+        _held = user.WriteMemoryAsync(_projectId, path, text, baseVersion);
+        if (await Task.WhenAny(held, _held).WaitAsync(TimeSpan.FromSeconds(30)) != held)
+            Assert.Fail($"The edit was answered {(int)(await _held).StatusCode} without reaching the held point.");
     }
 
     private async Task SendAsync(string login, string path, string text, int? baseVersion)

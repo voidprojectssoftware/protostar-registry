@@ -75,6 +75,9 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
     /// <summary>What the registry has logged at Warning and above since it started.</summary>
     public CapturedLogs Logs { get; } = new();
 
+    /// <summary>Holds one of the registry's database commands when a scenario arms it, and nothing otherwise (registry#341).</summary>
+    public CommandGate Commands { get; } = new();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(Environments.Production);
@@ -88,6 +91,7 @@ public sealed class RegistryFactory : WebApplicationFactory<Program>
             services.AddTransient<IStartupFilter, AcceptanceSignIn>();
             InstanceLocalKeyStorage.AddTo(services);
             QueryWarningsThrow.AddTo(services);
+            Commands.Install(services);
             _services?.Invoke(services);
         });
     }

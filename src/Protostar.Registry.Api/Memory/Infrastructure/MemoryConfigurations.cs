@@ -43,6 +43,11 @@ public sealed class MemoryFileConfiguration : IEntityTypeConfiguration<MemoryFil
             .HasForeignKey(c => c.MemoryFileId)
             .OnDelete(DeleteBehavior.Cascade);
         builder.Navigation(f => f.Copies).UsePropertyAccessMode(PropertyAccessMode.Field);
+
+        // The file's row version, Postgres's system xmin column (no real column is created): every save of a change to the file
+        // checks that its row is still the one it read, and a change another request saved first refuses it (ADR 0023, registry#341).
+        // MemoryFileRowGuard makes a change to a version or a copy update the row too.
+        builder.Property<uint>(MemoryFileQueries.RowVersion).IsRowVersion();
     }
 }
 

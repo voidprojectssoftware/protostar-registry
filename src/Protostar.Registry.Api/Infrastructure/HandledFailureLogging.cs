@@ -18,11 +18,14 @@ namespace Protostar.Registry.Api.Infrastructure;
 /// interceptor writes them instead, with EF's own text, event id and exception.
 /// </para>
 /// <para>
-/// Two failures drop to Debug, and every other failure keeps Error:
+/// Three failures drop to Debug, and every other failure keeps Error:
 /// </para>
 /// <list type="bullet">
 /// <item>A unique violation (SqlState 23505) inside <see cref="RegistryDbContext.SaveChangesRacingAsync"/>: a lost
 /// insert race, which the caller recovers from by re-reading. A unique violation in an ordinary save keeps Error.</item>
+/// <item>A save inside <see cref="RegistryDbContext.SaveChangesRacingAsync"/> refused because a memory file changed since it was read
+/// (its row version, ADR 0023, or a row of its own another request changed): every memory save that races reads the file again and
+/// decides again (registry#341). A refused save of anything else keeps Error, since not every racing caller catches it.</item>
 /// <item>The migrator's read of the migrations history table failing with "undefined table" (SqlState 42P01). Npgsql
 /// does not check whether the history table exists before reading it; it reads, catches 42P01 and treats the database
 /// as having no migrations applied, then creates the table. So every first start on an empty database fails that one
@@ -64,7 +67,14 @@ public sealed class HandledFailureLogging : DbCommandInterceptor, ISaveChangesIn
         IsLostInsertRace(eventData.Context, eventData.Exception) || IsHistoryProbeOnEmptyDatabase(command, eventData);
 
     private static bool IsLostInsertRace(DbContext? context, Exception exception) =>
-        context is RegistryDbContext { SavingRacingInsert: true } && SqlState(exception) == PostgresErrorCodes.UniqueViolation;
+        context is RegistryDbContext { SavingRacingInsert: true }
+        && (SqlState(exception) == PostgresErrorCodes.UniqueViolation || IsMemoryFileChanged(exception));
+
+    // The row of a memory file, or a row of its own that another request changed with it: an erase removes the file's search entries,
+    // which a write stored meanwhile re-indexed.
+    private static bool IsMemoryFileChanged(Exception exception) =>
+        exception is DbUpdateConcurrencyException { Entries.Count: > 0 } refused
+        && refused.Entries.All(e => e.Entity is Memory.MemoryFile or Memory.MemoryFileVersion or Memory.MemoryFileCopy or Search.SearchEntry { MemoryFileId: not null });
 
     // The probe runs as a reader, where a migration's own SQL runs as a non-query; the text check, a SELECT from the
     // history table, narrows it to the probe. A missing-table failure anywhere else in a migration keeps Error.

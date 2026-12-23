@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
@@ -121,21 +120,22 @@ public sealed class MemoryService
 
         for (var attempt = 1; ; attempt++)
         {
-            // Every time, not only when a stand-in was replaced just now: a push that failed after the replace is sent again.
-            if (placed)
-                await RefileStandInCopiesAsync(ownerId, project.ProjectId, request.MachineId, standIn!.Folder, identity.Folder, cancellationToken);
-            var outcomes = await ApplyAsync(ownerId, project.ProjectId, request.MachineId, identity.Folder, sent, gone, provenance, cancellationToken);
             try
             {
+                // Every time, not only when a stand-in was replaced just now: a push that failed after the replace is sent again.
+                if (placed)
+                    await RefileStandInCopiesAsync(ownerId, project.ProjectId, request.MachineId, standIn!.Folder, identity.Folder, cancellationToken);
+                var outcomes = await ApplyAsync(ownerId, project.ProjectId, request.MachineId, identity.Folder, sent, gone, provenance, cancellationToken);
                 if (attempt < 3)
                     await _db.SaveChangesRacingAndDispatchAsync(_events, cancellationToken);
                 else
                     await _db.SaveChangesAndDispatchAsync(_events, cancellationToken);
                 return MemoryResult<MemoryPushResult>.Ok(new MemoryPushResult(project.ProjectId, project.Name, identity.Folder, outcomes));
             }
-            catch (DbUpdateException ex) when (attempt < 3 && ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            catch (Exception ex) when (attempt < 3 && MemoryRace.Lost(ex))
             {
-                // A concurrent push stored one of these files or versions first. Apply again over what it stored.
+                // A concurrent request changed one of these files, or stored one of them or a version first: an erase, for one, that
+                // the push must not undo. Apply again over what it stored.
                 _db.ChangeTracker.Clear();
             }
         }
@@ -143,9 +143,11 @@ public sealed class MemoryService
 
     /// <summary>Creates or edits one memory file of one of the owner's projects, from no machine's folder.</summary>
     /// <remarks>
-    /// <see cref="MemoryFile.Write"/> holds the rules. Two writes from the same base at once both make the next version
-    /// number, which the unique index refuses for one; that one is applied again over the winner and is then refused
-    /// as stale, so one wins and the other is told to pull.
+    /// <see cref="MemoryFile.Write"/> holds the rules. Two writes from the same base at once can never both be stored, whatever
+    /// moment each reads and saves at (ADR 0023, registry#341): the file is read as it was at one moment
+    /// (<see cref="MemoryFileQueries.LoadWholeAsync"/>), and the save is refused when the file's row changed since, as it does for
+    /// every stored change, or when the other stored the same next version number first. The loser is applied again over the
+    /// winner and is then refused as stale, so one wins and the other is told to pull.
     /// </remarks>
     public async Task<MemoryResult<MemoryWriteResult>> WriteAsync(RegistryCaller caller, Guid projectId, MemoryWriteRequest request, CancellationToken cancellationToken)
     {
@@ -188,40 +190,41 @@ public sealed class MemoryService
         var provenance = await PushProvenance.CaptureAsync(_db, caller, request.MachineId, cancellationToken);
         for (var attempt = 1; ; attempt++)
         {
-            var file = await _db.MemoryFiles
-                .WithVersionsAndCopies()
-                .SingleOrDefaultAsync(f => f.OwnerId == ownerId && f.ProjectId == projectId && f.Path == path, cancellationToken);
-            if (file is null && request.BaseVersion is not null)
-                return MemoryResult<MemoryWriteResult>.UnknownFile($"Project {name} has no memory file {path.Value} to edit. Create it instead.");
-            file ??= _db.MemoryFiles.Add(MemoryFile.Create(ownerId, projectId, path, DateTimeOffset.UtcNow)).Entity;
-
-            MemoryFileRecorded recorded;
             try
             {
-                recorded = file.Write(request.MachineId, request.Content, request.BaseVersion, DateTimeOffset.UtcNow, provenance);
-            }
-            catch (MemoryWriteRefusedException ex)
-            {
-                return ex.Exists
-                    ? MemoryResult<MemoryWriteResult>.Exists(ex.Message, ex.CurrentVersion)
-                    : MemoryResult<MemoryWriteResult>.Stale(ex.Message, ex.CurrentVersion);
-            }
-            catch (MemoryFileErasedException ex)
-            {
-                return MemoryResult<MemoryWriteResult>.UnknownFile(ex.Message);
-            }
+                var file = (await _db.MemoryFiles
+                    .Where(f => f.OwnerId == ownerId && f.ProjectId == projectId && f.Path == path)
+                    .LoadWholeAsync(_db, cancellationToken)).SingleOrDefault();
+                if (file is null && request.BaseVersion is not null)
+                    return MemoryResult<MemoryWriteResult>.UnknownFile($"Project {name} has no memory file {path.Value} to edit. Create it instead.");
+                file ??= _db.MemoryFiles.Add(MemoryFile.Create(ownerId, projectId, path, DateTimeOffset.UtcNow)).Entity;
 
-            try
-            {
+                MemoryFileRecorded recorded;
+                try
+                {
+                    recorded = file.Write(request.MachineId, request.Content, request.BaseVersion, DateTimeOffset.UtcNow, provenance);
+                }
+                catch (MemoryWriteRefusedException ex)
+                {
+                    return ex.Exists
+                        ? MemoryResult<MemoryWriteResult>.Exists(ex.Message, ex.CurrentVersion)
+                        : MemoryResult<MemoryWriteResult>.Stale(ex.Message, ex.CurrentVersion);
+                }
+                catch (MemoryFileErasedException ex)
+                {
+                    return MemoryResult<MemoryWriteResult>.UnknownFile(ex.Message);
+                }
+
                 if (attempt < 3)
                     await _db.SaveChangesRacingAndDispatchAsync(_events, cancellationToken);
                 else
                     await _db.SaveChangesAndDispatchAsync(_events, cancellationToken);
                 return MemoryResult<MemoryWriteResult>.Ok(new MemoryWriteResult(projectId, name, path.Value, recorded.Change, recorded.Version!.Value, file.Id));
             }
-            catch (DbUpdateException ex) when (attempt < 3 && ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            catch (Exception ex) when (attempt < 3 && MemoryRace.Lost(ex))
             {
-                // A concurrent write or push stored this file or its next version first. Apply again over what it stored.
+                // A concurrent write or push changed this file, or stored it or its next version first. Apply again over what it
+                // stored: an edit from a version that is no longer current is then refused as stale.
                 _db.ChangeTracker.Clear();
             }
         }
@@ -261,29 +264,44 @@ public sealed class MemoryService
         if (name is null)
             return MemoryResult<MemoryDeleteResult>.UnknownProject($"No project {projectId}.");
 
-        var file = await _db.MemoryFiles
-            .WithVersionsAndCopies()
-            .SingleOrDefaultAsync(f => f.OwnerId == ownerId && f.ProjectId == projectId && f.Path == valid, cancellationToken);
-        if (file is null)
-            return MemoryResult<MemoryDeleteResult>.UnknownFile($"Project {name} has no memory file {valid.Value}.");
-
-        var now = DateTimeOffset.UtcNow;
-        MemoryFileChange change;
-        var versions = file.Versions.Count;
-        if (allVersions)
+        for (var attempt = 1; ; attempt++)
         {
-            var erased = file.Erase(now);
-            change = erased > 0 ? MemoryFileChange.Erased : MemoryFileChange.Unchanged;
-            versions = erased;
-            _db.SearchEntries.RemoveRange(await _db.SearchEntries.Where(e => e.MemoryFileId == file.Id).ToListAsync(cancellationToken));
-        }
-        else
-        {
-            change = file.Delete(now);
-        }
+            try
+            {
+                var file = (await _db.MemoryFiles
+                    .Where(f => f.OwnerId == ownerId && f.ProjectId == projectId && f.Path == valid)
+                    .LoadWholeAsync(_db, cancellationToken)).SingleOrDefault();
+                if (file is null)
+                    return MemoryResult<MemoryDeleteResult>.UnknownFile($"Project {name} has no memory file {valid.Value}.");
 
-        await _db.SaveChangesAndDispatchAsync(_events, cancellationToken);
-        return MemoryResult<MemoryDeleteResult>.Ok(new MemoryDeleteResult(projectId, name, valid.Value, change, versions, file.Id));
+                var now = DateTimeOffset.UtcNow;
+                MemoryFileChange change;
+                var versions = file.Versions.Count;
+                if (allVersions)
+                {
+                    var erased = file.Erase(now);
+                    change = erased > 0 ? MemoryFileChange.Erased : MemoryFileChange.Unchanged;
+                    versions = erased;
+                    _db.SearchEntries.RemoveRange(await _db.SearchEntries.Where(e => e.MemoryFileId == file.Id).ToListAsync(cancellationToken));
+                }
+                else
+                {
+                    change = file.Delete(now);
+                }
+
+                if (attempt < 3)
+                    await _db.SaveChangesRacingAndDispatchAsync(_events, cancellationToken);
+                else
+                    await _db.SaveChangesAndDispatchAsync(_events, cancellationToken);
+                return MemoryResult<MemoryDeleteResult>.Ok(new MemoryDeleteResult(projectId, name, valid.Value, change, versions, file.Id));
+            }
+            catch (Exception ex) when (attempt < 3 && MemoryRace.Lost(ex))
+            {
+                // A concurrent write or push changed the file after it was read: an erase that saved now would leave the version it
+                // stored, and the search entries it indexed. Delete again over what it stored.
+                _db.ChangeTracker.Clear();
+            }
+        }
     }
 
     /// <summary>Where the owner's memory file <paramref name="id"/> is filed now; <c>null</c> when the owner has none by that id.</summary>
@@ -446,37 +464,39 @@ public sealed class MemoryService
 
         for (var attempt = 1; ; attempt++)
         {
-            if (await LocateAsync(caller, id, cancellationToken) is not { } found)
-                return MemoryResult<MemoryMoveResult>.UnknownFile($"No memory file {id}.");
-            var file = await _db.MemoryFiles.WithVersionsAndCopies().SingleAsync(f => f.Id == found.Id, cancellationToken);
-            var path = newPath ?? file.Path;
-            if (file.ProjectId == to.Id && file.Path == path)
-                return MemoryResult<MemoryMoveResult>.Invalid($"{path.Value} is already in {to.Name}. Name another project, or another path with path.");
-            if (file.IsErased)
-                return MemoryResult<MemoryMoveResult>.UnknownFile($"{file.Path.Value} in {found.ProjectName} was erased with every version: there is nothing of it to move.");
-
-            var there = await _db.MemoryFiles.WithVersionsAndCopies()
-                .SingleOrDefaultAsync(f => f.OwnerId == ownerId && f.ProjectId == to.Id && f.Path == path, cancellationToken);
-            if (there is not null && !request.Merge)
-                return MemoryResult<MemoryMoveResult>.PathTaken(
-                    $"{to.Name} already has a memory file {path.Value} ({there.Id}). Nothing moved. Merge the two with merge, or give this one another path.", there.Id);
-            if (there is { IsErased: true })
-                return MemoryResult<MemoryMoveResult>.PathTaken(
-                    $"{to.Name}'s {path.Value} ({there.Id}) was erased with every version, so it takes nothing in. Nothing moved. Give this one another path.", there.Id);
-
-            var now = DateTimeOffset.UtcNow;
-            if (there is null)
-            {
-                file.MoveByHand(to.Id, path, now);
-            }
-            else
-            {
-                there.TakeInMoved(file, now);
-                _db.MemoryFiles.Remove(file);
-            }
-
             try
             {
+                if (await LocateAsync(caller, id, cancellationToken) is not { } found)
+                    return MemoryResult<MemoryMoveResult>.UnknownFile($"No memory file {id}.");
+                if ((await _db.MemoryFiles.Where(f => f.Id == found.Id).LoadWholeAsync(_db, cancellationToken)).SingleOrDefault() is not { } file)
+                    throw new MemoryFileReadRaceException(found.Id);
+                var path = newPath ?? file.Path;
+                if (file.ProjectId == to.Id && file.Path == path)
+                    return MemoryResult<MemoryMoveResult>.Invalid($"{path.Value} is already in {to.Name}. Name another project, or another path with path.");
+                if (file.IsErased)
+                    return MemoryResult<MemoryMoveResult>.UnknownFile($"{file.Path.Value} in {found.ProjectName} was erased with every version: there is nothing of it to move.");
+
+                var there = (await _db.MemoryFiles
+                    .Where(f => f.OwnerId == ownerId && f.ProjectId == to.Id && f.Path == path)
+                    .LoadWholeAsync(_db, cancellationToken)).SingleOrDefault();
+                if (there is not null && !request.Merge)
+                    return MemoryResult<MemoryMoveResult>.PathTaken(
+                        $"{to.Name} already has a memory file {path.Value} ({there.Id}). Nothing moved. Merge the two with merge, or give this one another path.", there.Id);
+                if (there is { IsErased: true })
+                    return MemoryResult<MemoryMoveResult>.PathTaken(
+                        $"{to.Name}'s {path.Value} ({there.Id}) was erased with every version, so it takes nothing in. Nothing moved. Give this one another path.", there.Id);
+
+                var now = DateTimeOffset.UtcNow;
+                if (there is null)
+                {
+                    file.MoveByHand(to.Id, path, now);
+                }
+                else
+                {
+                    there.TakeInMoved(file, now);
+                    _db.MemoryFiles.Remove(file);
+                }
+
                 if (attempt < 3)
                     await _db.SaveChangesRacingAndDispatchAsync(_events, cancellationToken);
                 else
@@ -484,9 +504,10 @@ public sealed class MemoryService
                 return MemoryResult<MemoryMoveResult>.Ok(new MemoryMoveResult(
                     there?.Id ?? file.Id, found.ProjectId, found.ProjectName, found.Path, to.Id, to.Name, path.Value, Merged: there is not null));
             }
-            catch (DbUpdateException ex) when (attempt < 3 && ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            catch (Exception ex) when (attempt < 3 && MemoryRace.Lost(ex))
             {
-                // A push created the path in the destination first. Decide again over what it stored.
+                // A push created the path in the destination first, or changed either file after it was read: a merge that saved now
+                // would delete the moved file with what the push stored. Decide again over what it stored.
                 _db.ChangeTracker.Clear();
             }
         }
@@ -552,28 +573,29 @@ public sealed class MemoryService
         var wanted = taken.Select(t => t.Path).ToList();
         for (var attempt = 1; ; attempt++)
         {
-            var existing = await _db.MemoryFiles
-                .WithVersionsAndCopies()
-                .Where(f => f.OwnerId == ownerId && f.ProjectId == projectId && wanted.Contains(f.Path))
-                .ToDictionaryAsync(f => f.Path.Value, StringComparer.Ordinal, cancellationToken);
-
-            var now = DateTimeOffset.UtcNow;
-            var outcomes = taken
-                .Select(t => existing.TryGetValue(t.Path.Value, out var file)
-                    ? new MemoryPulledOutcome(t.Path.Value, file.RecordPulled(request.MachineId, folder, t.Version, now), t.Version, file.Id)
-                    : new MemoryPulledOutcome(t.Path.Value, MemoryPulledChange.Unknown, t.Version, null))
-                .ToList();
             try
             {
+                var existing = (await _db.MemoryFiles
+                        .Where(f => f.OwnerId == ownerId && f.ProjectId == projectId && wanted.Contains(f.Path))
+                        .LoadWholeAsync(_db, cancellationToken))
+                    .ToDictionary(f => f.Path.Value, StringComparer.Ordinal);
+
+                var now = DateTimeOffset.UtcNow;
+                var outcomes = taken
+                    .Select(t => existing.TryGetValue(t.Path.Value, out var file)
+                        ? new MemoryPulledOutcome(t.Path.Value, file.RecordPulled(request.MachineId, folder, t.Version, now), t.Version, file.Id)
+                        : new MemoryPulledOutcome(t.Path.Value, MemoryPulledChange.Unknown, t.Version, null))
+                    .ToList();
                 if (attempt < 3)
                     await _db.SaveChangesRacingAndDispatchAsync(_events, cancellationToken);
                 else
                     await _db.SaveChangesAndDispatchAsync(_events, cancellationToken);
                 return MemoryResult<MemoryPulledResult>.Ok(new MemoryPulledResult(projectId, name, folder, outcomes));
             }
-            catch (DbUpdateException ex) when (attempt < 3 && ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            catch (Exception ex) when (attempt < 3 && MemoryRace.Lost(ex))
             {
-                // A concurrent push or pull added this checkout's copy first. Apply again over it.
+                // A concurrent push or pull added this checkout's copy first, or a write or push changed the file after it was read: a
+                // copy recorded now at the version pulled would take the file back from the newer one. Apply again over it.
                 _db.ChangeTracker.Clear();
             }
         }
@@ -583,9 +605,8 @@ public sealed class MemoryService
     private async Task RefileStandInCopiesAsync(Guid ownerId, Guid projectId, Guid machineId, string harnessFolder, string folder, CancellationToken cancellationToken)
     {
         var files = await _db.MemoryFiles
-            .WithVersionsAndCopies()
             .Where(f => f.OwnerId == ownerId && f.ProjectId == projectId && f.Copies.Any(c => c.MachineId == machineId && c.Folder == harnessFolder))
-            .ToListAsync(cancellationToken);
+            .LoadWholeAsync(_db, cancellationToken);
         foreach (var file in files)
             file.RefileCopy(machineId, harnessFolder, folder);
     }
@@ -596,10 +617,10 @@ public sealed class MemoryService
         Provenance? provenance, CancellationToken cancellationToken)
     {
         var wanted = sent.Select(s => s.Path).Concat(gone).ToList();
-        var existing = await _db.MemoryFiles
-            .WithVersionsAndCopies()
-            .Where(f => f.OwnerId == ownerId && f.ProjectId == projectId && wanted.Contains(f.Path))
-            .ToDictionaryAsync(f => f.Path.Value, StringComparer.Ordinal, cancellationToken);
+        var existing = (await _db.MemoryFiles
+                .Where(f => f.OwnerId == ownerId && f.ProjectId == projectId && wanted.Contains(f.Path))
+                .LoadWholeAsync(_db, cancellationToken))
+            .ToDictionary(f => f.Path.Value, StringComparer.Ordinal);
 
         var now = DateTimeOffset.UtcNow;
         var outcomes = new List<MemoryFileOutcome>(wanted.Count);

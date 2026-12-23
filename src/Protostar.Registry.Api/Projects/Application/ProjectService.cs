@@ -5,6 +5,7 @@ using Protostar.Registry.Api.Agents;
 using Protostar.Registry.Api.Common;
 using Protostar.Registry.Api.Identity;
 using Protostar.Registry.Api.Infrastructure;
+using Protostar.Registry.Api.Memory;
 using Protostar.Registry.Api.Skills;
 
 namespace Protostar.Registry.Api.Projects;
@@ -734,9 +735,19 @@ public sealed class ProjectService
             FolderMove.Move(following.Agents, to!, identity.FolderKey);
         }
 
-        var memory = memoryFrom is { } m
-            ? await _memory.MoveAsync(ownerId, m.Id, m.All, identity.FolderKey, to!.Id, cancellationToken)
-            : FolderMemoryMoved.None;
+        FolderMemoryMoved memory;
+        try
+        {
+            memory = memoryFrom is { } m
+                ? await _memory.MoveAsync(ownerId, m.Id, m.All, identity.FolderKey, to!.Id, cancellationToken)
+                : FolderMemoryMoved.None;
+        }
+        catch (MemoryFileReadRaceException)
+        {
+            return ProjectLinkResult.Fail(
+                ProjectLinkFailure.ChangedMeanwhile,
+                "Nothing changed: a memory file of this folder or of the destination changed while this folder was moving. Run it again.");
+        }
 
         try
         {
@@ -745,6 +756,13 @@ public sealed class ProjectService
         catch (DbUpdateException ex) when (IsNameTaken(ex))
         {
             return ProjectLinkResult.Fail(ProjectLinkFailure.Busy, "Nothing changed: another project took the name this folder's new project was given. Run it again.");
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // A memory file that moves or takes one in changed after it was read (ADR 0023): saving would delete what was stored meanwhile.
+            return ProjectLinkResult.Fail(
+                ProjectLinkFailure.ChangedMeanwhile,
+                "Nothing changed: a memory file of this folder or of the destination changed while this folder was moving. Run it again.");
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
