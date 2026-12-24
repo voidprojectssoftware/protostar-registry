@@ -79,9 +79,10 @@ public sealed partial class InviteSteps(RegistryScenario scenario) : IAsyncDispo
             AddKey();
         _settings["GitHub:Registration"] = "invite";
         _settings["Logging:LogLevel:Default"] = "Trace";
-        // OpenIddict ships at Warning (#337); everything means its request lines too, as an operator could set them.
+        // OpenIddict (#337) and EF's commands (#344) ship at Warning; everything means their lines too, as an operator could set them.
         _settings["Logging:LogLevel:OpenIddict.Server"] = "Trace";
         _settings["Logging:LogLevel:OpenIddict.Validation"] = "Trace";
+        _settings["Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command"] = "Trace";
         _settings["OTEL_EXPORTER_OTLP_ENDPOINT"] = _telemetry.Url;
         _settings["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf";
         _settings["OTEL_BSP_SCHEDULE_DELAY"] = "100";
@@ -533,7 +534,13 @@ public sealed partial class InviteSteps(RegistryScenario scenario) : IAsyncDispo
 
     [When("the operator runs {string}")]
     public async Task WhenTheOperatorRuns(string command) => _command = await scenario.RunCommandLineAsync(
-        command.Split(' '), new Dictionary<string, string> { ["Logging:LogLevel:Default"] = "Trace", ["Startup:Checks"] = "first-use" });
+        command.Split(' '), new Dictionary<string, string>
+        {
+            ["Logging:LogLevel:Default"] = "Trace",
+            // EF's commands ship at Warning (#344); the SQL is what the code must stay out of.
+            ["Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command"] = "Trace",
+            ["Startup:Checks"] = "first-use",
+        });
 
     [When("the operator runs {string} with {string} set to {string}")]
     public async Task WhenTheOperatorRunsWith(string command, string setting, string value) =>
@@ -557,6 +564,7 @@ public sealed partial class InviteSteps(RegistryScenario scenario) : IAsyncDispo
         settings["Logging:LogLevel:Default"] = "Trace";
         settings["Logging:LogLevel:OpenIddict.Server"] = "Trace";
         settings["Logging:LogLevel:OpenIddict.Validation"] = "Trace";
+        settings["Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command"] = "Trace";
         settings["OTEL_EXPORTER_OTLP_ENDPOINT"] = _telemetry.Url;
         settings["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf";
         _command = await scenario.RunCommandLineAsync(command.Split(' '), settings);
