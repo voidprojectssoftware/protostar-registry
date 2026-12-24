@@ -166,7 +166,7 @@ On when the endpoint above is set and its protocol is `http/protobuf` or `http/j
 ## Logging
 
 - **`Logging__LogLevel__Default`**, default `Information`<br/>The lowest level that is logged.
-- **`Logging__LogLevel__` and a category**, default `Warning` for `Microsoft.AspNetCore`, `System.Net.Http.HttpClient`, `Polly`, `OpenIddict.Server` and `OpenIddict.Validation`<br/>The level for one category. OpenIddict's two log each request with its parameters at `Information`, a PKCE `code_verifier` among them, so keep them at `Warning` where logs leave the machine; the registry logs each refusal they answer itself. `Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command=Warning` leaves out the SQL commands, which are logged at `Information`.
+- **`Logging__LogLevel__` and a category**, default `Warning` for `Microsoft.AspNetCore`, `System.Net.Http.HttpClient`, `Polly`, `OpenIddict.Server`, `OpenIddict.Validation` and `Microsoft.EntityFrameworkCore.Database.Command`<br/>The level for one category. OpenIddict's two log each request with its parameters at `Information`, a PKCE `code_verifier` among them, so keep them at `Warning` where logs leave the machine; the registry logs each refusal they answer itself. EF logs every SQL command it executes at `Information`; at `Warning` a failed command still shows at `Error`. `Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command=Information` logs each command again, for debugging.
 
 ## Settings read by the libraries
 
