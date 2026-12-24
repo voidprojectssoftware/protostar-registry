@@ -530,6 +530,14 @@ internal static class ApiCapabilities
     public const string AccountClosing = "account-closing";
 
     /// <summary>
+    /// A transcript chunk may end in the middle of a line (registry#343, ADR 0024), so a client may cut a file anywhere to fit
+    /// <c>transcriptChunkBytes</c>, a line longer than one request included. The registry carries the unfinished line and parses
+    /// it with the chunk that ends it; downloads give the bytes back as sent, and every summary, search entry and read sees
+    /// whole lines only. Without this name, every chunk must end with a newline, as before; a chunk that does still works here.
+    /// </summary>
+    public const string MidLineChunks = "mid-line-chunks";
+
+    /// <summary>
     /// The OTLP relay (registry#175): <c>POST /v1/telemetry/v1/traces</c> and <c>/v1/telemetry/v1/logs</c> take an OTLP/HTTP export request
     /// (<c>application/x-protobuf</c> or <c>application/json</c>, optionally gzip) from any signed-in caller, read-only access tokens included,
     /// answer <c>202</c> once it is queued, and forward it to the registry's own collector with <c>protostar.owner.id</c> and
@@ -596,6 +604,7 @@ internal static class ApiCapabilities
         UserInfoAdministrator,
         Administration,
         AccountClosing,
+        MidLineChunks,
     ];
 
     /// <summary>The capabilities this registry serves as configured: <see cref="All"/>, without <see cref="OtlpRelay"/> when it relays no telemetry.</summary>

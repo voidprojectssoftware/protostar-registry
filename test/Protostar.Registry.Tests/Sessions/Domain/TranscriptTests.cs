@@ -117,14 +117,89 @@ public sealed class TranscriptTests
     }
 
     [Fact]
-    public void A_chunk_must_end_at_a_line_boundary()
+    public void A_chunk_that_ends_mid_line_is_stored_and_its_unfinished_line_is_carried_not_parsed()
     {
         var t = NewSession();
+        var content = Encoding.UTF8.GetBytes("{}\n{\"half\":");
 
-        var outcome = Append(t, 1, 0, Encoding.UTF8.GetBytes("{\"half\":"));
+        var outcome = Append(t, 1, 0, content);
 
-        Assert.Contains("line boundary", outcome.Error);
-        Assert.Equal(0, t.Length);
+        Assert.NotNull(outcome.Chunk);
+        Assert.Equal(content.Length, t.Length);
+        Assert.Equal("{\"half\":".Length, t.PendingLineBytes);
+        Assert.Equal(1, t.Summary.Lines);
+        Assert.Equal(0, outcome.Chunk!.CarriedBytes);
+    }
+
+    [Fact]
+    public void A_chunk_with_no_newline_completes_nothing_and_carries_everything_so_far()
+    {
+        var t = NewSession();
+        Append(t, 1, 0, Encoding.UTF8.GetBytes("{\"a\":"));
+
+        var outcome = Append(t, 1, 5, Encoding.UTF8.GetBytes("\"bbbb"));
+
+        Assert.Equal(5, outcome.Chunk!.CarriedBytes);
+        Assert.Equal(10, t.PendingLineBytes);
+        Assert.Equal(0, t.Summary.Lines);
+    }
+
+    [Fact]
+    public void The_chunk_that_ends_a_carried_line_parses_it_whole_with_the_carried_bytes_read_back()
+    {
+        var t = NewSession();
+        var first = Encoding.UTF8.GetBytes("{\"type\":\"ai-title\",");
+        var second = Encoding.UTF8.GetBytes("\"aiTitle\":\"Joined\"}\n{}\n");
+        Append(t, 1, 0, first);
+
+        Assert.Equal((0L, (long)first.Length), t.CarriedLineFor(1, second));
+        var carried = new LineAssembler();
+        carried.Add(first);
+        var lines = TranscriptLines.Advance(carried, second, new System.Buffers.ArrayBufferWriter<byte>());
+        var outcome = t.Append(1, first.Length, second, "blob", ChunkEncoding.Zstd, 1, Machine, new ClaudeCodeTranscriptParser(), Now, lines);
+
+        Assert.Equal(first.Length, outcome.Chunk!.CarriedBytes);
+        Assert.Equal(0, t.PendingLineBytes);
+        Assert.Equal(2, t.Summary.Lines);
+        Assert.Equal("Joined", t.Summary.Title);
+    }
+
+    [Fact]
+    public void A_chunk_that_ends_a_carried_line_is_not_parsed_without_that_line()
+    {
+        var t = NewSession();
+        Append(t, 1, 0, Encoding.UTF8.GetBytes("{\"half\":"));
+
+        Assert.Throws<ArgumentException>(() => Append(t, 1, 8, Encoding.UTF8.GetBytes("1}\n")));
+        Assert.Equal(8, t.Length);
+    }
+
+    [Fact]
+    public void Lines_read_with_the_wrong_carried_bytes_are_refused()
+    {
+        var t = NewSession();
+        Append(t, 1, 0, Encoding.UTF8.GetBytes("{\"half\":"));
+        var wrong = new LineAssembler();
+        wrong.Add("{"u8);
+        var content = Encoding.UTF8.GetBytes("1}\n");
+        var lines = TranscriptLines.Advance(wrong, content, new System.Buffers.ArrayBufferWriter<byte>());
+
+        Assert.Throws<ArgumentException>(() =>
+            t.Append(1, 8, content, "blob", ChunkEncoding.Zstd, 1, Machine, LineCountingParser.Instance, Now, lines));
+    }
+
+    [Fact]
+    public void A_new_revision_forgets_the_carried_line()
+    {
+        var t = NewSession();
+        Append(t, 1, 0, Encoding.UTF8.GetBytes("{\"half\":"));
+
+        Assert.Null(t.CarriedLineFor(2, Lines("{}")));
+        var outcome = Append(t, 2, 0, Lines("{}"));
+
+        Assert.Equal(0, outcome.Chunk!.CarriedBytes);
+        Assert.Equal(0, t.PendingLineBytes);
+        Assert.Equal(1, t.Summary.Lines);
     }
 
     [Fact]

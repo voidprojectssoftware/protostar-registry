@@ -17,8 +17,9 @@ public enum TranscriptKind
 /// <para>
 /// Harnesses write transcripts by appending lines, so the registry stores a transcript as chunks that each
 /// start where the previous one ended. <see cref="Append"/> enforces that: a chunk must name the current
-/// <see cref="Revision"/> and start at <see cref="Length"/>, and must end at a line boundary so every chunk
-/// parses on its own. A client that finds its local file was rewritten rather than appended (it shrank, or
+/// <see cref="Revision"/> and start at <see cref="Length"/>. A chunk may end in the middle of a line (ADR 0024): the
+/// unfinished line is carried, as <see cref="PendingLineBytes"/>, and parsed with the chunk that ends it, so parsing only
+/// ever sees whole lines (<see cref="TranscriptLines"/>). A client that finds its local file was rewritten rather than appended (it shrank, or
 /// the bytes it already sent changed) starts a new revision at offset 0; earlier revisions' chunks are kept.
 /// </para>
 /// <para>
@@ -64,6 +65,10 @@ public sealed class Transcript : AggregateRoot
     public long Length { get; private set; }
 
     public int ChunkCount { get; private set; }
+
+    /// <summary>How many bytes at the end of the current revision belong to a line no chunk has ended yet; 0 when the last chunk ended at a newline.</summary>
+    /// <remarks>Those bytes are stored like any others and download as they are; they are parsed once the chunk that ends their line arrives.</remarks>
+    public long PendingLineBytes { get; private set; }
 
     public TranscriptSummary Summary { get; private set; } = TranscriptSummary.Empty;
 
@@ -157,6 +162,16 @@ public sealed class Transcript : AggregateRoot
     public bool AcceptsChunkAt(int revision, long offset) =>
         (revision == Revision && offset == Length) || (revision == Revision + 1 && offset == 0);
 
+    /// <summary>The stored range a chunk of <paramref name="content"/> at <paramref name="revision"/> completes a line from, or <c>null</c> when it needs none.</summary>
+    /// <remarks>
+    /// A chunk that holds a newline ends the line the transcript's last chunk left unfinished, so its first line starts in
+    /// stored bytes: <see cref="Length"/> - <see cref="PendingLineBytes"/> up to <see cref="Length"/>. The caller reads that range
+    /// into a <see cref="LineAssembler"/> and reads the chunk with it (<see cref="TranscriptLines.Advance"/>) before
+    /// <see cref="Append"/>. A chunk that starts a new revision, or holds no newline, needs nothing.
+    /// </remarks>
+    public (long Start, long End)? CarriedLineFor(int revision, ReadOnlySpan<byte> content) =>
+        revision == Revision && PendingLineBytes > 0 && content.Contains((byte)'\n') ? (Length - PendingLineBytes, Length) : null;
+
     /// <summary>
     /// Appends a chunk of <paramref name="content"/>, already stored at <paramref name="blobKey"/>, and folds
     /// its parsed lines into the summary.
@@ -166,10 +181,17 @@ public sealed class Transcript : AggregateRoot
     /// the chunk becomes its first. Raises <see cref="TranscriptChunkAppended"/> with the chunk's readable text.
     /// Any other revision, or an offset other than <see cref="Length"/>, is
     /// rejected with the current position so the client can resume from it.
+    /// <para>
+    /// The chunk may end in the middle of a line. <paramref name="lines"/> are its whole lines as
+    /// <see cref="TranscriptLines.Advance"/> read them, completing the line <see cref="CarriedLineFor"/> named; they may be left
+    /// out only when that is <c>null</c>, and are then read from <paramref name="content"/> alone. Only they are parsed: a chunk
+    /// that completes no line adds nothing to the summary, and its bytes are parsed with the chunk that ends their line.
+    /// </para>
     /// </remarks>
+    /// <exception cref="ArgumentException"><paramref name="lines"/> were not read from this chunk and the line it continues.</exception>
     public TranscriptAppendOutcome Append(
-        int revision, long offset, ReadOnlySpan<byte> content, string blobKey, ChunkEncoding encoding, int storedBytes,
-        Guid machineId, ITranscriptParser parser, DateTimeOffset now)
+        int revision, long offset, ReadOnlyMemory<byte> content, string blobKey, ChunkEncoding encoding, int storedBytes,
+        Guid machineId, ITranscriptParser parser, DateTimeOffset now, ChunkLines? lines = null)
     {
         if (!AcceptsChunkAt(revision, offset))
             return TranscriptAppendOutcome.Mismatch(Revision, Length);
@@ -180,8 +202,11 @@ public sealed class Transcript : AggregateRoot
             return TranscriptAppendOutcome.Rejected("A chunk must not be empty.");
         if (content.Length > MaxChunkBytes)
             return TranscriptAppendOutcome.Rejected($"A chunk may hold at most {MaxChunkBytes} bytes; this one has {content.Length}.");
-        if (content[^1] != (byte)'\n')
-            return TranscriptAppendOutcome.Rejected("A chunk must end at a line boundary (a newline).");
+
+        var carried = startsNewRevision ? 0 : PendingLineBytes;
+        lines ??= ReadAlone(carried, content);
+        if (lines.ContentLength != content.Length || (lines.Completes && lines.CarriedBytes != carried))
+            throw new ArgumentException("The lines were not read from this chunk and the line it continues.", nameof(lines));
 
         if (startsNewRevision)
         {
@@ -190,15 +215,32 @@ public sealed class Transcript : AggregateRoot
             Summary = TranscriptSummary.Empty;
         }
 
-        var chunk = TranscriptChunk.Create(Id, Revision, Length, content, blobKey, encoding, storedBytes, machineId, now);
+        var chunk = TranscriptChunk.Create(Id, Revision, Length, carried, content.Span, blobKey, encoding, storedBytes, machineId, now);
         Length += content.Length;
+        PendingLineBytes = TailOf(carried, content.Span);
         ChunkCount++;
-        var facts = parser.Parse(content);
+        var facts = lines.Whole.IsEmpty ? new TranscriptFacts() : parser.Parse(lines.Whole.Span);
         Summary = Summary.Add(facts);
         UpdatedAt = now;
         RaiseDomainEvent(new TranscriptChunkAppended(OwnerId, Id, chunk.Id, chunk.Offset == 0, machineId, facts.Text));
 
         return TranscriptAppendOutcome.Appended(chunk);
+    }
+
+    // A chunk's lines when it continues no line, or completes none: read from its own bytes.
+    private static ChunkLines ReadAlone(long carried, ReadOnlyMemory<byte> content)
+    {
+        var last = content.Span.LastIndexOf((byte)'\n');
+        if (last >= 0 && carried > 0)
+            throw new ArgumentException("A chunk that ends a carried line needs that line read with it.", "lines");
+        return new ChunkLines(content[..(last + 1)], carried, content.Length, Completes: last >= 0, TailBytes: TailOf(carried, content.Span));
+    }
+
+    // The unfinished line after a chunk: what follows its last newline, or, with none, everything carried and the chunk.
+    private static long TailOf(long carried, ReadOnlySpan<byte> content)
+    {
+        var last = content.LastIndexOf((byte)'\n');
+        return last < 0 ? carried + content.Length : content.Length - last - 1;
     }
 
     /// <summary>Replaces the summary with <paramref name="rebuilt"/>, built from the first <paramref name="length"/> bytes of <paramref name="revision"/>.</summary>
@@ -262,6 +304,13 @@ public sealed class TranscriptChunk
     /// <summary>Uncompressed length.</summary>
     public int Length { get; private set; }
 
+    /// <summary>How many bytes before <see cref="Offset"/> belong to the line the chunk continues; 0 when the chunk before ended at a newline.</summary>
+    /// <remarks>
+    /// Fixed when the chunk is appended (ADR 0024). A reader that starts at this chunk reads that many stored bytes before it to
+    /// have the chunk's first line whole. Every chunk stored before chunks could end mid-line has 0.
+    /// </remarks>
+    public long CarriedBytes { get; private set; }
+
     /// <summary>Lowercase hex SHA-256 of the uncompressed bytes.</summary>
     public string Sha256 { get; private set; } = default!;
 
@@ -304,7 +353,7 @@ public sealed class TranscriptChunk
     }
 
     internal static TranscriptChunk Create(
-        Guid transcriptId, int revision, long offset, ReadOnlySpan<byte> content, string blobKey, ChunkEncoding encoding, int storedBytes,
+        Guid transcriptId, int revision, long offset, long carriedBytes, ReadOnlySpan<byte> content, string blobKey, ChunkEncoding encoding, int storedBytes,
         Guid machineId, DateTimeOffset now) => new()
         {
             Id = Guid.NewGuid(),
@@ -312,6 +361,7 @@ public sealed class TranscriptChunk
             Revision = revision,
             Offset = offset,
             Length = content.Length,
+            CarriedBytes = carriedBytes,
             Sha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(content)),
             BlobKey = blobKey,
             Encoding = encoding,

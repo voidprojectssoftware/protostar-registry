@@ -271,10 +271,15 @@ public sealed class TranscriptService
             return TranscriptResult<Transcript>.Invalid("The chunk does not match its X-Content-SHA256 header; it was corrupted in transit.");
         }
 
+        // A chunk that ends a line an earlier chunk left unfinished is read with the stored start of that line (ADR 0024).
+        ChunkLines? lines = null;
+        if (transcript.CarriedLineFor(revision, raw) is { } carriedRange)
+            lines = await ReadCarriedLinesAsync(transcript, carriedRange, raw, cancellationToken);
+
         var blobKey = TranscriptChunk.NewBlobKey(ownerId, transcript.Id, revision, offset, ChunkCodec.WriteEncoding);
         var now = DateTimeOffset.UtcNow;
         var parser = TranscriptParsers.For(harness);
-        var outcome = transcript.Append(revision, offset, raw, blobKey, ChunkCodec.WriteEncoding, stored.Length, machineId, parser, now);
+        var outcome = transcript.Append(revision, offset, raw, blobKey, ChunkCodec.WriteEncoding, stored.Length, machineId, parser, now, lines);
         if (outcome.Expected is not null)
             return TranscriptResult<Transcript>.Mismatch(transcript);
         if (outcome.Error is { } error)
@@ -304,7 +309,7 @@ public sealed class TranscriptService
                     await FindMachineAsync(ownerId, machineId, cancellationToken) is { } reloaded)
                 {
                     (transcript, machine) = (current, reloaded);
-                    outcome = transcript.Append(revision, offset, raw, blobKey, ChunkCodec.WriteEncoding, stored.Length, machineId, parser, now);
+                    outcome = transcript.Append(revision, offset, raw, blobKey, ChunkCodec.WriteEncoding, stored.Length, machineId, parser, now, lines);
                     continue;
                 }
 
@@ -316,6 +321,22 @@ public sealed class TranscriptService
         await FileByWorkingDirectoryAsync(transcript, cancellationToken);
         await QueueCompactionAsync(transcript, ended, cancellationToken);
         return TranscriptResult<Transcript>.Ok(transcript);
+    }
+
+    // The whole lines of a chunk that ends a carried line: the line's stored bytes, read from the chunks that hold them, then
+    // the chunk. Memory is one stored chunk and the line, slimmed past LineAssembler.MaxWholeLineBytes, however long it is.
+    private async Task<ChunkLines> ReadCarriedLinesAsync(
+        Transcript transcript, (long Start, long End) range, byte[] raw, CancellationToken cancellationToken)
+    {
+        var (start, end) = range;
+        var revision = transcript.Revision;
+        var holding = await _db.TranscriptChunks.AsNoTracking()
+            .Where(c => c.TranscriptId == transcript.Id && c.Revision == revision && c.Offset < end && c.Offset + c.Length > start)
+            .OrderBy(c => c.Offset)
+            .ToListAsync(cancellationToken);
+        var carried = new LineAssembler();
+        await TranscriptLineReader.CarryAsync(new StoredChunkReader(_blobs, _db), holding, start, end, carried, cancellationToken);
+        return TranscriptLines.Advance(carried, raw, new ArrayBufferWriter<byte>());
     }
 
     /// <summary>Records that a transcript's session ended, with no chunk to carry the news, and queues it for compaction.</summary>
@@ -1021,10 +1042,12 @@ public sealed class TranscriptService
 
     /// <summary>Writes the uncompressed bytes of <paramref name="chunks"/>, in order, to <paramref name="destination"/>.</summary>
     /// <remarks>
-    /// With <paramref name="redacted"/> each chunk passes through <see cref="JsonLineRedactor"/> before it is written,
-    /// one chunk at a time: chunks hold whole lines, so no line spans two, and memory stays bounded by
-    /// <see cref="Transcript.MaxChunkBytes"/> however long the transcript is. Without it the stored bytes are written
-    /// unchanged, as backups, restores and verification need them.
+    /// With <paramref name="redacted"/> each chunk's whole lines pass through <see cref="JsonLineRedactor"/> before they are
+    /// written, one chunk at a time: a line cut across chunks is joined first (<see cref="TranscriptLineReader"/>), a line
+    /// longer than <see cref="LineAssembler.MaxWholeLineBytes"/> is redacted slimmed (<see cref="LineSlimmer"/>), and an
+    /// unfinished last line is redacted and written without a newline. Memory stays bounded by the chunk size however long the
+    /// transcript or its longest line is. Without it the stored bytes are written unchanged, chunk after chunk, as backups,
+    /// restores and verification need them: a chunk that ends mid-line is followed by the rest of the line.
     /// </remarks>
     /// <remarks>The span covers the whole copy, written to <paramref name="destination"/> before this method returns.</remarks>
     public async Task CopyContentAsync(IReadOnlyList<TranscriptChunk> chunks, bool redacted, Stream destination, CancellationToken cancellationToken)
@@ -1048,37 +1071,52 @@ public sealed class TranscriptService
     private async Task CopyChunksAsync(IReadOnlyList<TranscriptChunk> chunks, bool redacted, Stream destination, CancellationToken cancellationToken)
     {
         var reader = new StoredChunkReader(_blobs, _db);
-        foreach (var chunk in chunks)
-            await CopyChunkAsync(reader, chunk, redacted, destination, cancellationToken);
-    }
-
-    private static async Task CopyChunkAsync(StoredChunkReader reader, TranscriptChunk chunk, bool redacted, Stream destination, CancellationToken cancellationToken)
-    {
-        var raw = await reader.ReadAsync(chunk, cancellationToken);
         if (!redacted)
         {
-            await destination.WriteAsync(raw, cancellationToken);
+            foreach (var chunk in chunks)
+                await destination.WriteAsync(await reader.ReadAsync(chunk, cancellationToken), cancellationToken);
             return;
         }
 
-        var output = new ArrayBufferWriter<byte>(raw.Length);
-        JsonLineRedactor.Redact(raw.Span, output);
-        await destination.WriteAsync(output.WrittenMemory, cancellationToken);
+        var lines = new TranscriptLineReader(reader);
+        foreach (var chunk in chunks)
+            await destination.WriteAsync(Redact((await lines.ReadAsync(chunk, chunks, cancellationToken)).Whole), cancellationToken);
+
+        if (lines.UnfinishedBytes > 0)
+        {
+            var unfinished = new ArrayBufferWriter<byte>();
+            lines.WriteUnfinished(unfinished);
+            await destination.WriteAsync(Redact(unfinished.WrittenMemory), cancellationToken);
+        }
     }
 
-    /// <summary>The lines of <paramref name="chunks"/>, in order, with known secrets redacted.</summary>
+    private static ReadOnlyMemory<byte> Redact(ReadOnlyMemory<byte> lines)
+    {
+        if (lines.IsEmpty)
+            return lines;
+        var output = new ArrayBufferWriter<byte>(lines.Length);
+        JsonLineRedactor.Redact(lines.Span, output);
+        return output.WrittenMemory;
+    }
+
+    /// <summary>The whole lines of <paramref name="chunks"/>, in order, with known secrets redacted.</summary>
     /// <remarks>
-    /// One chunk is read and redacted at a time, as <see cref="CopyContentAsync"/> does, so memory stays bounded by
-    /// <see cref="Transcript.MaxChunkBytes"/>, and a reader that stops early reads no further chunk from the store.
+    /// One chunk's whole lines are read and redacted at a time, as <see cref="CopyContentAsync"/> does, a line cut across chunks
+    /// joined and one longer than <see cref="LineAssembler.MaxWholeLineBytes"/> slimmed, so memory stays bounded by the chunk
+    /// size, and a reader that stops early reads no further chunk from the store. A last line no chunk has ended yet is not a
+    /// line yet, and is left out.
     /// </remarks>
     public async IAsyncEnumerable<string> ReadRedactedLinesAsync(
         IReadOnlyList<TranscriptChunk> chunks, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var stored = new StoredChunkReader(_blobs, _db);
+        var lines = new TranscriptLineReader(new StoredChunkReader(_blobs, _db));
         foreach (var chunk in chunks)
         {
+            var whole = (await lines.ReadAsync(chunk, chunks, cancellationToken)).Whole;
+            if (whole.IsEmpty)
+                continue;
             using var content = new MemoryStream();
-            await CopyChunkAsync(stored, chunk, redacted: true, content, cancellationToken);
+            content.Write(Redact(whole).Span);
             content.Position = 0;
             using var reader = new StreamReader(content);
             while (await reader.ReadLineAsync(cancellationToken) is { } line)

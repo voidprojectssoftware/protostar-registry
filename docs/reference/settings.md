@@ -112,7 +112,7 @@ The largest request body each upload route takes. A request that declares a larg
 one that does not is cut off at the limit. `GET /v1/meta` serves four of these in `limits`, for clients to size requests by.
 
 - **`UploadLimits__MemoryRequestBytes`**, default `36001109` (100 files of 256 KiB in base64, and 1 MiB)<br/>`POST /v1/memory`. In `limits` as `memoryRequestBytes`.
-- **`UploadLimits__TranscriptChunkBytes`**, default `16777216` (16 MiB), also the most it takes<br/>`POST /v1/transcripts/.../content`, as sent. A chunk is at most 16 MiB uncompressed whatever this says. In `limits` as `transcriptChunkBytes`.
+- **`UploadLimits__TranscriptChunkBytes`**, default `16777216` (16 MiB), also the most it takes<br/>`POST /v1/transcripts/.../content`, as sent. A chunk is at most 16 MiB uncompressed whatever this says. In `limits` as `transcriptChunkBytes`. A line longer than this still backs up: a client that sees `mid-line-chunks` cuts it across chunks (ADR 0024).
 - **`UploadLimits__SkillRequestBytes`**, default `22020096` (20 MiB, and 1 MiB)<br/>`POST /v1/skills`. In `limits` as `skillRequestBytes`.
 - **`UploadLimits__SkillBulkRequestBytes`**, default `104857600` (100 MiB)<br/>`POST /v1/skills/bulk`. Not served in `limits`.
 - **`UploadLimits__ConfigurationRequestBytes`**, default `15029589` (10 MiB in base64, and 1 MiB)<br/>`POST /v1/configurations`, `/v1/snapshots`, `/v1/snapshots/diff`. In `limits` as `configurationRequestBytes`.
@@ -123,7 +123,7 @@ The other upload routes have fixed limits: about 400 KiB for writing one memory 
 
 - **`Reprocessing__Enabled`**, default `true`<br/>Whether this instance rereads stored sessions after a release that reads them better. One pass runs at startup.
 - **`Reprocessing__Interval`**, default `01:00:00`<br/>The time between passes.
-- **`Reprocessing__BatchSize`**, default `20`<br/>Sessions in a batch. Memory does not depend on it: one chunk, at most 16 MiB, is read at a time.
+- **`Reprocessing__BatchSize`**, default `20`<br/>Sessions in a batch. Memory does not depend on it: one chunk, at most 16 MiB, is read at a time, with the start of a line it continues, slimmed past 16 MiB (ADR 0024).
 - **`Reprocessing__BatchPause`**, default `00:00:02`<br/>The pause after each full batch.
 - **`Compaction__Enabled`**, default `true`<br/>Whether this instance stores a session's small chunks together as they arrive.
 - **`Compaction__BatchSize`**, default `100`<br/>Sessions read in one query when looking for work. Memory does not depend on it.
