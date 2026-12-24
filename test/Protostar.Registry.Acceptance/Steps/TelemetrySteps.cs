@@ -382,6 +382,35 @@ public sealed class TelemetrySteps
         static bool IsErrorLine(string line) => line.Contains("\"LogLevel\":\"Error\"", StringComparison.Ordinal);
     }
 
+    [Then("the console wrote an Error line of the failed database command carrying the trace's id")]
+    public async Task ThenConsoleCommandErrorLine()
+    {
+        // The shipped Warning level for EF's command category drops each executed command, not a failed one (#344).
+        var traceId = Caller.TraceId.ToHexString();
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (!ConsoleLinesOfTrace().Any(IsCommandError) && deadline.Elapsed < TimeSpan.FromSeconds(20))
+            await Task.Delay(100);
+        Assert.True(ConsoleLinesOfTrace().Any(IsCommandError),
+            $"No Error console line of {DatabaseCommandCategory} carries trace {traceId}. Its lines:\n{string.Join("\n", ConsoleLinesOfTrace())}");
+
+        static bool IsCommandError(string line) =>
+            line.Contains("\"LogLevel\":\"Error\"", StringComparison.Ordinal) && line.Contains($"\"Category\":\"{DatabaseCommandCategory}\"", StringComparison.Ordinal);
+    }
+
+    [Then("the console holds no Information line of the request's database commands")]
+    public void ThenNoCommandLines()
+    {
+        // EF writes one "Executed DbCommand" line at Information per query, which flooded the hosted logs: about 48,000 in
+        // a 90-minute backup. The shipped appsettings.json keeps the category at Warning, so a failed command still shows (#344).
+        var commands = ConsoleLinesOfTrace()
+            .Where(l => l.Contains("\"LogLevel\":\"Information\"", StringComparison.Ordinal)
+                && l.Contains($"\"Category\":\"{DatabaseCommandCategory}\"", StringComparison.Ordinal))
+            .ToList();
+        Assert.True(commands.Count == 0, $"{commands.Count} database command lines at Information, such as:\n{string.Join("\n", commands.Take(3))}");
+    }
+
+    private const string DatabaseCommandCategory = "Microsoft.EntityFrameworkCore.Database.Command";
+
     [Then("no console line holds the canary")]
     public void ThenNoConsoleCanary() => AssertNoConsoleLineHolds(_canary!);
 
