@@ -102,6 +102,7 @@ public sealed class CapabilitySteps
             ["memory-written-at"] = UseMemoryWrittenAtAsync,
             ["administration"] = UseAdministrationAsync,
             ["account-closing"] = UseAccountClosingAsync,
+            ["mid-line-chunks"] = UseMidLineChunksAsync,
             ["otlp-relay"] = UseOtlpRelayAsync,
             ["userinfo-administrator"] = UseUserInfoAdministratorAsync,
         };
@@ -937,6 +938,18 @@ public sealed class CapabilitySteps
     }
 
     // Who am I says the account is open; closing one refuses a sign-in without registry:admin, saying which scope to ask for.
+    // A prompt line sent as two chunks, cut in the middle of it: the first completes no line, the second ends it.
+    private static async Task UseMidLineChunksAsync(RegistryUser user)
+    {
+        var key = Guid.NewGuid().ToString();
+        var line = Encoding.UTF8.GetBytes(user.PromptLine(key, "cut in two").ToJsonString() + "\n");
+        await user.BackUpTranscriptAsync(key, line[..10]);
+        await AssertStatusAsync(user.AppendAsync(key, line[10..], 1, 10), HttpStatusCode.OK);
+        var transcript = (await user.GetJsonAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}"))["transcript"]!;
+        Assert.Equal(("cut in two", 1), (transcript["firstPrompt"]!.GetValue<string>(), transcript["lines"]!.GetValue<int>()));
+        Assert.Equal(line, await user.Http.GetByteArrayAsync($"/v1/transcripts/{RegistryUser.Harness}/{key}/content"));
+    }
+
     private static async Task UseAccountClosingAsync(RegistryUser user)
     {
         var account = await user.GetJsonAsync("/v1/account");
