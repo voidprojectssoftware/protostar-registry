@@ -13,7 +13,8 @@ namespace Protostar.Registry.Api.Sessions;
 /// an older index version, or indexing that failed as it arrived). Its current revision's chunks are read back from the
 /// object store in order, one chunk in memory at a time (at most <see cref="Transcript.MaxChunkBytes"/>), so a
 /// transcript of any size costs one chunk of memory. Only the chunks the work needs are read: all of them to rebuild a
-/// summary, otherwise just the ones missing entries.
+/// summary, otherwise just the ones missing entries, each with the stored start of the line it continues when it continues
+/// one (<see cref="TranscriptLineReader"/>, ADR 0024), so a chunk is parsed exactly as its append parsed it.
 /// </para>
 /// <para>
 /// Nothing disappears: the old summary stays until the rebuilt one replaces it in a single update, so a listing during
@@ -119,13 +120,15 @@ public sealed class TranscriptReprocessor
 
         var summary = TranscriptSummary.Empty;
         var indexed = 0;
-        var reader = new StoredChunkReader(_blobs, _db);
+        var revisionChunks = chunks.Select(c => c.Chunk).ToList();
+        var reader = new TranscriptLineReader(new StoredChunkReader(_blobs, _db));
         foreach (var item in chunks)
         {
             if (!rebuild && item.Indexed)
                 continue;
 
-            var facts = parser.Parse((await reader.ReadAsync(item.Chunk, cancellationToken)).Span);
+            // The whole lines the chunk ends, as the append parsed them: a line cut across chunks is joined (ADR 0024).
+            var facts = Parse(parser, await reader.ReadAsync(item.Chunk, revisionChunks, cancellationToken));
             if (rebuild)
                 summary = summary.Add(facts);
             if (!item.Indexed)
@@ -157,14 +160,15 @@ public sealed class TranscriptReprocessor
 
             if (transcript.Length > length)
             {
-                var arrived = await _db.TranscriptChunks.AsNoTracking()
-                    .Where(c => c.TranscriptId == transcriptId && c.Revision == revision && c.Offset >= length && c.Offset < transcript.Length)
+                // Every chunk up to the new length: the first that arrived may continue a line held by the ones before it.
+                var held = await _db.TranscriptChunks.AsNoTracking()
+                    .Where(c => c.TranscriptId == transcriptId && c.Revision == revision && c.Offset < transcript.Length)
                     .OrderBy(c => c.Offset)
                     .ToListAsync(cancellationToken);
-                var reader = new StoredChunkReader(_blobs, _db);
-                foreach (var chunk in arrived)
+                var reader = new TranscriptLineReader(new StoredChunkReader(_blobs, _db));
+                foreach (var chunk in held.Where(c => c.Offset >= length))
                 {
-                    summary = summary.Add(parser.Parse((await reader.ReadAsync(chunk, cancellationToken)).Span));
+                    summary = summary.Add(Parse(parser, await reader.ReadAsync(chunk, held, cancellationToken)));
                     length = chunk.Offset + chunk.Length;
                 }
             }
@@ -184,6 +188,9 @@ public sealed class TranscriptReprocessor
         }
     }
 
+    // A chunk's facts, as Transcript.Append found them: none for a chunk that ends no line.
+    private static TranscriptFacts Parse(ITranscriptParser parser, ChunkLines lines) =>
+        lines.Whole.IsEmpty ? new TranscriptFacts() : parser.Parse(lines.Whole.Span);
 }
 
 /// <summary>What one reprocessing pass over transcripts did.</summary>

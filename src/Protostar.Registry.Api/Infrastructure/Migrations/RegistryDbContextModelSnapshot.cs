@@ -1391,6 +1391,9 @@ namespace Protostar.Registry.Api.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<long>("PendingLineBytes")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("ProjectFactsJson")
                         .HasColumnType("jsonb");
 
@@ -1518,6 +1521,9 @@ namespace Protostar.Registry.Api.Migrations
 
                     b.Property<int>("BlobOffset")
                         .HasColumnType("integer");
+
+                    b.Property<long>("CarriedBytes")
+                        .HasColumnType("bigint");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");

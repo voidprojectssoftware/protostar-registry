@@ -21,8 +21,8 @@ public static class SessionEndpoints
         To start over because the local file was rewritten rather than appended, send `revision` + 1 with
         `offset` 0; earlier revisions are kept.
 
-        The body is the raw bytes, at most 16 MiB uncompressed, and must end with a newline so every chunk
-        holds whole lines. Send `Content-Encoding: gzip` or `Content-Encoding: zstd` to upload it compressed, and `X-Content-SHA256`
+        The body is the raw bytes, at most 16 MiB uncompressed. It may end in the middle of a line (capability
+        `mid-line-chunks`, ADR 0024): the registry parses that line once the chunk that ends it arrives. Send `Content-Encoding: gzip` or `Content-Encoding: zstd` to upload it compressed, and `X-Content-SHA256`
         (hex SHA-256 of the uncompressed bytes) to have the registry verify it. Send
         `Protostar-Session-Ended: true` on the last chunk of a session that ended, so the registry compacts its storage now.
 
