@@ -278,6 +278,12 @@ of output allows, and every Error record stays, with its trace and span ids:
   id, the grant type, and the error with its description and URI, which are the server's own text. Never a
   parameter's value. A scenario signs in with a canary as the `code_verifier`, refreshes with a canary as the refresh
   token, and asserts the refusal's line is in that trace and the canary in no exported value or console line.
+- **EF's command lines: raised (#344).** EF logs one `Executed DbCommand` line at Information for every query, with its
+  SQL: about 48,000 lines in a 90-minute backup, nearly all of the registry's log volume, each paid for at ingest and
+  burying the warnings. The shipped `appsettings.json` puts `Microsoft.EntityFrameworkCore.Database.Command` at Warning,
+  so a failed command still shows (`HandledFailureLogging` writes it at Error). EF has no slow-command event, so slow
+  queries are read from the Npgsql spans instead. The push scenario asserts its trace has no Information line of that
+  category on the console, and the refused-save scenario that the failed command's Error line is there.
 
 Two scenarios prove it: an EF save that Postgres refuses with a fresh canary as its error (a trigger), and an append
 whose object store host does not resolve. Each asserts the failure is an Error trace with Kestrel's boundary Error

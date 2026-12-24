@@ -28,6 +28,7 @@ Feature: The registry's telemetry: one trace per action, failures findable, no c
     And the trace holds a Client span of the "Npgsql" source under "SkillPushService.Push", with "db.system.name" "postgresql"
     And every span the registry made for the request has status Unset
     And every span of the trace names the service "protostar-registry" and the environment "acceptance"
+    And the console holds no Information line of the request's database commands
 
   Scenario: Appending to a session reaches the object store in the same trace
     Given alice has registered the session "11111111-aaaa-4bbb-8ccc-000000000001"
@@ -104,6 +105,7 @@ Feature: The registry's telemetry: one trace per action, failures findable, no c
     And an Error log record carries the trace's id and the server span's id
     And no exported value holds the canary
     And the console wrote an Error line carrying the trace's id
+    And the console wrote an Error line of the failed database command carrying the trace's id
     And no console line holds the canary
     And the console holds no Information line from the exporter's HttpClient or its resilience pipeline
 

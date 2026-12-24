@@ -216,7 +216,9 @@ Every action is one trace, from the CLI through the registry (ADR 0011, epic pro
   console writes JSON lines with `TraceId` and `SpanId`. `System.Net.Http.HttpClient` and `Polly` ship at Warning in
   `appsettings.json`, so the OTLP exporter's own requests do not log each export. `OpenIddict.Server` and
   `OpenIddict.Validation` ship at Warning too, because they log each request with its parameters (a PKCE
-  `code_verifier` in clear, #337); `OpenIddictRefusals` logs each refusal they answer, without the parameters.
+  `code_verifier` in clear, #337); `OpenIddictRefusals` logs each refusal they answer, without the parameters; and
+  `Microsoft.EntityFrameworkCore.Database.Command` ships at Warning, because EF logs every executed query at
+  Information (#344), while a failed command still logs at Error.
 - **The object store is reached through `IBlobStore` only,** which resolves to `TracedBlobStore` over the adapter
   `ObjectStore:Provider` names, `S3BlobStore` or `FileSystemBlobStore` (`AddObjectStore`, ADR 0013): one span per call,
   for S3 a Client span `S3.{Operation}` with `aws.s3.bucket` and `aws.s3.key`, for the filesystem an Internal span
