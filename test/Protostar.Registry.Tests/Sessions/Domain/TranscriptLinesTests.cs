@@ -129,6 +129,26 @@ public sealed class TranscriptLinesTests
     }
 
     [Fact]
+    public void A_100_MB_line_is_read_without_ever_being_held_whole()
+    {
+        var piece = Encoding.ASCII.GetBytes(Convert.ToBase64String(new byte[3_000_000]));
+        var assembler = new LineAssembler();
+        var output = new ArrayBufferWriter<byte>();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        assembler.Add("{\"type\":\"user\",\"message\":{\"content\":\"look "u8);
+        for (var i = 0; i < 25; i++)
+            assembler.Add(piece);
+        assembler.Add("\"}}"u8);
+        assembler.WriteTo(output);
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(100_000_045, assembler.Bytes);
+        Assert.InRange(allocated, 0, 2L * LineAssembler.MaxWholeLineBytes + 1024 * 1024);
+        Assert.Equal("{\"type\":\"user\",\"message\":{\"content\":\"look [protostar: 100000000 bytes left out]\"}}", Encoding.UTF8.GetString(output.WrittenSpan));
+    }
+
+    [Fact]
     public void Carrying_stored_bytes_keeps_only_what_follows_their_last_newline()
     {
         var carried = new LineAssembler();
