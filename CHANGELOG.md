@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.26.0](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.25.1...v0.26.0) (2026-12-24)
+
+
+### Features
+
+* **sessions:** a transcript chunk may end in the middle of a line ([#343](https://github.com/voidprojectssoftware/protostar-registry/issues/343)) ([#346](https://github.com/voidprojectssoftware/protostar-registry/issues/346)) ([fab97c0](https://github.com/voidprojectssoftware/protostar-registry/commit/fab97c013dc757ae46d8ba93096ab5668ceb032e))
+
+
+### Bug Fixes
+
+* **telemetry:** log EF's database commands at Warning, not one line per query ([#344](https://github.com/voidprojectssoftware/protostar-registry/issues/344)) ([#345](https://github.com/voidprojectssoftware/protostar-registry/issues/345)) ([cfc1e97](https://github.com/voidprojectssoftware/protostar-registry/commit/cfc1e97522bf5cb2f9678bd0cb4ffdf65d1d9f5c))
+
 ## [0.25.1](https://github.com/voidprojectssoftware/protostar-registry/compare/v0.25.0...v0.25.1) (2026-12-23)
 
 
